@@ -188,8 +188,8 @@ const forageJourney = [
   "wait*12 n [climb down] wait*25 42 [sell rope · 3 love] 42 [ask about lantern] 42 [ask about tree] inventory",
   "[flesh mace] [equip] back*2 wait*18 42 [set jaw trap] 42*3 abilities [throw] [deep green staff] 11 41 31 n",
   "wait*4 s wait*3 n wait*3 s wait*3 n wait*3 s wait*3 n inventory [can of fish] [eat can of fish] wait*2 s",
-  "wait*93 w abilities [take deep green staff] inventory [deep green staff] [equip] back*2 e n 44 33 n 43 e*3 33",
-  "e 53 e 22 31 wait*25 n abilities back wait*4 n*5 44 53 e 24 33 e*3 n 21 32 [strike] abilities [throw]",
+  "wait*93 w abilities [take deep green staff] inventory [deep green staff] [equip] back*2 e n 44 back",
+  "wait*4 n*5 44 53 e 24 33 e*3 n 21 32 [strike] abilities [throw]",
   "[deep green staff] 32 wait 12 s*2 25 e s 42 e 63 abilities [descend] inventory [light yellow sword] [equip]",
   "back*2 24 wait*20 35 s 42 53 e*7 wait*3 33 [strike] 33 abilities [throw] [light yellow sword] 33 inventory",
   "[backpack] [drop] w wait*60 inventory [crackers] [eat crackers] w 42 31 n*4 31 [use computer]",
@@ -208,6 +208,13 @@ function playForageJourney() {
   const seen = new Set(), depths = new Set(), deaths = [], crowns = [], fishing = [];
   let inputs = 0, restart, rope;
   for (const token of expandJourney(forageJourney)) {
+    // A menu covers the map and HUD. Every recorded touch must be visible.
+    const page = g.page && view(g).event;
+    if (page) {
+      const back = token === 'back' && page.options.some(option => option.label === 'back');
+      const next = token === 'next' && g.page.id === 'waking' && !page.options.length;
+      assert.ok(token.startsWith('[') || back || next, `${token} is hidden by the ${g.page.id} page at input ${inputs}`);
+    }
     const depth = g.depth, before = g.nextLogId;
     const current = g.dungeon.levels[depth].rooms[g.room];
     const first = restart === undefined;
@@ -222,7 +229,6 @@ function playForageJourney() {
     if (sellsRope) assert.ok(g.items.includes(rope) && rope.uses === 0);
     if (token === '[restart]') assert.deepEqual([g.ended, g.love, g.turn], ['lost', 0, 1214]);
 
-    const page = token.startsWith('[') ? view(g).event : null;
     for (const e of act(g, journeyAction(token, page))) {
       if (e.type === 'death') deaths.push([depth, g.turn, g.bed.depth]);
       if (e.type === 'restart') {
@@ -271,7 +277,7 @@ function playForageJourney() {
   assert.deepEqual(crowns, [
     [359, [false, true, false]], [510, [true, true, false]], [561, [true, true, true]],
   ]);
-  assert.deepEqual([inputs, g.ended, g.turn, g.hp], [1698, 'won', 631, 9]);
+  assert.deepEqual([inputs, g.ended, g.turn, g.hp], [1659, 'won', 631, 9]);
   return { inputs, restart, deaths, turn: g.turn, hp: g.hp, ending: g.ended };
 }
 
