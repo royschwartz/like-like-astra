@@ -1,15 +1,17 @@
 // A turn still waiting to be saved must finish under the rules that accepted
 // the player's input. The restored game uses the current rules for its next turn.
-const legacyGames = new WeakSet();
+const replayFormats = new WeakMap();
 
-export const usesLegacyRules = game => legacyGames.has(game);
+export const usesLegacyRules = game => (replayFormats.get(game) ?? Infinity) < 2;
+export const usesOldClimbingRules = game => (replayFormats.get(game) ?? Infinity) < 3;
 
-export function withLegacyRules(game, replay) {
-  if (legacyGames.has(game)) return replay();
-  legacyGames.add(game);
+export function withLegacyRules(game, format, replay) {
+  const previous = replayFormats.get(game);
+  replayFormats.set(game, format ?? 0);
   try {
     return replay();
   } finally {
-    legacyGames.delete(game);
+    if (previous === undefined) replayFormats.delete(game);
+    else replayFormats.set(game, previous);
   }
 }

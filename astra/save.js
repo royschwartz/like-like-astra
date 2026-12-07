@@ -11,7 +11,7 @@ import { legacyGuideChoices, legacyMapAbility } from './save-guide.js';
 import { withLegacyRules } from './save-legacy.js';
 
 const VERSION = 1;
-const CHOICE_FORMAT = 2;
+const CHOICE_FORMAT = 3;
 const JOURNAL = 'likelike.astra.uncommitted';
 const PENDING = JOURNAL + '.';
 const headOf = (entry) => ({ revision: entry?.revision ?? 0, writer: entry?.writer ?? null });
@@ -81,11 +81,32 @@ function translateCursor(g) {
   if (rows) g.page.cursor = rows[Math.min(g.page.cursor ?? 0, rows.length - 1)] ?? -1;
 }
 
+// A ladder hung from below or a taped rope rail used to have a menu row.
+// Keep the same selected action when it still exists, and choose Back if it vanished.
+function moveClimbingCursors(g, from, to) {
+  if ((from < 3) === (to < 3)) return;
+  const active = g.page;
+  try {
+    for (const page of [...g.stack, active]) {
+      if (!page || !['feature', 'abilities', 'item'].includes(page.id) || page.cursor < 0) continue;
+      g.page = page;
+      const old = withLegacyRules(g, from, () => view(g).event);
+      const index = Math.min(page.cursor ?? 0, old.options.length - 1);
+      const { choice } = journalInput(g, { type: 'choose', index }, old);
+      const { options } = withLegacyRules(g, to, () => view(g).event);
+      const next = selectedIndex(g, choice, options, index);
+      page.cursor = next >= 0 ? next : Math.max(0, options.findIndex(o => o.kind === 'back'));
+    }
+  } finally {
+    g.page = active;
+  }
+}
+
 // A false result ends this pending sequence at the last known action. Its next tap may have
 // been a target for a throw, a purchase confirmation, or a choice inside the missing page.
 export function replayInput(g, action, format) {
-  if (format === undefined || format === 1)
-    return withLegacyRules(g, () => replayAction(g, action, format));
+  if (format === undefined || format === 1 || format === 2)
+    return withLegacyRules(g, format, () => replayAction(g, action, format));
   if (format !== CHOICE_FORMAT) return false;
   return replayAction(g, action, format);
 }
@@ -153,7 +174,7 @@ function restore(world, choiceFormat) {
     const active = g.page;
     for (const page of [...g.stack, active]) {
       g.page = page;
-      translateCursor(g);
+      withLegacyRules(g, choiceFormat, () => translateCursor(g));
     }
     g.page = active;
   }
@@ -232,7 +253,7 @@ export async function openSave(indexedDB, journalStore, onConflict, durableStore
   // Queue the comparison and the snapshot in the same transaction. put()
   // captures the world synchronously, so later turns cannot change this save.
   // An obsolete writer aborts both requests before anything is committed.
-  function checkpoint(game, expected, next) {
+  function checkpoint(game, expected, next, cursorFormat = CHOICE_FORMAT) {
     return new Promise((ok, fail) => {
       const tx = db.transaction('game', 'readwrite');
       const store = tx.objectStore('game');
@@ -243,7 +264,13 @@ export async function openSave(indexedDB, journalStore, onConflict, durableStore
         if (conflict) tx.abort();
       };
       const { logLine, ...world } = game;
-      store.put({ version: VERSION, choiceFormat: CHOICE_FORMAT, ...next, world }, 'current');
+      store.put({
+        version: VERSION,
+        choiceFormat: CHOICE_FORMAT,
+        ...(cursorFormat !== CHOICE_FORMAT && { cursorFormat }),
+        ...next,
+        world,
+      }, 'current');
       tx.oncomplete = () => ok(true);
       tx.onabort = () => conflict ? ok(false) : fail(tx.error ?? new Error('checkpoint interrupted'));
     });
@@ -292,21 +319,26 @@ export async function openSave(indexedDB, journalStore, onConflict, durableStore
       if (!saved) return null;
       if (saved.version !== VERSION) throw new Error('Unknown Astra save version');
       let g = restore(saved.world, saved.choiceFormat);
+      let cursorFormat = saved.cursorFormat ?? saved.choiceFormat ?? 0;
       const records = pending();
       for (;;) {
         const journal = records.filter(j => follows(base, j) && j.base.revision <= base.revision && endOf(j) > base.revision)
           .sort((a, b) => endOf(b) - endOf(a))[0];
         if (!journal) break;
         const offset = base.revision - journal.base.revision;
+        const journalFormat = journal.choiceFormat ?? 0;
+        moveClimbingCursors(g, cursorFormat, journalFormat);
+        cursorFormat = journalFormat;
         const complete = journal.actions.slice(offset).every(action => replayInput(g, action, journal.choiceFormat));
         const next = { writer: complete ? journal.writer : writer, revision: endOf(journal) };
-        if (await checkpoint(g, base, next)) base = next;
+        if (await checkpoint(g, base, next, cursorFormat)) base = next;
         else {
           // The live tab may have committed a shorter prefix while we were
           // replaying. Start from its checkpoint and recover the remainder.
           const newer = await read();
           if (newer.version !== VERSION) throw new Error('Unknown Astra save version');
           g = restore(newer.world, newer.choiceFormat);
+          cursorFormat = newer.cursorFormat ?? newer.choiceFormat ?? 0;
           base = headOf(newer);
         }
       }
@@ -317,6 +349,7 @@ export async function openSave(indexedDB, journalStore, onConflict, durableStore
             (record.base.revision < base.revision && !follows(base, record))) discard(record);
       }
       updateJournal();
+      moveClimbingCursors(g, cursorFormat, CHOICE_FORMAT);
       resume = !!(g.going || g.aiming || g.activity);
       for (const page of [...g.stack, g.page]) if (page?.cursor < 0) page.cursor = 0;
       g.going = null;
@@ -335,7 +368,9 @@ export async function openSave(indexedDB, journalStore, onConflict, durableStore
       }
       const saved = await read();
       base = headOf(saved);
-      return restore(saved.world, saved.choiceFormat);
+      const current = restore(saved.world, saved.choiceFormat);
+      moveClimbingCursors(current, saved.cursorFormat ?? saved.choiceFormat ?? 0, CHOICE_FORMAT);
+      return current;
     },
     write(g, action) {
       if (stale) return;

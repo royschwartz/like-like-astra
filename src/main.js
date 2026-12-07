@@ -345,24 +345,41 @@ window.__likelike = { game, act, view, renderer };
 // The load event can precede completion of the game's module imports. Warm
 // the first offline launch after the playable screen and its engine exist.
 if (astra && 'serviceWorker' in navigator) {
-  navigator.serviceWorker.ready.then(({ active }) => {
+  const workers = navigator.serviceWorker;
+  const reported = new WeakSet();
+  let manifest;
+  function gameManifest() {
     const resources = performance.getEntriesByType('resource').map(entry => entry.name);
     const imports = JSON.parse(document.querySelector('script[type="importmap"]').textContent).imports;
     const typefaces = [];
     for (const sheet of document.styleSheets) {
       if (!sheet.href || new URL(sheet.href).origin !== location.origin) continue;
-      for (const rule of sheet.cssRules) {
+      let rules;
+      try { rules = sheet.cssRules; } catch { continue; }
+      for (const rule of rules ?? []) {
         if (rule.type !== CSSRule.FONT_FACE_RULE) continue;
         const path = rule.style.getPropertyValue('src').match(/url\(\s*["']?([^)"']+)/i)?.[1];
         if (path) typefaces.push(new URL(path, sheet.href).href);
       }
     }
-    active?.postMessage({ type: 'remember-game', urls: [
+    return { type: 'remember-game', urls: [
       ...resources,
       ...astraMap.dungeonArtUrls(),
       ...typefaces,
       ...Array.from(document.querySelectorAll('script[type="module"][src], link[rel="stylesheet"][href], link[rel="preload"][href]'), el => el.src || el.href),
       ...Object.values(imports).map(path => new URL(path, document.baseURI).href),
-    ] });
-  }).catch(() => {});
+    ] };
+  }
+  function remember(worker) {
+    if (!worker || reported.has(worker)) return;
+    manifest ??= gameManifest();
+    try {
+      worker.postMessage(manifest);
+      reported.add(worker);
+    } catch {} // A redundant worker can disappear during an update.
+  }
+  // A playable tab can start under the outgoing controller. Its replacement
+  // checks the same document's manifest against the shell it can publish.
+  workers.addEventListener('controllerchange', () => remember(workers.controller));
+  workers.ready.then(({ active }) => remember(workers.controller ?? active)).catch(() => {});
 }

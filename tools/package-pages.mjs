@@ -2,7 +2,7 @@
 // for its modules at the root, even when a newer release is only partly online.
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { mkdir, readFile, readdir, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, readdir, rename, rm, writeFile } from 'node:fs/promises';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
@@ -26,7 +26,8 @@ async function checkoutFiles(root, paths) {
 
 function digest(files) {
   const release = createHash('sha256');
-  for (const [name, bytes] of files) {
+  for (const name of [...files.keys()].sort()) {
+    const bytes = files.get(name);
     const hash = createHash('sha256').update(bytes).digest('hex');
     release.update(JSON.stringify([name, hash]) + '\n');
   }
@@ -93,6 +94,40 @@ async function writeTree(destination, files) {
   }
 }
 
+function unpackRuntime(root, revision, destination) {
+  const archive = execFileSync('git', ['archive', '--format=tar', revision, '--', ...runtimePaths], {
+    cwd: root,
+    maxBuffer: 16 * 1024 * 1024,
+  });
+  execFileSync('tar', ['-xf', '-', '-C', destination], { input: archive });
+}
+
+async function keepPreviousRuntime(root, releases, current) {
+  const git = args => execFileSync('git', args, { cwd: root, encoding: 'utf8' });
+  const history = git(['rev-list', '--first-parent', v9 + '..HEAD']).trim();
+  if (!history) return;
+  let lastTree;
+  for (const revision of history.split('\n')) {
+    // Documentation and shell-only revisions often publish the same runtime.
+    const tree = git(['ls-tree', '-z', revision, '--', ...runtimePaths]);
+    if (tree === lastTree) continue;
+    lastTree = tree;
+    const extracted = await mkdtemp(join(releases, '.prior-'));
+    try {
+      unpackRuntime(root, revision, extracted);
+      const names = git(['ls-tree', '-r', '-z', '--name-only', revision, '--', ...runtimePaths]).split('\0').filter(Boolean);
+      const files = new Map();
+      for (const name of names) files.set(name, await readFile(join(extracted, name)));
+      const previous = digest(files);
+      if (previous === current) continue;
+      await rename(extracted, join(releases, previous));
+      return;
+    } finally {
+      await rm(extracted, { recursive: true, force: true });
+    }
+  }
+}
+
 export async function packagePages(root, destination) {
   await mkdir(destination, { recursive: true });
   if ((await readdir(destination)).length) throw new Error('Use an empty Pages output directory: ' + destination);
@@ -101,13 +136,9 @@ export async function packagePages(root, destination) {
   const release = digest(files);
   const prefix = './releases/' + release + '/';
   const html = releaseShell(await readFile(join(root, 'index.html'), 'utf8'), files, prefix);
-  const archive = execFileSync('git', ['archive', '--format=tar', v9, '--', ...runtimePaths], {
-    cwd: root,
-    maxBuffer: 16 * 1024 * 1024,
-  });
-  execFileSync('tar', ['-xf', '-', '-C', destination], { input: archive });
-
+  unpackRuntime(root, v9, destination);
   await writeTree(join(destination, prefix), files);
+  await keepPreviousRuntime(root, join(destination, 'releases'), release);
   await writeTree(destination, await checkoutFiles(root, ['.nojekyll', 'original', 'study', 'sw.js']));
   await writeFile(join(destination, 'index.html'), html);
   return release;

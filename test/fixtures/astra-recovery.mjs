@@ -72,7 +72,7 @@ const journey = [
   "[leftovers] [coat] [drop] e*2 wait*35 e 24 35 s*2 wait s wait s wait s psy back inventory [can of beans]",
   "[eat can of beans] 44 53 e 24 e*2 53 e 22 [look down] back*2 22 [climb down] inventory [flesh mace]",
   "[equip] back*2 psy back @32 32 back 13 w 44 35 s*2 wait s wait s wait s psy back 24 13 w 44 35 s*6 42 psy",
-  "back wait*36 32 [ask about lantern] 32 [ask about tree] 32 [ask its name]",
+  "back wait*36 33 [ask about lantern] 33 [ask about tree]",
   // Restart. Take boots before crossing the field of ashes.
   "[restart] next*4 [rise from your bed] [rise!] e 31 [pants] [belt + holster] [rope] back wait*3 s 34",
   "[climb down] s*2 22 13 14 [boots] back psy back inventory [boots] back*2 24 e 43 e*4 43 [climb down] 32",
@@ -85,7 +85,8 @@ const journey = [
   "[take deep green staff] 33 23 w*2 44 35 s 42 53 e*2 24 35 s e wait*18 51 [climb down] s*2 e wait*16 14",
   "[climb down] 23 32 n*3 44 53 e psy back 22 e*2 53 e*2 32 abilities [take flesh mace] 43 34 s*2 wait*20 22",
   "[climb down · slope] e*2 53 e*3 abilities [take light yellow sword] w*3 s wait*14 55 [climb down] w 34 23",
-  "w*2 wait*15 52 [climb down] psy back inventory [crackers] [eat crackers] 43 wait*25 33 psy back 42",
+  // Rest before the descent. The rope parts and lands beside the traveller.
+  "w*2 wait*18 52 [climb down] psy back inventory [crackers] [eat crackers] abilities [take rope] 43 wait*21 33 psy back 42",
   "[sell rope · 1 love] inventory [flesh mace] [equip] back*2 42",
   // Bind the Guide, retreat from the lords and wake at the chamber bed.
   "[set jaw trap] 42*3 psy back abilities [throw] [deep green staff] 32 e*2 psy back 11 23 34 [jump down]",
@@ -179,11 +180,14 @@ export function replayRecovery() {
   const g = newGame({ seed: 7 });
   const deaths = [];
   const seen = new Set();
-  let restart, inputs = 0;
+  let restart, fallenRope, inputs = 0;
   for (const token of expandJourney(journey)) {
     const event = token.startsWith('[') ? view(g).event : null;
     const depth = g.depth;
     const before = g.nextLogId;
+    const carriedRope = restart && depth === 10 && token === '[climb down]'
+      ? g.items.find(item => item.kind === 'rope' && item.uses > 0)
+      : null;
     for (const e of act(g, journeyAction(token, event))) {
       if (e.type === 'death') deaths.push([depth, g.turn, g.bed.depth]);
       if (e.type === 'restart') {
@@ -191,17 +195,28 @@ export function replayRecovery() {
         restart = g.seed;
       }
     }
+    if (carriedRope && g.depth === 11 && carriedRope.uses === 0) {
+      const { features } = g.dungeon.levels[g.depth].rooms[g.room];
+      assert.ok(features.some(f => f.item === carriedRope && f.x === g.x && f.y === g.y));
+      assert.ok(!g.items.includes(carriedRope));
+      fallenRope = carriedRope;
+    }
+    if (token === '[take rope]') assert.ok(fallenRope && g.items.includes(fallenRope));
+    if (token === '[sell rope · 1 love]') {
+      assert.ok(fallenRope && g.lords.find(lord => lord.id === 11).bought.includes(fallenRope));
+      assert.ok(!g.items.includes(fallenRope));
+    }
     for (const line of g.log) if (line.id >= before) seen.add(line.text);
     inputs++;
   }
-  assert.deepEqual(deaths, [[6, 1291, 2], [11, 1874, 2], [11, 468, 0], [9, 1130, 9], [11, 1361, 9]]);
+  assert.deepEqual(deaths, [[6, 1283, 2], [11, 1694, 2], [11, 468, 0], [9, 1132, 9], [11, 1365, 9]]);
   for (const line of ['your feet grow still', 'solar bird eats fish', 'sheep eats desert herb',
     'friendly otter, playing, shallow water', 'wet otter, cuddling, shallow water',
     'you pick up the backpack', 'you wake beside your bed', 'the great door opens']) {
     assert.ok(seen.has(line), line);
   }
   assert.equal(restart, 2109675859);
-  assert.deepEqual([g.ended, g.turn, g.hp], ['won', 1789, 10]);
+  assert.deepEqual([g.ended, g.turn, g.hp], ['won', 1791, 10]);
   assert.deepEqual(g.crowns, [true, true, true]);
   return { inputs, restart, deaths, turn: g.turn, hp: g.hp, ending: g.ended };
 }

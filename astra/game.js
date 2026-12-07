@@ -46,7 +46,9 @@ import {
   revivalCost,
   balks,
   observedDetails,
+  climbingCondition,
 } from './resources.js';
+import { usesOldClimbingRules } from './save-legacy.js';
 import {
   near,
   at,
@@ -509,7 +511,10 @@ function pageContent(g) {
       if (f?.kind === 'bed' && !options.some((o) => o.label === 'sleep') && !lines.length)
         lines.push(g.awake < 300 ? 'rested' : 'awake');
       if (f?.locked) lines.push(f.locked === true ? 'locked' : 'locked · ' + f.locked);
-      if (f?.gear && f.kind !== 'hole') lines.push(f.gear.name + ' · ' + (f.gear.uses ?? '∞'));
+      if (f?.gear && f.kind !== 'hole') {
+        const state = usesOldClimbingRules(g) ? (f.gear.uses ?? '∞') : climbingCondition(f.gear);
+        lines.push(f.gear.name + ' · ' + state);
+      }
       if (f && !at(f, g) && near(f, g) && !fixtureBlocks(f) && !directionAt(f.x, f.y) &&
           (f.hatch?.shut || !['hole', 'stairsUp', 'stairsDown'].includes(f.kind))) {
         options.push(button('step here', () => ({ step: p.target })));

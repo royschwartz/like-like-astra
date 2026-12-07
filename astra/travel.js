@@ -1,15 +1,15 @@
 import { chamberLedge } from './chamber.js';
 import { fixtureBlocks, landingDescription, lighting } from './map.js';
 import { bodies, occupies } from './life-space.js';
-import { collectGround, loose, pickupSlot } from './resources-carry.js';
+import { collectGround, loose, pickupSlot, removeItem } from './resources-carry.js';
 import { chance } from '../src/rng.js';
 import { CONFIG } from '../src/config.js';
 import { TEXT } from '../src/text.js';
 import { affect } from './resources-body.js';
-import { takeItem, wound, status } from './resources.js';
+import { climbingWear, isRopeLadder, takeItem, wound, status } from './resources.js';
 import { openBlastHole, environmentAt, hasGoldenKey } from './world.js';
 import { soundAt } from './world-environment.js';
-import { usesLegacyRules } from './save-legacy.js';
+import { usesLegacyRules, usesOldClimbingRules } from './save-legacy.js';
 
 export const roomOf = (g) => g.dungeon.levels[g.depth].rooms[g.room];
 export const at = (p, q) => p && q && p.x === q.x && p.y === q.y;
@@ -128,17 +128,27 @@ function useClimb(g, gear, fixture, other) {
     gear.protectedClimbs--;
     return true;
   }
-  if (gear.uses == null) return true;
-  const parted = gear.uses <= 2 && chance(g.rng, 0.25);
+  const oldRules = usesOldClimbingRules(g);
+  if (gear.uses == null) {
+    if (oldRules) return true;
+    const scale = isRopeLadder(gear) ? 2 : 1;
+    gear.uses = [8 * scale, 6 * scale - 1, 3 * scale - 1, 0][climbingWear(gear)];
+  }
+  const poor = oldRules ? gear.uses <= 2 : climbingWear(gear) === 2;
+  const parted = poor && chance(g.rng, 0.25);
   gear.uses = parted ? 0 : Math.max(0, gear.uses - 1);
   if (!gear.uses) {
     if (fixture.gear === gear) {
       delete fixture.gear;
       if (other) delete other.gear;
-      loose(g, gear, fixture.x, fixture.y);
+      if (oldRules) loose(g, gear, fixture.x, fixture.y);
+    } else if (!oldRules) {
+      removeItem(g, gear);
     }
     gear.wear = 3;
-    g.logLine(gear.name + ' · broken');
+    g.logLine(parted && !oldRules ? 'the ' + gear.name + ' parts. you fall' : gear.name + ' · broken');
+  } else if (!oldRules && isRopeLadder(gear)) {
+    gear.wear = climbingWear(gear);
   }
   return !parted;
 }
@@ -367,11 +377,17 @@ export function travelActions(g, target) {
     if (!below && other?.abyss && !ledge) continue;
     if (chamberReturn && !ledge) continue;
     const yards = (below ? room : destinationRoom).kind === 'abyss' ? 6 : 3;
-    const carried = g.items.find((i) => i.kind === 'rope' && i.uses > 0 && (i.yards ?? 6) >= yards);
-    const ladder = g.items.find((i) => i.kind === 'ladder' && i.wear !== 3);
+    const oldRules = usesOldClimbingRules(g);
+    const carried = g.items.find(
+      (i) => i.kind === 'rope' && i.uses > 0 && (i.yards ?? 6) >= yards && (oldRules || climbingWear(i) < 3),
+    );
+    const ladder = g.items.find(
+      (i) => i.kind === 'ladder' && i.wear !== 3 && (oldRules || (climbingWear(i) < 3 && (below || !isRopeLadder(i)))),
+    );
     const hook = g.items.some((i) => i.name === 'hook');
     const rig = f.gear;
-    const climb = rig || (below && carried);
+    const candidate = rig || (below && carried);
+    const climb = candidate && (oldRules || climbingWear(candidate) < 3) ? candidate : null;
     const bedroomShaft = g.depth === 0 || f.to.depth === 0;
     // A rope gives a safe route while you can climb it. When spent you can
     // still choose to fall; a rope secured above stays where you left it.
@@ -400,7 +416,14 @@ export function travelActions(g, target) {
           effort: 'climb',
           effortTurns: cost,
           complete() {
-            const parted = climb?.kind === 'rope' && !stairs && !f.way && !useClimb(g, climb, f, other);
+            const wears = !stairs && !f.way && (climb?.kind === 'rope' || (!oldRules && isRopeLadder(climb)));
+            const landing = stairs ? stairLanding(f.to) : { ...f.to, ...ledge };
+            const clear = freeLanding(g, landing);
+            if (wears && !oldRules && !clear) {
+              g.logLine('the landing is occupied');
+              return;
+            }
+            const parted = wears && !useClimb(g, climb, f, other);
             const slide = f.way === 'slope' && g.items.some(outsideGear) && chance(g.rng, 0.05);
             if (f.way === 'wheel' || f.way === 'slope') soundAt(g.dungeon.levels[g.depth], g.room, slide);
             if (slide) {
@@ -410,15 +433,17 @@ export function travelActions(g, target) {
             }
             // A rope parting on the ascent drops you back to its foot.
             if ((!parted && !slide) || below) {
-              const landing = stairs ? stairLanding(f.to) : { ...f.to, ...ledge };
-              const clear = freeLanding(g, landing);
               if (!clear) {
                 g.logLine('the landing is occupied');
                 return;
               }
               if (stairs) collectGround(g, f);
               enter(g, clear);
+            } else if (parted && !oldRules) {
+              const foot = freeLanding(g, { depth: g.depth, room: g.room, x: f.x, y: f.y });
+              if (foot) Object.assign(g, { x: foot.x, y: foot.y });
             }
+            if (wears && !oldRules && climb.uses === 0) loose(g, climb);
             if (parted || slide) land(g);
           },
         };
@@ -534,7 +559,7 @@ const bridgeGround = new Set([
 export function bridgeActions(g, target) {
   const room = roomOf(g),
     actions = [];
-  const ladder = g.items.find((i) => i.kind === 'ladder' && i.wear !== 3);
+  const ladder = g.items.find((i) => i.kind === 'ladder' && i.wear !== 3 && (usesOldClimbingRules(g) || climbingWear(i) < 3));
   // The ability list names one action per direction if several squares can be bridged.
   const points = target
     ? [target]

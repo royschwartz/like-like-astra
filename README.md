@@ -39,4 +39,4 @@ node tools/package-pages.mjs "$site_dir"
 python3 -m http.server 5173 --directory "$site_dir"
 ```
 
-Open `http://localhost:5173/`. The current game loads from `releases/<sha256>/`. The original V9 asset URLs continue to serve their published bytes so an interrupted upgrade can reopen a saved game. Edit `astra/`, `src/`, `esoteric/`, `style.css` and `index.html` in the checkout. The packager generates the deployment files.
+Open `http://localhost:5173/`. The current game loads from `releases/<sha256>/`. The site keeps the previous distinct runtime at its own `releases/<sha256>/` and V9 at its original URLs so a player can recover missing assets during an interrupted upgrade. Edit `astra/`, `src/`, `esoteric/`, `style.css` and `index.html` in the checkout. The packager generates the deployment files.

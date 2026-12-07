@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { appendFile, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
+import { appendFile, copyFile, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -75,4 +75,69 @@ test('Pages retains the V9 runtime byte for byte and publishes a complete curren
   assert.equal(await packagePages(checkout, join(temp, 'again')), release);
   await writeFile(join(checkout, 'astra/new-sign.js'), 'export const sign = 3;\n');
   assert.notEqual(await packagePages(checkout, join(temp, 'next')), release);
+});
+
+test('the last distinct first-parent release still serves its native art while a new edition is incomplete', async (t) => {
+  const temp = await mkdtemp(join(tmpdir(), 'astra-prior-release-'));
+  t.after(() => rm(temp, { recursive: true, force: true }));
+  const checkout = join(temp, 'checkout');
+  execFileSync('git', ['clone', '--quiet', '--shared', '--no-checkout', repo, checkout]);
+  const git = (...args) => execFileSync('git', ['-c', 'user.name=Release Test', '-c', 'user.email=test@localhost',
+    '-c', 'commit.gpgsign=false', ...args], { cwd: checkout });
+  git('checkout', '--quiet', '-b', 'published', v9);
+  const commit = (message) => { git('add', '-A'); git('commit', '--quiet', '-m', message); };
+  const picture = 'astra/art/lord-9.png';
+  await copyFile(join(checkout, 'astra/art/lord-8.png'), join(checkout, picture));
+  await writeFile(join(checkout, 'astra/old-sign.js'), 'export const oldSign = 1;\n');
+  commit('First packaged game');
+  const firstSite = join(temp, 'first');
+  const first = await packagePages(checkout, firstSite);
+  assert.deepEqual(await readdir(join(firstSite, 'releases')), [first]);
+  const prefix = 'releases/' + first + '/';
+  const previousPicture = await readFile(join(firstSite, prefix, picture));
+  assert.notDeepEqual(previousPicture, await readFile(join(firstSite, picture)));
+  await appendFile(join(checkout, 'README.md'), '\nPublished instructions.\n');
+  commit('Instructions only');
+
+  // A merged side branch had a different runtime, but was never the public first parent.
+  git('checkout', '--quiet', '-b', 'unpublished');
+  await appendFile(join(checkout, 'astra/map.js'), '\n// unpublished art lookup\n');
+  commit('Unpublished experiment');
+  git('checkout', '--quiet', 'published');
+
+  await rm(join(checkout, 'astra/old-sign.js'));
+  await copyFile(join(checkout, 'astra/art/lord-7.png'), join(checkout, picture));
+  await appendFile(join(checkout, 'astra/map.js'), '\n// new art lookup\n');
+  const dirtySite = join(temp, 'dirty');
+  const second = await packagePages(checkout, dirtySite);
+  assert.notEqual(second, first);
+  const pair = [first, second].sort();
+  assert.deepEqual((await readdir(join(dirtySite, 'releases'))).sort(), pair);
+
+  commit('Second packaged game');
+  git('merge', '--quiet', '--no-ff', '-s', 'ours', '-m', 'Keep the published game', 'unpublished');
+  for (const note of ['Controls', 'Credits']) {
+    await appendFile(join(checkout, 'README.md'), '\n' + note + '\n');
+    commit(note);
+  }
+  const cleanSite = join(temp, 'clean');
+  assert.equal(await packagePages(checkout, cleanSite), second);
+  assert.deepEqual((await readdir(join(cleanSite, 'releases'))).sort(), pair);
+  assert.deepEqual(await readFile(join(cleanSite, 'index.html')), await readFile(join(dirtySite, 'index.html')));
+  assert.deepEqual(await readFile(join(cleanSite, prefix, 'astra/old-sign.js')), await readFile(join(firstSite, prefix, 'astra/old-sign.js')));
+  await assert.rejects(readFile(join(cleanSite, 'releases', second, 'astra/old-sign.js')), { code: 'ENOENT' });
+
+  // The new entry is online but its changed module is unavailable. A client still on the
+  // previous entry must fetch the picture at exactly the URL it originally received.
+  const oldEntry = await readFile(join(firstSite, 'index.html'), 'utf8');
+  const oldPictureURL = './' + prefix + picture;
+  assert.ok(oldEntry.includes(JSON.stringify(oldPictureURL)));
+  await rm(join(cleanSite, 'releases', second, 'astra/map.js'));
+  assert.deepEqual(await readFile(join(cleanSite, oldPictureURL)), previousPicture);
+  assert.notDeepEqual(await readFile(join(cleanSite, 'releases', second, picture)), previousPicture);
+
+  await appendFile(join(checkout, 'astra/map.js'), '\n// next development build\n');
+  const nextSite = join(temp, 'next');
+  const next = await packagePages(checkout, nextSite);
+  assert.deepEqual((await readdir(join(nextSite, 'releases'))).sort(), [second, next].sort());
 });

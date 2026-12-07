@@ -25,6 +25,7 @@ import { readingRefusal, readingActions, spellActions } from './resources-magic.
 import { canWork, cicadaSong, countDanceStep, infect } from './resources-conditions.js';
 import { visibleHostile } from './perception.js';
 import { fixtureBlocks } from './map.js';
+import { usesOldClimbingRules } from './save-legacy.js';
 import { bodies, distance, occupies } from './life-space.js';
 import { douseLantern, receiveLordDose, touches } from './life-domain.js';
 
@@ -816,7 +817,8 @@ function toolActions(g, it) {
       if (
         (it.name === 'whetstone' && (!w.blade || w.wear >= 3)) ||
         (it.name === 'sewing kit' && !['clothing', 'book', 'pack'].includes(w.kind)) ||
-        (it.name === 'tape' && (w.blade || w.kind === 'rope' || w.kind === 'book'))
+        (it.name === 'tape' && (w.blade || w.kind === 'rope' || w.kind === 'book' ||
+          (isRopeLadder(w) && !usesOldClimbingRules(g))))
       )
         continue;
       a.push(
@@ -1156,6 +1158,23 @@ export function tickBody(g, effort) {
 }
 export { balks } from './resources-conditions.js';
 const wearWords = ['good', 'fair', 'poor'];
+export const isRopeLadder = it => it?.kind === 'ladder' && (it.material === 'rope' || it.name === 'rope ladder');
+
+export function climbingWear(it) {
+  const wear = it.wear ?? 0;
+  if (it.uses == null) return wear;
+  const scale = isRopeLadder(it) ? 2 : 1;
+  const left = it.uses;
+  if (left <= 0) return 3;
+  const fromClimbs = left >= 6 * scale ? 0 : left >= 3 * scale ? 1 : 2;
+  return Math.max(wear, fromClimbs);
+}
+
+export function climbingCondition(it) {
+  const wear = climbingWear(it);
+  return wear >= 3 ? 'broken' : TEXT.inCondition(wearWords[wear]);
+}
+
 export function brokenWord(it) {
   return it.wear >= 3 ? (['pack', 'clothing', 'bag', 'book'].includes(it.kind) ? 'ruined' : 'broken') : '';
 }
@@ -1193,7 +1212,9 @@ export function describeItem(g, it) {
     const size = TEXT.slot.pocketSize[it.pocketSize];
     lines.push(it.pockets ? TEXT.slot.pockets(it.pockets, size ? size + ' ' : '') : TEXT.slot.noPockets);
   }
-  if (it.kind === 'rope') {
+  if ((it.kind === 'rope' || it.kind === 'ladder') && !usesOldClimbingRules(g)) {
+    lines.push(climbingCondition(it));
+  } else if (it.kind === 'rope') {
     const condition = it.uses > 5 ? 'good' : it.uses > 2 ? 'fair' : 'poor';
     lines.push(it.uses <= 0 || brokenWord(it) ? 'broken' : TEXT.inCondition(condition));
   } else if (

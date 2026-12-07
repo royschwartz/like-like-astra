@@ -32,10 +32,11 @@ async function releases(info) {
 }
 
 async function originFor(old, packaged) {
-  const state = { stage: 'old', offline: false, interrupted: 0 };
+  const state = { stage: 'old', offline: false, interrupted: 0, rootReads: 0 };
   const server = createServer(async (req, res) => {
     if (state.offline) return req.socket.destroy();
     const path = decodeURIComponent(new URL(req.url, 'http://localhost').pathname);
+    if (path === scope) state.rootReads++;
     if (path === '/checkpoint') return res.writeHead(200, { 'Content-Type': 'text/html' }).end('<!doctype html><title>checkpoint</title>');
     if (!path.startsWith(scope)) return res.writeHead(404).end();
     const leaf = path.slice(scope.length) || 'index.html';
@@ -45,7 +46,9 @@ async function originFor(old, packaged) {
     }
     // Delay the worker update as well. The first failed navigation is handled
     // by the exact worker installed by V9, even if the browser rechecks sw.js.
-    const dir = state.stage === 'old' || (state.stage === 'interrupted' && leaf === 'sw.js') ? old : packaged;
+    const prior = (state.stage === 'interrupted' && leaf === 'sw.js') ||
+      (state.stage === 'handoff' && (leaf === 'sw.js' || path === scope + 'index.html'));
+    const dir = state.stage === 'old' || prior ? old : packaged;
     const file = resolve(dir, leaf);
     if (!file.startsWith(resolve(dir) + sep)) return res.writeHead(404).end();
     try {
@@ -146,6 +149,64 @@ async function holdCheckpoint(p) {
     };
   }));
 }
+
+test('a running game hands its manifest to the replacement controller after V9 rejects it', async ({ page, context }, info) => {
+  const { old, packaged } = await releases(info);
+  const { state, server, url } = await originFor(old, packaged);
+  try {
+    await context.addInitScript(() => {
+      window.reportedTo = [];
+      const send = ServiceWorker.prototype.postMessage;
+      ServiceWorker.prototype.postMessage = function (...args) {
+        if (args[0]?.type === 'remember-game') {
+          window.reportedTo.push(this);
+          window.lastManifest = args[0];
+        }
+        return send.apply(this, args);
+      };
+    });
+    await wake(page, url);
+    await saved(page);
+    await cachedShell(page, oldEntry, url);
+    await holdCheckpoint(page);
+    const current = await context.newPage();
+    state.stage = 'handoff';
+    await current.goto(url, { waitUntil: 'commit' });
+    const next = await entered(current);
+    expect(next).toMatch(/releases\/[a-f0-9]{64}\/src\/main\.js/);
+    // The new shell is open, still waiting for its save. Meanwhile another
+    // tab gets the prior index from a partially updated static host. The V9
+    // worker now correctly rejects the new game's manifest for that index.
+    expect(await page.evaluate(async () => (await (await fetch('index.html')).text()).includes('./src/main.js?v=30'))).toBe(true);
+    await page.evaluate(async () => { releaseCheckpoint(); await released; });
+    await loaded(current);
+    await expect.poll(() => current.evaluate(() => reportedTo.length)).toBe(1);
+    expect(await current.evaluate(() => reportedTo[0] === navigator.serviceWorker.controller)).toBe(true);
+    await cachedShell(current, oldEntry, url);
+    state.stage = 'complete';
+    await current.evaluate(async () => (await navigator.serviceWorker.ready).update());
+    await current.waitForFunction(() => navigator.serviceWorker.controller !== reportedTo[0]);
+    await expect.poll(() => current.evaluate(() => reportedTo.filter(w => w === navigator.serviceWorker.controller).length)).toBe(1);
+    await cachedShell(current, next, url);
+    // The still-open V9 tab delivers its original manifest after the handoff.
+    // The new worker checks the canonical entry and keeps the current game.
+    const checks = state.rootReads;
+    await page.evaluate(() => navigator.serviceWorker.controller.postMessage(window.lastManifest));
+    await expect.poll(() => state.rootReads).toBeGreaterThan(checks);
+    const before = await snapshot(current);
+    state.offline = true;
+    await context.setOffline(true);
+    await current.reload();
+    await loaded(current);
+    expect(await entered(current)).toBe(next);
+    expect(await snapshot(current)).toEqual(before);
+  } finally {
+    state.offline = false;
+    await context.setOffline(false);
+    server.closeAllConnections();
+    await new Promise(done => server.close(done));
+  }
+});
 
 for (const choice of ['climb down', 'jump down']) {
   test('the packaged update preserves the V9 worker, shaft choice and offline rope page · ' + choice, async ({
