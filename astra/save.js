@@ -11,7 +11,7 @@ import { legacyGuideChoices, legacyMapAbility } from './save-guide.js';
 import { withLegacyRules } from './save-legacy.js';
 
 const VERSION = 1;
-const CHOICE_FORMAT = 6;
+const CHOICE_FORMAT = 7;
 const JOURNAL = 'likelike.astra.uncommitted';
 const PENDING = JOURNAL + '.';
 const headOf = (entry) => ({ revision: entry?.revision ?? 0, writer: entry?.writer ?? null });
@@ -37,6 +37,7 @@ function targetField(row) {
   if (row?.shaft) return 'shaft';
   if (row?.ground) return 'ground';
   if (row?.pool) return 'pool';
+  if (row?.creature) return 'creature';
   return null;
 }
 
@@ -101,14 +102,14 @@ function translateCursor(g) {
   if (rows) g.page.cursor = rows[Math.min(g.page.cursor ?? 0, rows.length - 1)] ?? -1;
 }
 
-// An existing equipment or pickup selection follows the same target as rows
+// An existing selection follows the same target as rows
 // change between editions. Back remains safe when the target is gone.
 function moveActionCursors(g, from, to) {
-  if (![3, 4, 5, 6].some(format => (from < format) !== (to < format))) return;
+  if (![3, 4, 5, 6, 7].some(format => (from < format) !== (to < format))) return;
   const active = g.page;
   try {
     for (const page of [...g.stack, active]) {
-      if (!page || !['feature', 'abilities', 'item'].includes(page.id) || page.cursor < 0) continue;
+      if (!page || !['feature', 'abilities', 'item', 'entity'].includes(page.id) || page.cursor < 0) continue;
       g.page = page;
       const old = withLegacyRules(g, from, () => view(g).event);
       const index = Math.min(page.cursor ?? 0, old.options.length - 1);

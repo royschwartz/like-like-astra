@@ -1,4 +1,6 @@
 import { chance, int, makeRng, pick } from '../src/rng.js';
+import { directionFrom } from '../src/grid.js';
+import { usesOldCreatureChoices } from './save-legacy.js';
 import { playerBlow, incomingBlow } from './life-combat.js';
 import { CONFIG } from '../src/config.js';
 import { TEXT } from '../src/text.js';
@@ -14,6 +16,7 @@ import {
   animalDeath,
   approach,
   bodies,
+  creatureTarget,
   clearOldMeal,
   distance,
   free,
@@ -976,15 +979,42 @@ function animalActions(g, e, level) {
   }
   return actions;
 }
+function nameCreatureChoices(g, groups) {
+  for (const choices of groups.values()) {
+    if (new Set(choices.map(({ option }) => option.creature.key)).size < 2) continue;
+    const distances = choices.map(({ contact }) => (contact.x - g.x) ** 2 + (contact.y - g.y) ** 2);
+    const nearest = distances.indexOf(Math.min(...distances));
+    for (const [i, { option, contact }] of choices.entries()) {
+      option.label += ' · ' + directionFrom(g, contact);
+      if (i !== nearest) option.starOnly = true;
+    }
+  }
+}
+
 export function lifeActions(g, target = null) {
   if (g.depth === 0) return [];
   const level = g.dungeon.levels[g.depth],
     room = level.rooms[g.room],
     out = [];
+  const groups = !target && !usesOldCreatureChoices(g) ? new Map() : null;
   for (const e of bodies(g, g.depth, g.room)) {
     if (!touches(e, g) || (target && !occupies(e, target.x, target.y))) continue;
-    out.push(...(e.kind === 'lord' ? lordActions(g, e) : animalActions(g, e, level)));
+    // Point at the nearest occupied square. A large animal or lord can be
+    // right beside the player even when the top left of its body is farther away.
+    const contact = {
+      x: Math.max(e.x, Math.min(g.x, e.x + (e.width || 1) - 1)),
+      y: Math.max(e.y, Math.min(g.y, e.y + (e.height || 1) - 1)),
+    };
+    for (const option of e.kind === 'lord' ? lordActions(g, e) : animalActions(g, e, level)) {
+      option.creature = creatureTarget(e, option.label);
+      out.push(option);
+      if (groups) {
+        if (!groups.has(option.label)) groups.set(option.label, []);
+        groups.get(option.label).push({ option, contact });
+      }
+    }
   }
+  if (groups) nameCreatureChoices(g, groups);
   for (const f of room.features) {
     if (distance(g, f) > 1 || (target && distance(f, target) !== 0)) continue;
     if (f.kind === 'carcass') out.push(...bodyActions(g, f));

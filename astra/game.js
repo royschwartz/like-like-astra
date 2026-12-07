@@ -12,6 +12,7 @@ import { menuPage, menuSettings, hudStats, abilityColor, abilityRow, senseContro
 import { firstEncounter, firstGroundActions } from './life-first.js';
 import { guideTradePage, lordPageLines, treeAtPassage, rootTollPage } from './life-domain.js';
 import { animalName } from './life-watch.js';
+import { creatureTarget } from './life-space.js';
 import { sensedRoom, worthSensing, visibleCreatures, visibleHostile, observeSquare } from './perception.js';
 import { collectGround } from './resources-carry.js';
 import { affect } from './resources-body.js';
@@ -48,7 +49,7 @@ import {
   observedDetails,
   climbingCondition,
 } from './resources.js';
-import { usesOldClimbingRules } from './save-legacy.js';
+import { usesOldClimbingRules, usesOldCreatureChoices } from './save-legacy.js';
 import {
   near,
   at,
@@ -348,7 +349,7 @@ function attackChoice(g, e) {
         effect: { type: e.hp <= 0 ? 'kill' : 'attack', x: e.x, y: e.y, by: 'player', hit: e.hp < hp },
       };
     },
-    { color: 'red' },
+    { color: 'red', ...(['animal', 'lord'].includes(e.kind) && { creature: creatureTarget(e, 'strike') }) },
   );
 }
 function interact(g, x, y) {
@@ -522,12 +523,14 @@ function pageContent(g) {
       break;
     }
     case 'entity': {
-      const encounter = firstEncounter(g, p.entity, { strike: attackChoice(g, p.entity).run, back: () => back(g) });
-      if (encounter) return encounter;
+      const present = entitiesAt(g, p.target.x, p.target.y).includes(p.entity);
+      if (present || usesOldCreatureChoices(g)) {
+        const encounter = firstEncounter(g, p.entity, { strike: attackChoice(g, p.entity).run, back: () => back(g) });
+        if (encounter) return encounter;
+      }
       title = entityName(g, p.entity);
       lines = p.entity.kind === 'lord' ? lordPageLines(g, p.entity) : [p.entity.state].filter(Boolean);
-      if (entitiesAt(g, p.target.x, p.target.y).includes(p.entity))
-        options = [...lifeActions(g, p.target), attackChoice(g, p.entity)];
+      if (present) options = [...lifeActions(g, p.target), attackChoice(g, p.entity)];
       break;
     }
     case 'restart':
@@ -958,6 +961,7 @@ export function view(g) {
         ...(a.shaft && { shaft: a.shaft }),
         ...(a.ground && { ground: a.ground }),
         ...(a.pool && { pool: a.pool }),
+        ...(a.creature && { creature: a.creature }),
       }] : [],
     ),
     sense: !g.page ? senseControl(g, room) : null,
