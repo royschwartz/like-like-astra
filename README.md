@@ -8,7 +8,9 @@ Tap to move or interact. Hold a square to observe it. Tap your own sign for inve
 
 Walk onto a loose item to pick it up. Tap the chest or closet to take something or put it back. Carry the rope down a hole to keep it with you, or secure it above if you want to climb back. Below the bedroom, put a dagger or torch away before climbing a rope. If your hands are full, you can still jump down an open shaft. Sense gives you clues about nearby passages.
 
-Jumping can wear your pants or shoes. A blow can wear anything you have on. If a pocket, holster or pack is ruined, its contents move to another available slot or fall at your feet. You can check a garment’s condition in your inventory. Pants and boots protect your legs in thorns. Beside a thicket, sleeves guard your arms. The spare pants in the lantern room are thick cloth and wear more slowly there.
+Jumping can wear your pants or shoes. A blow can wear anything you have on. If a pocket, holster or pack is ruined, its contents move to another available slot or fall at your feet. You can check a garment’s condition in your inventory.
+
+Pants and boots protect your legs in thorns. Beside a thicket, sleeves guard your arms. The spare pants in the lantern room are thick cloth and wear more slowly there. With a blade in hand, choose “cut thorns” from the star to clear a nearby square. A dagger takes six turns. A machete or sickle takes two. The cut patch grows back after a day on that level.
 
 A jump can also break carried glass or cost a battery one charge. A safe rope descent keeps fragile supplies intact.
 

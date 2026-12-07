@@ -28,6 +28,7 @@ import {
   passageDestination,
   environmentAt,
   environmentActions,
+  thornCuts,
   stepEnvironment,
 } from './world.js';
 import { entitiesAt, populateLife, tickLife, lifeActions, observeEntity, strike } from './life.js';
@@ -492,6 +493,10 @@ function pageContent(g) {
         lines: sensed.lines.map((text, passage) => ({ text, passage })),
       }, options };
     }
+    case 'cutThorns':
+      title = 'cut thorns';
+      options = thornCuts(g);
+      break;
     case 'byHeart':
     case 'spell':
       ({ title, lines, options } = spellPage(g, p, to, () => back(g)));
