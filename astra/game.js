@@ -695,6 +695,16 @@ function planTravel(g, target) {
   const bump = ['bed', 'chest', 'closet', 'hole'].includes(known[index]) && at(path.at(-1), target);
   return { path, trail: bump ? path.slice(0, -1) : path, blocked, atRim: rim?.some(p => at(g, p)) };
 }
+
+function canKeepWalking(g, target) {
+  const next = planTravel(g, target).trail[0];
+  if (!next || entitiesAt(g, next.x, next.y).some(e => e.kind !== 'apparition')) return false;
+  if (!at(next, target)) return true;
+  // A tap on a fixture can open its page from beside it. Only prompt for a
+  // final step onto ordinary ground, loose gear, or an open flight of stairs.
+  const f = featureAt(roomOf(g), next);
+  return !f || f.kind === 'item' || (f.kind.startsWith('stairs') && !f.way && !f.locked);
+}
 function cross(g, edge, dir, events) {
   const dest = passageDestination(g.dungeon, { ...pos(g), ...edge }, dir, g.crowns.filter(Boolean).length);
   if (!dest) {
@@ -913,12 +923,22 @@ export function act(g, a) {
             g.going = there ? null : { x: target.x, y: target.y };
             const log = g.nextLogId;
             const wasVisible = g.going && visibleCreatures(g);
-            if (!move(g, step, events, there) || g.nextLogId !== log) {
+            const health = g.hp;
+            const wounds = !there && g.depth <= 2 ? new Set(g.injuries) : null;
+            const moved = move(g, step, events, there);
+            if (!moved || g.nextLogId !== log) {
               g.going = null;
             } else if (g.going) {
               const now = visibleCreatures(g);
               if (now.some(e => e.hostile || (!wasVisible.includes(e) && !at(e, target)))) g.going = null;
               else events.push({ type: 'travel', x: target.x, y: target.y, path: planTravel(g, target).trail });
+            }
+            // A first barefoot cut interrupts through its log, even without losing HP.
+            // Only suggest another tap when it can actually continue the interrupted walk.
+            if (wounds && moved && !g.going && !g.page && roomOf(g) === room && at(g, step)) {
+              const hurt = g.hp < health || g.injuries.some(wound => !wounds.has(wound));
+              if (hurt && !events.some(e => e.type === 'death') && canKeepWalking(g, target))
+                events.push({ type: 'walkHurt' });
             }
           } else {
             g.going = null;

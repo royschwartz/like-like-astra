@@ -1,0 +1,83 @@
+import { expect, test } from '@playwright/test';
+import { choose, event, level, openTile, tile, wake } from './controls.js';
+
+const message = 'tap your destination again to keep walking';
+const settled = page => page.waitForFunction(() => !__likelike.game.going && !__likelike.renderer.busy());
+
+async function descend(page, seed) {
+  await wake(page, '/?seed=' + seed);
+  await openTile(page, 'hole', 'hole');
+  await choose(page, 'jump down');
+  await level(page, 1, 'soft grass');
+  await settled(page);
+}
+
+async function checkReading(page, info, injury) {
+  const hint = page.getByText(message, { exact: true });
+  const status = page.locator('#log .line.now').filter({ hasText: injury });
+  await expect(hint).toBeVisible();
+  await expect(status).toBeVisible();
+  const note = await hint.boundingBox(), line = await status.boundingBox();
+  const map = await page.locator('#map-wrap').boundingBox();
+  expect(note.y + note.height).toBeLessThanOrEqual(line.y + 1);
+  expect(line.y + line.height).toBeLessThanOrEqual(map.y);
+  expect(note.x + note.width).toBeLessThanOrEqual(page.viewportSize().width);
+  expect(await page.locator('#controls').getByText(message).count()).toBe(0);
+  expect(await page.evaluate(text => __likelike.game.log.some(l => l.text === text), message)).toBe(false);
+  await page.screenshot({ path: info.outputPath('walk-hint.png') });
+}
+
+test('the barefoot stop gives one temporary instruction above the native injury; a second tap reaches the passage', async ({ page }, info) => {
+  await page.setViewportSize({ width: 320, height: 568 });
+  await descend(page, 1675983);
+  const exit = tile(page, 'east passage');
+  await exit.tap();
+  await checkReading(page, info, 'your feet start to bleed');
+  const state = () => page.evaluate(() => {
+    const g = __likelike.game;
+    return [g.depth, g.room, g.x, g.y, g.turn, g.hp, g.items.length, g.log.at(-1).text];
+  });
+  const stopped = await state();
+  expect(stopped).toEqual([1, 4, 4, 4, 5, 10, 0, 'your feet start to bleed']);
+  await expect(page.getByText(message)).toHaveCount(0, { timeout: 8000 });
+  expect(await state()).toEqual(stopped);
+  await exit.tap();
+  await level(page, 1, 'lantern room');
+  expect((await state()).slice(0, 7)).toEqual([1, 5, 1, 3, 11, 10, 0]);
+});
+
+test('thorns on an automatic step show the same cue once; inventory and later injuries behave normally', async ({ page }, info) => {
+  await descend(page, 382);
+  await tile(page, 'south passage').tap();
+  await level(page, 1, 'painful path');
+  await settled(page);
+  const cell = (x, y) => page.locator('#map [data-cell="' + (7 * y + x) + '"]');
+  await cell(5, 5).tap();
+  await checkReading(page, info, 'the thorns cut you');
+  await tile(page, 'you').tap();
+  await expect(event(page)).toHaveAttribute('data-id', 'inventory');
+  await expect(event(page)).not.toContainText(message);
+  await settled(page);
+  await event(page).tap({ position: { x: 12, y: 36 } });
+  await expect(event(page)).toBeHidden();
+  await expect(page.getByText(message)).toHaveCount(0);
+  await cell(1, 5).tap();
+  await settled(page);
+  await cell(2, 2).tap();
+  await expect.poll(() => page.evaluate(() => __likelike.game.hp)).toBe(8);
+  await expect(page.locator('#log .now')).toContainText('the thorns cut you');
+  await expect(page.getByText(message)).toHaveCount(0);
+});
+
+test('a mouse can resume the same destination, while an injured single arrow step stays quiet', async ({ page }) => {
+  await descend(page, 1675983);
+  const exit = tile(page, 'east passage');
+  await exit.click();
+  await expect(page.getByText(message)).toBeVisible();
+  await exit.click();
+  await level(page, 1, 'lantern room');
+  await descend(page, 1675983);
+  await page.keyboard.press('ArrowRight');
+  await expect(page.locator('#log .now')).toContainText('your feet start to bleed');
+  await expect(page.getByText(message)).toHaveCount(0);
+});
