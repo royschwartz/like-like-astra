@@ -11,7 +11,7 @@ Walk onto a loose item to pick it up. Tap the chest or closet to take something 
 <details>
 <summary>Finding level two</summary>
 
-From soft grass on level one, follow the east passage beside the wall lantern. The brown ring in the lantern room leads down to the workshop. Jump, or climb with a rope.
+From soft grass on level one, tap the east passage beside the wall lantern. If you cut your bare feet and stop, tap the passage again to keep walking. The brown ring in the lantern room leads down to the workshop. Jump, or climb with a rope.
 
 </details>
 
