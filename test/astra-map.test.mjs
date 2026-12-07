@@ -4,7 +4,9 @@ import { newGame, act, view } from '../astra/game.js';
 import { paintAstra, rememberRoom, mapCells, squareDescription, vision } from '../astra/map.js';
 import { affect } from '../astra/resources-body.js';
 import { newItem } from '../astra/resources-catalog.js';
+import { book } from '../astra/resources-magic.js';
 import { enter, roomOf } from '../astra/travel.js';
+import { itemMask } from '../esoteric/symbols.js';
 
 function setup(depth, room, x, y) {
   const game = newGame({ seed: 17, opening: false });
@@ -211,12 +213,104 @@ test('ground observations distinguish bag and bucket signs, item condition, ligh
   for (const [item, glyph, observation] of [
     [{ name: 'sack', kind: 'bag', wear: 3 }, '(', 'ruined sack, dirt'],
     [{ name: 'bucket', kind: 'bag' }, '!', 'bucket, dirt'],
-    [{ name: 'candle', kind: 'light', lit: true, fuel: 20 }, '!', 'candle, lit, dirt'],
+    [{ name: 'candle', kind: 'light', lit: true, fuel: 20 }, '¤', 'candle, lit, dirt'],
     [{ name: 'dagger', kind: 'weapon', damage: 2, wear: 3 }, '↑', 'broken dagger, dirt'],
   ]) {
     feature.item = item;
     assert.equal(mapCells(g)[17].astraMark.glyph, glyph);
     assert.equal(squareDescription(g, feature.x, feature.y), observation);
+  }
+});
+
+test('floor signs use the item’s material, cover or contents in sight and in memory', () => {
+  const g = setup(1, 4, 3, 3);
+  const room = roomOf(g);
+  const feature = { kind: 'item', x: 3, y: 2 };
+  room.features.push(feature);
+  const chalk = 'var(--chalk)', wood = 'var(--rope)', steel = 'var(--steel)';
+  for (const [item, sign, foreground] of [
+    [newItem('torch'), '↑', wood],
+    [newItem('wooden spear'), '↑', wood],
+    [newItem('dagger', { wear: 3 }), '↑', steel],
+    [newItem('arrows'), '↑', wood],
+    [newItem('deep green staff'), '↑', '#2fb35c'],
+    [newItem('steel shield'), '[', steel],
+    [newItem('hard hat'), '[', chalk],
+    [newItem('stained shirt'), 'c', chalk],
+    [newItem('belt + holster'), 'c', chalk],
+    [newItem('backpack'), '(', wood],
+    [newItem('plastic bag'), '(', chalk],
+    [newItem('box'), '(', steel],
+    [newItem('shovel'), '/', steel],
+    [newItem('flute'), '/', wood],
+    [newItem('rag'), '/', chalk],
+    [newItem('golden key'), '/', 'var(--sulphur)'],
+    [newItem('wooden ladder'), 'H', wood],
+    [newItem('aluminium ladder'), 'H', steel],
+    [newItem('rope'), '', wood],
+    [newItem('lamp oil'), '!', steel],
+    [newItem('jar'), '!', chalk],
+    [newItem('jar', { doses: [{ color: 'flesh' }] }), '!', '#f3b49c'],
+    [newItem('pot', { doses: [{ color: 'flesh' }] }), '!', chalk],
+    [newItem('jar of honey'), '%', chalk],
+    [newItem('meat', { color: 'light yellow' }), '%', '#fff7a0'],
+    [book('vital magic', 0), '?', '#ff5a48'],
+    [book('prayer', 2), '?', '#8fd8ff'],
+    [book('divination', 4), '?', '#fff7a0'],
+    [newItem('lantern'), '¤', steel],
+    [newItem('candle', { lit: true }), '¤', '#ff9a3c'],
+    [newItem('battery', { charges: 0 }), '±', '#ff9a3c'],
+    [newItem('dynamite'), '/', chalk],
+  ]) {
+    feature.item = item;
+    rememberRoom(g);
+    const visible = mapCells(g)[17];
+    const lit = paintAstra(visible, 3, 2, { look: 'dark' });
+    assert.equal(visible.state, 'visible', item.name);
+    assert.deepEqual([lit.ch, lit.fg], [sign, foreground], item.name);
+    if (item.name === 'rope') assert.equal(lit.mask, itemMask('rope'));
+    if (item.name === 'candle') assert.equal(paintAstra(visible, 3, 2, { look: 'paper' }).fg, '#b3500f');
+
+    // Replacing the item out of sight cannot change the remembered contents,
+    // ink or drawing.
+    affect(g, 'blind', 10);
+    feature.item = newItem('rag');
+    const memory = mapCells(g)[17];
+    const dim = paintAstra(memory, 3, 2, { look: 'dark' });
+    assert.equal(memory.state, 'remembered', item.name);
+    assert.deepEqual([dim.ch, dim.mask, dim.label], [lit.ch, lit.mask, lit.label], item.name);
+    assert.equal(dim.fg, 'color-mix(in srgb,' + foreground + ' 44%,var(--unknown))', item.name);
+    delete g.effects.blind;
+  }
+});
+
+test('a set trap and a running fuse show their own floor signs', () => {
+  const g = setup(1, 4, 3, 3);
+  const trap = { kind: 'trap', name: 'jaw trap', x: 3, y: 2 };
+  roomOf(g).features.push(trap);
+  const paint = () => paintAstra(mapCells(g)[17], 3, 2, { look: 'dark' });
+  assert.deepEqual([paint().ch, paint().fg, paint().label], ['^', 'var(--steel)', 'jaw trap, set']);
+  trap.kind = 'sprung trap';
+  assert.equal(paint().label, 'jaw trap, sprung');
+  g.fuse = { depth: g.depth, room: g.room, x: 3, y: 2, turns: 3 };
+  assert.deepEqual([paint().ch, paint().fg, paint().label], ['/', '#ff9a3c', 'dynamite, lit']);
+});
+
+test('an older remembered sign uses only the item details the player had already seen', () => {
+  const g = setup(1, 4, 3, 3);
+  const room = roomOf(g);
+  affect(g, 'blind', 10);
+  for (const [saved, glyph, ink] of [
+    [{ name: 'pile of clothing', glyph: 'c', color: 'light yellow' }, 'c', 'var(--chalk)'],
+    [{ name: 'broken dagger', glyph: '↑', color: 'light yellow' }, '↑', 'var(--steel)'],
+    [{ name: 'backpack · hatch, shut', glyph: '%', color: 'light yellow' }, '(', 'var(--rope)'],
+    [{ name: 'meat', glyph: '!', color: 'flesh' }, '%', '#f3b49c'],
+  ]) {
+    room.memory[17] = saved;
+    const mark = paintAstra(mapCells(g)[17], 3, 2, { look: 'dark' });
+    assert.equal(mark.ch, glyph);
+    assert.equal(mark.label, saved.name);
+    assert.ok(mark.fg.includes(ink));
   }
 });
 

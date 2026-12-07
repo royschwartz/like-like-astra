@@ -2,11 +2,13 @@ import { frame, light, litFov } from '../src/fov.js';
 import { CONFIG } from '../src/config.js';
 import { TEXT } from '../src/text.js';
 import { paintEsoteric } from '../esoteric/edition.js';
+import { itemMask } from '../esoteric/symbols.js';
 import { passageFloor } from '../esoteric/terrain.js';
 import { animalName, recognizeNearby } from './life-watch.js';
 import { LORDS } from './life-lords.js';
 import { entitiesAt } from './life.js';
 import { brokenWord, playerLight, status } from './resources.js';
+import { goods } from './resources-catalog.js';
 import { featureAt, roomOf } from './travel.js';
 
 const palette = {
@@ -21,6 +23,33 @@ const palette = {
   'light green': '#9cf06a',
   'deep green': '#2fb35c',
   black: '#8b8198',
+};
+const materialInks = {
+  chalk: 'var(--chalk)',
+  steel: 'var(--steel)',
+  wood: 'var(--rope)',
+  gold: 'var(--sulphur)',
+  flame: '#ff9a3c',
+};
+const itemSigns = {
+  weapon: '↑', ammo: '↑', armour: '[', clothing: 'c', pack: '(', bag: '(',
+  vessel: '!', food: '%', meat: '%', book: '?', light: '¤', tool: '/', key: '/',
+  dynamite: '/', battery: '±', ladder: 'H',
+};
+const usualInk = {
+  weapon: 'steel', ammo: 'wood', armour: 'steel', pack: 'wood', bag: 'wood',
+  ladder: 'wood', light: 'steel', key: 'steel', battery: 'flame',
+};
+// Table entries whose ink differs from the rest of their kind. An ordinary
+// tool is chalk, including the wraps, small packets and book of matches.
+const itemInks = {
+  club: 'wood', staff: 'wood', sling: 'wood', bow: 'wood', 'wooden spear': 'wood',
+  'bone club': 'chalk', 'broken bottle': 'chalk', 'wooden shield': 'wood',
+  'leather armour': 'wood', 'hard hat': 'chalk', cooler: 'chalk', 'plastic bag': 'chalk',
+  box: 'steel', candle: 'chalk', torch: 'wood', hook: 'steel', 'aluminium ladder': 'steel',
+  shovel: 'steel', pickaxe: 'steel', crowbar: 'steel', sickle: 'steel', whetstone: 'steel',
+  'hand net': 'wood', flute: 'wood', snare: 'steel', 'jaw trap': 'steel', filter: 'steel',
+  'lamp oil': 'steel', key: 'steel', 'golden key': 'gold',
 };
 const baseKinds = {
   bed: 'bed',
@@ -48,7 +77,7 @@ const facilitySigns = {
 };
 const animalSigns = { 1: 'b', 4: 'u', 25: 'c', 32: 's', 45: 't', 48: 'v' };
 const groundSigns = { ice: '=', thorns: '#', brambles: '#', roots: '|', seedlings: ',', nest: 'w' };
-const characters = { drain: 'o', bridge: 'H' };
+const characters = { drain: 'o' };
 const solid = new Set([
   'closet',
   'chest',
@@ -64,6 +93,7 @@ const hiddenName = (g, e) =>
 const nameOf = (f) => f.name ?? f.item?.name ?? f.kind.replace(/([A-Z])/g, ' $1').toLowerCase();
 const markArt = (name, art, color) => ({ name, art, color });
 const markGlyph = (name, glyph, color) => ({ name, glyph, color });
+const inkGlyph = (name, glyph, ink) => ({ name, glyph, ink });
 const artUrl = (name) => new URL('./art/' + name + '.png', import.meta.url).href;
 const mask = (name) => 'url("' + artUrl(name) + '")';
 
@@ -104,6 +134,32 @@ export function corpseName(f) {
   return f.name + ' ' + corpse;
 }
 
+function looseItemMark(it, name) {
+  const kind = it.kind;
+  const condition = brokenWord(it);
+  const label = condition ? TEXT.readout.modified(condition, name) : name;
+  if (kind === 'clothing') return inkGlyph(TEXT.readout.who.pile, 'c', 'chalk');
+  if (kind === 'vessel' || it.name === 'bucket') {
+    const transparent = ['vial', 'flask', 'jar', 'wine bottle', 'bottle'].includes(it.name);
+    const liquid = transparent && it.doses?.[0]?.color;
+    return markGlyph(liquid ? label + ' · ' + liquid : label, '!', liquid || null);
+  }
+  if (kind === 'rope') return { name: label, itemMask: 'rope', ink: 'wood' };
+  if (kind === 'light' && it.name === 'torch') return inkGlyph(label, '↑', 'wood');
+  if (it.name === 'lamp oil' || it.name === 'alcohol')
+    return inkGlyph(label, '!', itemInks[it.name] ?? 'chalk');
+  if (it.name === 'fruit' && it.color === 'deep green') return markGlyph(label, 'o', it.color);
+  if (!itemSigns[kind]) {
+    // Picked fungus, plants and stones retain the signs and colours of their stocks.
+    return markGlyph(label, facilitySigns[kind] ?? '!', it.color ?? null);
+  }
+  if (it.color && (it.element || goods[it.name]?.element || kind === 'book' || kind === 'meat'))
+    return markGlyph(label, itemSigns[kind], it.color);
+  const lit = it.lit && (kind === 'dynamite' || (kind === 'light' && (it.fuel ?? 1) > 0));
+  const ink = lit ? 'flame' : itemInks[it.name] ?? usualInk[kind] ?? 'chalk';
+  return inkGlyph(label, itemSigns[kind], ink);
+}
+
 function featureMark(f, g) {
   const name = f.kind === 'ceiling' ? 'hole above' : nameOf(f),
     it = f.item;
@@ -135,7 +191,10 @@ function featureMark(f, g) {
     return hasCrowns(g)
       ? { name: 'great door, open', base: 'door', color: 'light yellow' }
       : markGlyph('great door, shut', '≡', 'white');
-  if (f.kind === 'ceiling' && f.gear?.kind === 'ladder') return markGlyph(f.gear.name, 'H', 'white');
+  if (f.kind === 'trap' || f.kind === 'sprung trap')
+    return inkGlyph(name + (f.kind === 'trap' ? ', set' : ', sprung'), '^', 'steel');
+  if ((f.kind === 'ceiling' && f.gear?.kind === 'ladder') || f.kind === 'bridge')
+    return inkGlyph(f.gear?.name ?? name, 'H', itemInks[f.gear?.name ?? name] ?? 'wood');
   if (f.kind === 'ceiling' && (f.gear || f.way === 'root'))
     return { name: f.gear?.name ?? 'root', base: 'rope', color: f.way === 'root' ? 'deep green' : null };
   if (f.way === 'wheel') return { name: 'wheel', glyph: '0', color: 'white' };
@@ -146,32 +205,11 @@ function featureMark(f, g) {
     const label = ['sluice', 'drain'].includes(f.kind) ? name + ', ' + (f.open ? 'open' : 'shut') : name;
     return markGlyph(label, facilitySigns[f.kind], f.color ?? (f.battery ? 'light yellow' : 'white'));
   }
-  if (it) {
-    const clothing = it.kind === 'clothing';
-    const condition = brokenWord(it);
-    const label = clothing
-      ? TEXT.readout.who.pile
-      : condition
-        ? TEXT.readout.modified(condition, name)
-        : name;
-    if (it.kind === 'vessel') {
-      const transparent = ['vial', 'flask', 'jar', 'wine bottle', 'bottle'].includes(it.name);
-      const liquid = transparent && it.doses?.[0]?.color;
-      return markGlyph(liquid ? label + ' · ' + liquid : label, '!', liquid || null);
-    }
-    const glyph = it.damage
-      ? '↑'
-      : it.kind === 'bag'
-        ? it.name === 'bucket'
-          ? '!'
-          : '('
-        : ({ book: '?', armour: '[', clothing: 'c', rope: '~', pack: '%', battery: '=' }[it.kind] ?? '!');
-    return { name: label, glyph, color: it.color ?? 'light yellow' };
-  }
+  if (it) return looseItemMark(it, name);
   return {
     name: f.kind === 'drain' ? name + ', ' + (f.open ? 'open' : 'shut') : name,
     glyph: characters[f.kind] ?? name[0],
-    color: f.color ?? (f.kind === 'bridge' ? 'light yellow' : 'deep blue'),
+    color: f.color ?? 'deep blue',
   };
 }
 function passageMark(g, room, dir) {
@@ -342,6 +380,8 @@ export function vision(g, illumination) {
   );
 }
 function roomMark(g, room, x, y) {
+  if (g.fuse?.depth === g.depth && g.fuse.room === g.room && g.fuse.x === x && g.fuse.y === y)
+    return inkGlyph('dynamite, lit', '/', 'flame');
   const f = featureAt(room, { x, y });
   if (f?.kind === 'hole' && f.hatch?.shut) {
     const onLid = room.features.find((p) => p.kind === 'item' && p.x === x && p.y === y);
@@ -362,6 +402,33 @@ function roomMark(g, room, x, y) {
   }
   return m;
 }
+
+// Earlier saves remembered a loose object's name and character, but used a
+// single yellow ink for most items. Read only the player's saved observation.
+function rememberedMark(mark) {
+  if (!mark?.glyph || mark.ink || !mark.name) return mark ?? {};
+  const lid = ' · hatch, shut';
+  if (mark.name.endsWith(lid)) {
+    const item = rememberedMark({ ...mark, name: mark.name.slice(0, -lid.length) });
+    return { ...item, name: item.name + lid };
+  }
+  if (mark.glyph === 'c' && mark.name === TEXT.readout.who.pile)
+    return inkGlyph(mark.name, 'c', 'chalk');
+  const name = mark.name.replace(/^(?:broken|ruined) /, '');
+  const it = Object.hasOwn(goods, name) ? goods[name] : null;
+  if (!it) return mark;
+  if (it.kind === 'ladder' && mark.glyph === 'H')
+    return inkGlyph(mark.name, 'H', itemInks[name] ?? 'wood');
+  if (['jaw trap', 'snare'].includes(name) && mark.color === 'deep blue' && mark.glyph === name[0])
+    return inkGlyph(mark.name, '^', 'steel');
+  if (it.kind === 'meat') return mark.glyph === '!' ? { ...mark, glyph: '%' } : mark;
+  if (it.kind === 'food' && mark.glyph === '!') return inkGlyph(mark.name, '%', 'chalk');
+  if (mark.color !== 'light yellow') return mark;
+  // Before the change a light's remembered sign didn't record its flame.
+  if (it.kind === 'light' && it.name !== 'torch') return { ...mark, glyph: '¤' };
+  return { ...looseItemMark(it, name), name: mark.name };
+}
+
 export function rememberRoom(g) {
   const room = roomOf(g);
   room.seen ??= Array(49).fill(false);
@@ -434,7 +501,7 @@ export function mapCells(g) {
       seen = room.seen?.[i];
     const player = x === g.x && y === g.y,
       e = visible && entitiesAt(g, x, y)[0];
-    const m = visible ? roomMark(g, room, x, y) : (room.memory?.[i] ?? {});
+    const m = visible ? roomMark(g, room, x, y) : rememberedMark(room.memory?.[i]);
     const background =
       visible && terrain !== 'wall' && terrain !== 'passage'
         ? airOver(room, i, g.dungeon.levels[g.depth].elapsed ?? 0)
@@ -462,7 +529,9 @@ export function mapCells(g) {
 export function paintAstra(cell, x, y, env) {
   if (!cell?.astraMark || cell.state === 'unknown') return paintEsoteric(cell, x, y, env);
   const m = cell.astraMark,
-    fg = palette[m.color] ?? 'var(--chalk)',
+    fg = m.ink === 'flame' && env?.look === 'paper'
+      ? '#b3500f'
+      : materialInks[m.ink] ?? palette[m.color] ?? 'var(--chalk)',
     bg = 'var(--unknown)';
   const ink = cell.state === 'remembered' || m.dim ? 'color-mix(in srgb,' + fg + ' 44%,' + bg + ')' : fg;
   let paint;
@@ -478,11 +547,11 @@ export function paintAstra(cell, x, y, env) {
     if (m.cold && paint.glints) paint.glintInk = 'var(--stone)';
   } else
     paint = {
-      ch: m.art ? '' : (m.glyph ?? '.'),
+      ch: m.art || m.itemMask ? '' : (m.glyph ?? '.'),
       fg: ink,
       bg,
       label: m.name,
-      mask: m.art ? mask(m.art) : undefined,
+      mask: m.itemMask ? itemMask(m.itemMask) : m.art ? mask(m.art) : undefined,
     };
   return paint;
 }
