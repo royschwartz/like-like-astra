@@ -3,6 +3,7 @@ import { fixtureBlocks, landingDescription, lighting } from './map.js';
 import { bodies, occupies } from './life-space.js';
 import { collectGround, loose, pickupSlot, removeItem } from './resources-carry.js';
 import { chance } from '../src/rng.js';
+import { directionFrom } from '../src/grid.js';
 import { CONFIG } from '../src/config.js';
 import { TEXT } from '../src/text.js';
 import { affect } from './resources-body.js';
@@ -303,12 +304,6 @@ function lookDown(g, f) {
   return { report: { title: 'below', lines: lines.length ? lines : ['dark'] } };
 }
 
-function shaftDirection(g, f) {
-  const vertical = f.y < g.y ? 'north' : f.y > g.y ? 'south' : '';
-  const horizontal = f.x < g.x ? 'west' : f.x > g.x ? 'east' : '';
-  return vertical + horizontal || 'here';
-}
-
 function distinguishShafts(g, options) {
   const groups = new Map();
   for (const option of options) {
@@ -320,7 +315,7 @@ function distinguishShafts(g, options) {
     if (group.length < 2) continue;
     const sides = group.map(o => o.at.to.depth > g.depth ? 'below' : 'above');
     const mixed = sides.includes('above') && sides.includes('below');
-    const directions = group.map(o => shaftDirection(g, o.at));
+    const directions = group.map(o => directionFrom(g, o.at));
     const distances = group.map(({ at: f }) => (f.x - g.x) ** 2 + (f.y - g.y) ** 2);
     const nearest = distances.indexOf(Math.min(...distances));
     group.forEach((option, i) => {
