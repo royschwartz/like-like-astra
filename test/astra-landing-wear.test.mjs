@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { act, newGame, view } from '../astra/game.js';
+import { attributes } from '../astra/resources-body.js';
 import { newItem } from '../astra/resources-catalog.js';
 import { journalInput, replayInput } from '../astra/save.js';
 import { TEXT } from '../src/text.js';
@@ -39,6 +40,24 @@ function atBedroomHole(seed = 27, { moths = false, rope = false } = {}) {
   tap(g, 3, 4);
   return g;
 }
+
+test('a hurt landing uses the original injury line and attribute; older queued jumps retain their exact log', () => {
+  for (const [seed, old, message, attribute] of [
+    [1, 'sprained', TEXT.affliction.gotSprain, TEXT.affliction.sprain],
+    [7, 'broken', TEXT.affliction.gotBroken, TEXT.affliction.broken],
+  ]) {
+    for (const format of [18, 19]) {
+      const g = newGame({ seed, opening: false });
+      tap(g, 3, 4);
+      const action = journalInput(g, choice(g, 'jump down'), view(g).event);
+      assert.ok(replayInput(g, action, format));
+      assert.equal(g.depth, 1);
+      const line = g.log.at(-1);
+      assert.deepEqual([line.text, line.kind], format === 18 ? [old, 'plain'] : [message, 'bad']);
+      assert.ok(attributes(g).includes(attribute));
+    }
+  }
+});
 
 test('a V50 jump already accepted from the bedroom spends no wear roll; a new jump wears the actual pants', () => {
   const results = [];

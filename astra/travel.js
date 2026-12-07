@@ -11,7 +11,7 @@ import { climbingWear, isRopeLadder, takeItem, wound, status } from './resources
 import { openBlastHole, environmentAt, hasGoldenKey } from './world.js';
 import { soundAt } from './world-environment.js';
 import { usableMatches } from './resources-water.js';
-import { usesPreFormat11Rules, usesPreFormat16Rules, usesLegacyRules, usesOldClimbingRules, usesOldHookRules, usesOldShaftChoices } from './save-legacy.js';
+import { usesPreFormat11Rules, usesPreFormat16Rules, usesPreFormat19Rules, usesLegacyRules, usesOldClimbingRules, usesOldHookRules, usesOldShaftChoices } from './save-legacy.js';
 
 export const roomOf = (g) => g.dungeon.levels[g.depth].rooms[g.room];
 export const at = (p, q) => p && q && p.x === q.x && p.y === q.y;
@@ -238,7 +238,8 @@ function land(g) {
       : null;
   if (roll) {
     wound(g, roll === 'broken' ? 'broken leg' : 'sprained ankle', roll === 'broken' ? 3 : 2);
-    g.logLine(roll);
+    if (usesPreFormat19Rules(g)) g.logLine(roll);
+    else g.logLine(roll === 'broken' ? TEXT.affliction.gotBroken : TEXT.affliction.gotSprain, 'bad');
   }
 }
 
