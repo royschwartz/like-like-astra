@@ -12,10 +12,12 @@ const beginning = [
 ];
 const finishes = (format) => ({
   27: [
-    "wait s 22 13 w n*2 [climb down] wait*6 s*2 e s [climb down] 23 32 n*3 44 e 63 abilities",
+    // Thorns take an extra turn on levels five and ten. Rest one turn less
+    // after each crossing to reach the frozen lake while the serpent is clear.
+    `${format < 20 ? 'wait ' : ''}s 22 13 w n*2 [climb down] wait*6 s*2 e s [climb down] 23 32 n*3 44 e 63 abilities`,
     "[descend] 22 31 42 wait*12 53 e abilities [take rope] e abilities [take rope] 32 abilities [take rope] abilities [take flesh mace] wait*9 23 abilities [take rope] 34 abilities [take rope] s*2 22",
     "[climb down · slope] e*2 53 e*3 abilities [take light yellow sword] wait*9 w*3 s*2",
-    "[climb down] w 34 23 w*2 wait*12 n [climb down] wait*25 42 [sell rope · 3 love] 42 [ask about lantern]",
+    `[climb down] w 34 23 w*2 wait*${format < 20 ? 12 : 11} n [climb down] wait*25 42 [sell rope · 3 love] 42 [ask about lantern]`,
     "42 [ask about tree] inventory [flesh mace] [equip] back*2 wait*18 42 [set jaw trap] 42*3",
     "abilities [throw] [deep green staff] 11 41 31 n wait*4 s wait*3 n wait*3 s wait*3 n wait*3 s",
     "wait*3 n inventory [can of fish] [eat can of fish] wait*2 s wait*93 w abilities",
@@ -51,7 +53,7 @@ const finishes = (format) => ({
   ],
 });
 
-export function* journeyTokens(seed, format = 18) {
+export function* journeyTokens(seed, format = 20) {
   const ending = finishes(format)[seed];
   if (!ending) throw Error('No recorded journey for seed ' + seed);
   yield* expandJourney([...beginning, ...ending]);

@@ -24,14 +24,16 @@ function win(g, seed, garment, finalTurn, format) {
   assert.deepEqual([original.slot, original.wear], ['worn', format === 18 ? 0 : 1]);
 }
 
-for (const [seed, garment, finalTurn] of [[27, 'pants', 749], [137, 'belt + holster', 582]]) {
+for (const [seed, garment, oldTurn, currentTurn] of [[27, 'pants', 749, 750], [137, 'belt + holster', 582, 588]]) {
   test('Astra can be won from bed using player actions alone, seed ' + seed, () => {
-    win(newGame({ seed }), seed, garment, finalTurn, 19);
+    win(newGame({ seed }), seed, garment, currentTurn, 20);
   });
 
-  test('a format-18 victory keeps the original ' + garment + ' in good condition, seed ' + seed, () => {
-    const rules = {};
-    const g = withLegacyRules(rules, 18, () => newGame({ seed }, rules));
-    withLegacyRules(g, 18, () => win(g, seed, garment, finalTurn, 18));
-  });
+  for (const format of [18, 19]) {
+    test('format ' + format + ' preserves the original ' + garment + ' and winning turn, seed ' + seed, () => {
+      const rules = {};
+      const g = withLegacyRules(rules, format, () => newGame({ seed }, rules));
+      withLegacyRules(g, format, () => win(g, seed, garment, oldTurn, format));
+    });
+  }
 }

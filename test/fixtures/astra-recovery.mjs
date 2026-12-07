@@ -153,7 +153,7 @@ const journey = (swimming, paidPackStow, footlocker, freeHands, timedRegrowth) =
   "inventory [deep green staff] [drop] inventory [backpack]",
   "[drop] 22 13 w 42 31 n*4 31 [use computer]",
 ];
-const forageJourney = [
+const forageJourney = format => [
   ...danceJourney(true),
   // The dance ends in the D3 kitchen. Forage in the roots and return to the D2 bed.
   "43 n 51 [cheese] [leftovers] back inventory [cheese] [eat cheese] 53 e n abilities back n abilities",
@@ -188,25 +188,30 @@ const forageJourney = [
   "wait*12 n [climb down] wait*25 42 [sell rope · 3 love] 42 [ask about lantern] 42 [ask about tree] inventory",
   "[flesh mace] [equip] back*2 wait*18 42 [set jaw trap] 42*3 abilities [throw] [deep green staff] 11 41 31 n",
   "wait*4 s wait*3 n wait*3 s wait*3 n wait*3 s wait*3 n inventory [can of fish] [eat can of fish] wait*2 s",
-  "wait*93 w abilities [take deep green staff] inventory [deep green staff] [equip] back*2 e n 44 back",
-  "wait*4 n*5 44 53 e 24 33 e*3 n 21 32 [strike] abilities [throw]",
+  "wait*93 w abilities [take deep green staff] inventory [deep green staff] [equip] back*2 e n",
+  // Earlier travellers paused to inspect a creature in the frozen lake.
+  // The later crossing finds that square already clear.
+  format < 20 ? '44 back wait*4' : 'wait*3',
+  "n*5 44 53 e 24 33 e*3 n 21 32 [strike] abilities [throw]",
   "[deep green staff] 32 wait 12 s*2 25 e s 42 e 63 abilities [descend] inventory [light yellow sword] [equip]",
   "back*2 24 wait*20 35 s 42 53 e*7 wait*3 33 [strike] 33 abilities [throw] [light yellow sword] 33 inventory",
   "[backpack] [drop] w wait*60 inventory [crackers] [eat crackers] w 42 31 n*4 31 [use computer]",
 ];
 
 // Earlier editions keep both their recorded inputs and the rules that accepted them.
-export function replayRecovery(format = 19) {
-  if (format >= 19) return playForageJourney(newGame({ seed: 7 }));
+export function replayRecovery(format = 20) {
+  if (format >= 20) return playForageJourney(newGame({ seed: 7 }), format);
   const rules = {};
   const g = withLegacyRules(rules, format, () => newGame({ seed: 7 }, rules));
-  return withLegacyRules(g, format, () => format === 18 ? playForageJourney(g) : playRecovery(g, format));
+  return withLegacyRules(g, format, () => format >= 18 ? playForageJourney(g, format) : playRecovery(g, format));
 }
 
-function playForageJourney(g) {
+function playForageJourney(g, format) {
+  const lossTurn = format < 20 ? 1214 : 1215;
+  const crownTurns = format < 20 ? [359, 510, 561] : [361, 511, 562];
   const seen = new Set(), depths = new Set(), deaths = [], crowns = [], fishing = [];
   let inputs = 0, restart, rope;
-  for (const token of expandJourney(forageJourney)) {
+  for (const token of expandJourney(forageJourney(format))) {
     // A menu covers the map and HUD. Every recorded touch must be visible.
     const page = g.page && view(g).event;
     if (page) {
@@ -226,7 +231,7 @@ function playForageJourney(g) {
       assert.deepEqual([g.x, g.y, floating.x, floating.y], [4, 3, 3, 2]);
     }
     if (sellsRope) assert.ok(g.items.includes(rope) && rope.uses === 0);
-    if (token === '[restart]') assert.deepEqual([g.ended, g.love, g.turn], ['lost', 0, 1214]);
+    if (token === '[restart]') assert.deepEqual([g.ended, g.love, g.turn], ['lost', 0, lossTurn]);
 
     for (const e of act(g, journeyAction(token, page))) {
       if (e.type === 'death') deaths.push([depth, g.turn, g.bed.depth]);
@@ -269,14 +274,14 @@ function playForageJourney(g) {
   for (const line of ['your feet grow still', 'you take the tree worms', '[you eat the tree worms]',
     'nothing bites', 'bird of the branch eats fish', 'sheep eats desert herb', 'the great door opens'])
     assert.ok(seen.has(line), line);
-  assert.deepEqual(deaths, [[11, 1214, 2]]);
+  assert.deepEqual(deaths, [[11, lossTurn, 2]]);
   assert.deepEqual(fishing, [1, 1, 0]);
   assert.equal(restart, 2109675859);
   assert.deepEqual([...depths], Array.from({ length: 13 }, (_, i) => i));
   assert.deepEqual(crowns, [
-    [359, [false, true, false]], [510, [true, true, false]], [561, [true, true, true]],
+    [crownTurns[0], [false, true, false]], [crownTurns[1], [true, true, false]], [crownTurns[2], [true, true, true]],
   ]);
-  assert.deepEqual([inputs, g.ended, g.turn, g.hp], [1659, 'won', 631, 9]);
+  assert.deepEqual([inputs, g.ended, g.turn, g.hp], [format < 20 ? 1659 : 1656, 'won', format < 20 ? 631 : 632, 9]);
   return { inputs, restart, deaths, turn: g.turn, hp: g.hp, ending: g.ended };
 }
 
@@ -336,5 +341,5 @@ function playRecovery(g, format) {
 }
 
 if (process.argv.includes('--replay')) {
-  for (const format of [10, 11, 12, 13, 14, 15, 16, 17, 18, 19]) console.log({ format, ...replayRecovery(format) });
+  for (const format of [10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20]) console.log({ format, ...replayRecovery(format) });
 }
