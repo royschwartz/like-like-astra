@@ -73,6 +73,10 @@ const tiers = [
   ['visionary', 'lunatic', 'demented', 'fool'],
 ];
 const tier = (g, index) => Math.min(4, Math.floor(g.residue[index] / 4));
+export function seatCondition(g, index) {
+  const grade = tier(g, index);
+  return { grade, name: tiers[index][grade - 1] };
+}
 export function loadResidue(g, color, weight) {
   let fractions;
   if (color === 'red') fractions = [1, 0, 0];

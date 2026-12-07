@@ -261,18 +261,20 @@ test('A ranged bane strike uses the poor weapon’s remaining physical damage', 
 
 test('A clear vertical gaze warns once as a lord commits to entering the level', () => {
   for (const clouded of [false, true]) {
-    const g = game(), tree = g.lords[2], log = [];
-    Object.assign(g, { depth:11,room:4,x:1,y:1,turn:4,mood:0.1 });
-    Object.assign(tree,{state:'roused',hostile:true});
-    g.effects['vertical gaze'] = {left:300,power:1};
-    g.magic = {verticalClouded:clouded};
-    g.logLine = line => log.push(line);
-    tickLords(g,[]);
-    assert.equal(tree.jump?.depth,11);
+    const g = game(),
+      tree = g.lords[2],
+      log = [];
+    Object.assign(g, { depth: 11, room: 4, x: 1, y: 1, turn: 4, mood: 0.1 });
+    Object.assign(tree, { state: 'roused', hostile: true });
+    g.effects['vertical gaze'] = { left: 300, power: 1 };
+    g.magic = { verticalClouded: clouded };
+    g.logLine = (line) => log.push(line);
+    tickLords(g, []);
+    assert.equal(tree.jump?.depth, 11);
     g.turn++;
-    tickLords(g,[]);
-    assert.equal(log.filter(line => line === 'a sign gathers on this level').length, clouded ? 0 : 1);
-    assert.ok(Math.abs(g.mood - (clouded ? .1 : .35)) < 1e-8);
+    tickLords(g, []);
+    assert.equal(log.filter((line) => line === 'a sign gathers on this level').length, clouded ? 0 : 1);
+    assert.ok(Math.abs(g.mood - (clouded ? 0.1 : 0.35)) < 1e-8);
   }
 });
 

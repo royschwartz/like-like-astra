@@ -129,17 +129,18 @@ export function cicadaSong(g) {
   if (colony) sources.push(colony);
   return sources.some((s) => lit[s.y * 7 + s.x]) ? 'singing' : 'silent';
 }
-export function mustDance(g, effort) {
+export function mustDance(g, effort, quiet = false) {
   return (
     !!g.illnesses?.dance &&
-    (keepsStill(effort) || effort === 'observe') &&
+    (quiet || keepsStill(effort) || effort === 'observe') &&
     g.hp > 0 &&
     !g.collapse &&
-    !['held', 'still', 'swallowed', 'asleep'].some((name) => g.effects[name])
+    !['held', 'still', 'swallowed', 'asleep'].some((name) => g.effects[name]) &&
+    cicadaSong(g) !== 'singing'
   );
 }
-export function danceStep(g, effort) {
-  if (!mustDance(g, effort)) return null;
+export function danceStep(g, effort, quiet = false) {
+  if (!mustDance(g, effort, quiet)) return null;
   const room = here(g);
   const ground = obstacles(room);
   const creatures = bodies(g, g.depth, g.room);

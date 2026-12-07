@@ -323,6 +323,12 @@ function roomMark(g, room, x, y) {
       return { ...mark, name: mark.name + ' · hatch, shut' };
     }
   }
+  if (f?.kind === 'stairsUp' || f?.kind === 'stairsDown') {
+    const stair = featureMark(f, g);
+    const drop = room.features.find((p) => p.kind === 'item' && p.x === x && p.y === y);
+    if (drop) stair.name += ' · ' + featureMark(drop, g).name;
+    return stair;
+  }
   const m =
     f && !f.depleted && !((f.stock?.count ?? 1) <= 0)
       ? featureMark(f, g)

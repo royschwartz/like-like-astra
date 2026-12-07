@@ -2,6 +2,8 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { act, newGame, view } from '../astra/game.js';
 import { affect } from '../astra/resources-body.js';
+import { applyDose } from '../astra/resources-matter.js';
+import { newItem } from '../astra/resources-catalog.js';
 import { survey, surveyReport } from '../astra/plan.js';
 
 function choose(g, label) {
@@ -170,4 +172,68 @@ test('an aimed working follows the creature chosen and never substitutes its ide
   while (g.activity) act(g, { type: 'work' });
   assert.equal(g.love, price);
   assert.equal(g.magic.revelation, undefined);
+});
+
+test('the act card shows its school seat, breath, will and the actual colour of the working', () => {
+  const g = newGame({ seed: 3, opening: false });
+  learn(g, 'aware gaze', 'dim');
+  act(g, { type: 'menu', id: 'act' });
+  assert.equal(view(g).event.options.find((o) => o.spell === 'aware gaze').color, 'light-yellow');
+  act(g, { type: 'inspectSpell', name: 'aware gaze' });
+  const lines = () => view(g).event.lines.map((l) => l.text);
+  const risk = () => lines()[1].split(' · ')[5];
+  g.dungeon.levels[0].rooms[0].color = 'black';
+  assert.equal(risk(), 'slight');
+  g.residue[2] = 4;
+  assert.equal(risk(), 'sure');
+  g.residue[2] = 8;
+  g.will = 7;
+  assert.equal(risk(), 'heavy');
+  assert.ok(lines().includes('lunatic'));
+  assert.ok(lines().includes('low will'));
+  g.energy = 2;
+  assert.equal(risk(), 'grave');
+  assert.ok(lines().includes('winded'));
+  applyDose(g, { color: 'light yellow', weight: 1 });
+  assert.equal(risk(), 'heavy');
+  g.dungeon.levels[0].rooms[0].color = 'light yellow';
+  assert.equal(risk(), 'plain');
+  g.injuries.push({ name: 'broken leg', grade: 3 }, { name: 'hurt foot', grade: 2 });
+  assert.ok(lines().includes('weak'));
+  g.blood = 3;
+  assert.ok(lines().includes('failing'));
+  g.vigourLost = 1;
+  assert.ok(!view(g).event.options.some((o) => o.label.startsWith('do it')));
+});
+
+test('a prayer can spend one dose from a vial and takes its separate share only on completion', () => {
+  const g = newGame({ seed: 11, opening: false });
+  learn(g, 'house of return');
+  const vial = newItem('vial', {
+    slot: 'hand',
+    doses: [
+      { color: 'violet', weight: 2 },
+      { color: 'red', weight: 3 },
+    ],
+  });
+  const stone = { kind: 'stone', name: 'violet stone', color: 'violet', slot: 'pocket', size: 'tiny' };
+  g.items.push(vial, stone);
+  act(g, { type: 'menu', id: 'act' });
+  const prices = view(g).event.options.filter((o) => o.spell === 'house of return');
+  assert.ok(prices.some((o) => o.color === 'violet'));
+  assert.ok(!prices.some((o) => o.label.includes('+ violet stone')));
+  const label = 'the house of return · 1 love + violet dose from vial';
+  assert.ok(prices.some((o) => o.label === label));
+  const before = g.love;
+  act(g, { type: 'back' });
+  beginAct(g, label);
+  act(g, { type: 'stop' });
+  assert.equal(vial.doses.length, 2);
+  assert.ok(g.items.includes(stone));
+  beginAct(g, label);
+  while (g.activity) act(g, { type: 'work' });
+  assert.equal(g.love, before - 1);
+  assert.ok(g.items.includes(vial));
+  assert.deepEqual(vial.doses, [{ color: 'red', weight: 3 }]);
+  assert.ok(!g.items.includes(stone));
 });

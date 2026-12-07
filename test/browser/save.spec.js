@@ -104,3 +104,41 @@ test('the first visit can reload offline with the player and both ends of the ti
   await expect(event(page)).toContainText('6 yards');
   expect(await position(page)).toEqual(after);
 });
+
+test('closing the tab while disk writes are queued preserves its last inputs in a fresh tab', async ({ page, context }) => {
+  await wake(page);
+  const original = await position(page);
+  const holder = await context.newPage();
+  await holder.goto('/?seed=1');
+  // Keep the store busy just as a slow disk would. The separate tab stays
+  // alive when the player closes their game, then releases its transaction.
+  await holder.evaluate(() => new Promise(resolve => {
+    const req = indexedDB.open('likelike.astra.run', 1);
+    req.onsuccess = () => {
+      const db = req.result;
+      const tx = db.transaction('game', 'readwrite');
+      const store = tx.objectStore('game');
+      let held = true;
+      window.releaseGameStore = () => { held = false; };
+      tx.oncomplete = () => db.close();
+      function next() {
+        const read = store.get('test:disk');
+        read.onsuccess = () => { resolve(); if (held) next(); };
+      }
+      next();
+    };
+  }));
+  for (let n = 0; n < 8; n++) await page.keyboard.press('.');
+  const expected = await position(page);
+  expect(expected.turn).toBe(original.turn + 8);
+  await page.close();
+  await holder.evaluate(() => window.releaseGameStore());
+  const reopened = await context.newPage();
+  await reopened.goto('/');
+  await expect(tile(reopened, 'you')).toBeVisible();
+  expect(await position(reopened)).toEqual(expected);
+  await reopened.keyboard.press('.');
+  await reopened.reload();
+  await expect(tile(reopened, 'you')).toBeVisible();
+  expect(await position(reopened)).toEqual({ ...expected, turn: expected.turn + 1 });
+});

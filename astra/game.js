@@ -236,9 +236,9 @@ function hazards(g, effort) {
 }
 function spend(g, result, events) {
   let job = typeof result === 'number' ? { turns: result } : result || {};
-  const dancing = job.turns > 0 && mustDance(g, job.effort ?? 'work');
+  const dancing = job.turns > 0 && mustDance(g, job.effort, job.quiet);
   if (dancing) {
-    const target = danceStep(g, job.effort ?? 'work');
+    const target = danceStep(g, job.effort, job.quiet);
     g.going = null;
     g.logLine(target ? 'your feet dance a step' : 'there is no room to dance');
     job = target ? footfall(g, target) : { turns: 1, effort: 'idle' };

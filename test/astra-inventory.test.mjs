@@ -34,6 +34,69 @@ const walking = (g, x, y) => {
   act(g, { type: 'travel', x, y });
   for (let i = 0; g.going && i < 15; i++) act(g, { type: 'continue' });
 };
+test('a tower stair and a passage stop an aimed spear on the last interior square', () => {
+  for (const [depth, id, fromX, endX, thresholdX] of [
+    [1, 2, 4, 5, 6],
+    [2, 0, 2, 1, 0],
+    [1, 4, 4, 5, 6],
+  ]) {
+    const g = start();
+    Object.assign(g, { depth, room: id, x: fromX, y: 3 });
+    const spear = newItem('wooden spear');
+    assert.ok(takeItem(g, spear));
+    act(g, { type: 'menu', id: 'inv' });
+    choose(g, 'wooden spear');
+    choose(g, 'throw');
+    const events = act(g, { type: 'travel', x: thresholdX, y: 3 });
+    assert.ok(events.some((e) => e.type === 'throw' && e.x === endX && e.y === 3));
+    const ground = room(g).features.find((f) => f.item === spear);
+    assert.deepEqual([ground.x, ground.y], [endX, 3]);
+    walking(g, endX, 3);
+    assert.equal(spear.slot, 'hand');
+    walking(g, thresholdX, 3);
+    assert.ok(g.depth !== depth || g.room !== id);
+  }
+});
+
+test('both cold bedroom lamps and a cold cave lamp need a dry match to light the held torch', () => {
+  for (const [depth, id] of [
+    [0, 0],
+    [1, 2],
+  ]) {
+    const g = start();
+    Object.assign(g, { depth, room: id, x: 1, y: depth ? 2 : 3 });
+    const torch = newItem('torch', { slot: 'hand' });
+    g.items = [torch];
+    const lanterns = room(g).lights;
+    for (const sconce of lanterns) {
+      g.x = sconce.x === 0 ? 1 : 5;
+      act(g, { type: 'menu', id: 'act' });
+      choose(g, 'put out lantern');
+      assert.equal(sconce.radius, 0);
+    }
+    function canLight() {
+      act(g, { type: 'menu', id: 'act' });
+      return event(g).options.some((o) => o.label === 'light torch');
+    }
+    assert.equal(canLight(), false);
+    act(g, { type: 'back' });
+    const matches = newItem('matches', { uses: 2, slot: 'pocket' });
+    g.items.push(matches);
+    assert.equal(canLight(), true);
+    choose(g, 'light torch');
+    assert.equal(torch.lit, true);
+    assert.equal(matches.uses, 1);
+    act(g, { type: 'menu', id: 'act' });
+    choose(g, 'light lantern');
+    act(g, { type: 'menu', id: 'inv' });
+    choose(g, 'torch');
+    choose(g, 'put out torch');
+    assert.equal(torch.lit, false);
+    assert.equal(canLight(), true);
+    choose(g, 'light torch');
+    assert.equal(matches.uses, 1);
+  }
+});
 test('chest rows transfer the very item, exchange a full hand and remember the parent after put back', () => {
   const g = start();
   walking(g, 5, 2);
@@ -252,6 +315,7 @@ test('a hand bag picks up its contents with it and takes them out when a pocket 
   choose(g, 'rag');
   assert.equal(bag.contents.length, 1);
   assert.equal(g.log.at(-1).text, TEXT.log.handsFull);
+  assert.equal(event(g).lines.at(-1).text, TEXT.log.handsFull);
   loose(g, newItem('pants'));
   collectGround(g);
   const turn = g.turn;
@@ -259,6 +323,7 @@ test('a hand bag picks up its contents with it and takes them out when a pocket 
   assert.equal(g.turn, turn + 1);
   assert.equal(rag.slot, 'pocket');
   assert.equal(event(g).lines[0].text, 'sack');
+  assert.ok(!event(g).lines.some((line) => line.text === TEXT.log.handsFull));
 });
 test('the box and pouch accept fitting items, and no bag or pack contains itself', () => {
   const g = start(),

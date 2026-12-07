@@ -383,10 +383,11 @@ function lightChoice(g) {
   if (it?.kind !== 'light' || it.lit || it.fuel <= 0 || it.wear >= 3 || it.dampUntil > g.turn) return null;
   const room = here(g);
   const flame =
-    [
-      ...(room.lanterns ?? []),
-      ...(room.lights ?? []).filter((l) => ['lantern', 'fire'].includes(l.kind)),
-    ].some((l) => l.radius !== 0 && distance(g, l) <= 1) ||
+    (room.lights ?? []).some((light) => {
+      if (!(light.radius > 0) || distance(g, light) > 1) return false;
+      if (light.kind) return ['lantern', 'fire'].includes(light.kind);
+      return room.lanterns?.some((sconce) => same(sconce, light));
+    }) ||
     room.tiles.some(
       (tile, k) =>
         ['embers', 'fire', 'burning water'].includes(tile) &&
@@ -546,6 +547,7 @@ export function resourceActions(
           () =>
             duration(10, 'tend', () => {
               if (chance(g.bodyRng, 0.6)) materialAt(g, s);
+              else g.logLine?.('nothing bites');
             }),
           s,
         ),
@@ -601,6 +603,22 @@ export function resourceActions(
   }
   if (!target) a.push(...spellActions(g, aimSpells));
   return a;
+}
+function takeFitting(g, vessel, field) {
+  const child = vessel[field];
+  return {
+    label: 'take ' + child.name,
+    refusal: TEXT.log.handsFull,
+    run() {
+      if (vessel[field] !== child) return 0;
+      if (!takeItem(g, child)) {
+        g.logLine?.(TEXT.log.handsFull);
+        return 0;
+      }
+      delete vessel[field];
+      return 1;
+    },
+  };
 }
 function vesselActions(g, it) {
   const a = [];
@@ -695,14 +713,7 @@ function vesselActions(g, it) {
         );
     }
   }
-  if (it.stone)
-    a.push(
-      action('take ' + it.stone.name, () => {
-        if (!takeItem(g, it.stone)) return 0;
-        delete it.stone;
-        return 1;
-      }),
-    );
+  if (it.stone) a.push(takeFitting(g, it, 'stone'));
   else
     for (const s of g.items.filter((i) => i.kind === 'stone'))
       a.push(
@@ -984,14 +995,7 @@ export function inventoryActions(g, it, includeCarry = true) {
         }),
       );
   }
-  if (it.specimen)
-    a.push(
-      action('take ' + it.specimen.name, () => {
-        if (!takeItem(g, it.specimen)) return 0;
-        delete it.specimen;
-        return 1;
-      }),
-    );
+  if (it.specimen) a.push(takeFitting(g, it, 'specimen'));
   if (it.name === 'jar' && !it.vented && g.items.some((v) => v.blade && v.wear < 3))
     a.push(
       action('pierce lid', () => {

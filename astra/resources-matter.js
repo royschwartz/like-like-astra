@@ -41,6 +41,7 @@ export function applyDose(g, dose, stone = '') {
   if (['strong', 'aware', 'calm', 'resolute', 'vigorous', 'light', 'night-eyed'].includes(word)) turns = 100;
   if (stone === 'perpetual stone') turns *= 3;
   affect(g, word, turns, n);
+  g.effects[word].doseColor = dose.color;
   if (word === 'vigorous') g.energy = Math.min(8, g.energy + n);
   if (word === 'calm') g.mood = Math.max(0, g.mood - (n < 3 ? 0.2 : 0.5));
   if (word === 'afraid' || word === 'enraged') g.mood = Math.max(0.5, g.mood);

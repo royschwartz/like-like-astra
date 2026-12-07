@@ -40,7 +40,7 @@ export function lordPageLines(g, l) {
     lines.push('in its temple, its force returns');
   else if (l.known && l.force <= 1) lines.push('its force is nearly spent');
   if (!l.hostile && !l.jump && l.state !== 'asleep') {
-    if (l.id === 11) lines.push('the goods are laid out');
+    if (l.id === 11) lines.push('the goods are laid out', 'answers cost love');
     if (l.id === 9) lines.push(l.fruitReady > g.turn ? 'the branch is bare' : 'a branch holds out its fruit');
     if (l.id === 7 && !(l.heldUntil > g.turn) && !l.held) lines.push('the light falls on what you carry');
   }

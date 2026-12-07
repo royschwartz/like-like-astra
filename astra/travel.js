@@ -1,9 +1,10 @@
 import { chamberLedge } from './chamber.js';
 import { fixtureBlocks, landingDescription, lighting } from './map.js';
 import { bodies, occupies } from './life-space.js';
-import { collectGround, loose } from './resources-carry.js';
+import { collectGround, loose, pickupSlot } from './resources-carry.js';
 import { chance } from '../src/rng.js';
 import { CONFIG } from '../src/config.js';
+import { TEXT } from '../src/text.js';
 import { affect } from './resources-body.js';
 import { takeItem, wound, status } from './resources.js';
 import { openBlastHole, environmentAt, hasGoldenKey } from './world.js';
@@ -18,6 +19,7 @@ export function featureAt(room, p) {
     here.find((f) => f.kind === 'closet' || f.kind === 'chest') ??
     here.find((f) => f.kind === 'bridge') ??
     here.find((f) => f.kind === 'hole') ??
+    here.find((f) => f.kind === 'stairsUp' || f.kind === 'stairsDown') ??
     here.find((f) => f.kind === 'item') ??
     here.find((f) => f.kind !== 'ceiling') ??
     here[0]
@@ -84,9 +86,35 @@ function stairLanding(place) {
   };
 }
 
+export function restoreStairLanding(g) {
+  if (!g.depth || (g.x !== 0 && g.x !== 6 && g.y !== 0 && g.y !== 6)) return;
+  const f = featureAt(roomOf(g), g);
+  if (f?.kind !== 'stairsUp' && f?.kind !== 'stairsDown') return;
+  const foot = stairLanding({ depth: g.depth, room: g.room, x: g.x, y: g.y });
+  const clear = freeLanding(g, foot);
+  if (clear) Object.assign(g, { x: clear.x, y: clear.y, going: null });
+}
+
 function partner(g, f) {
   const room = g.dungeon.levels[f.to.depth].rooms[f.to.room];
   return room.features.find((p) => at(p, f.to) && p.to?.depth === g.depth && p.to?.room === g.room);
+}
+
+function takeFixedGear(g, gear, detach) {
+  if (!pickupSlot(g, gear)) {
+    g.logLine(TEXT.log.handsFull);
+    return 0;
+  }
+  const ladder = gear.kind === 'ladder';
+  return {
+    turns: ladder ? 10 : 1,
+    effort: 'work',
+    effortTurns: ladder ? 2 : 1,
+    complete() {
+      if (takeItem(g, gear)) detach();
+      else g.logLine(TEXT.log.handsFull);
+    },
+  };
 }
 function useClimb(g, gear, fixture, other) {
   if (gear.protectedClimbs > 0 && gear.protectedUntil >= g.turn) {
@@ -381,6 +409,7 @@ export function travelActions(g, target) {
                 g.logLine('the landing is occupied');
                 return;
               }
+              if (stairs) collectGround(g, f);
               enter(g, clear);
             }
             if (parted || slide) land(g);
@@ -464,19 +493,10 @@ export function travelActions(g, target) {
       const onPage = !!target;
       add(
         onPage ? rig.name : 'take ' + rig.name,
-        () => {
-          return {
-            turns: rig.kind === 'ladder' ? 10 : 1,
-            effort: 'work',
-            effortTurns: rig.kind === 'ladder' ? 2 : 1,
-            complete() {
-              if (takeItem(g, rig)) {
-                delete f.gear;
-                delete other.gear;
-              } else g.logLine('hands full');
-            },
-          };
-        },
+        () => takeFixedGear(g, rig, () => {
+          delete f.gear;
+          delete other.gear;
+        }),
         { keepPage: true, ...(onPage && { kind: 'item' }) },
       );
     }
@@ -522,15 +542,7 @@ export function bridgeActions(g, target) {
       actions.push({
         label: 'take up ladder',
         at: bridge,
-        run: () => ({
-          turns: 10,
-          effort: 'work',
-          effortTurns: 2,
-          complete() {
-            if (takeItem(g, bridge.gear)) room.features.splice(room.features.indexOf(bridge), 1);
-            else g.logLine('hands full');
-          },
-        }),
+        run: () => takeFixedGear(g, bridge.gear, () => room.features.splice(room.features.indexOf(bridge), 1)),
       });
     } else if (
       ladder &&

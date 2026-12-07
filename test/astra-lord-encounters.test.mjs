@@ -30,6 +30,7 @@ test('The Guide buys a carried rope, sells true directions and names, and rememb
     guide = g.lords[1];
   steps(g, '41 wait*12 42');
   assert.ok(lines(g).includes('the goods are laid out'));
+  assert.ok(lines(g).includes('answers cost love'));
   const purse = g.love;
   steps(g, '[ask what it wants]');
   assert.ok(lines(g).includes('payment'));
@@ -64,7 +65,7 @@ test('The waking Lantern sells a map that can be read again and a real cold flam
   steps(g, '[ask for a map · 4 love]');
   const afterMap = g.love;
   assert.ok(afterMap === purse - 4 || afterMap === purse - 5);
-  assert.ok(g.log.some(line => line.text === 'love −4'));
+  assert.ok(g.log.some((line) => line.text === 'love −4'));
   const mapped = [...g.lordMaps[11]];
   assert.equal(mapped.length, 9);
   assert.ok(mapped.every((r) => lines(g).includes(r)));
@@ -74,7 +75,7 @@ test('The waking Lantern sells a map that can be read again and a real cold flam
   steps(g, 'back 33 [take cold flame · 3 love]');
   assert.equal(g.items.find((it) => it.name === 'cold flame')?.fuel, 500);
   assert.ok(g.love === afterMap - 3 || g.love === afterMap - 4);
-  assert.ok(g.log.some(line => line.text === 'love −3'));
+  assert.ok(g.log.some((line) => line.text === 'love −3'));
 });
 
 test('The Tree can be declined at its roots; fruit feeds, taints and opens the west passage', () => {

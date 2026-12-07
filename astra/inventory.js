@@ -30,7 +30,8 @@ export function gainedItem(g, key) {
   const contains = (it, matches) =>
     matches(it) ||
     it.contents?.some((entry) => contains(entry.item, matches)) ||
-    (it.specimen && matches(it.specimen));
+    (it.specimen && matches(it.specimen)) ||
+    (it.stone && matches(it.stone));
   const find = (matches) => g.items.find(matches) ?? g.items.find((it) => contains(it, matches));
   const original = find((it) => it.gainKey === key);
   if (original) return original;
@@ -112,7 +113,15 @@ export function inventoryPage(g, p, to, back) {
     for (const child of holderContents(g, it)) {
       const action = worn
         ? to(itemName(child), { id: 'item', item: child })
-        : { keepPage: true, run: () => retrieveCarried(g, it, child) };
+        : {
+            keepPage: true,
+            run: () => {
+              const result = retrieveCarried(g, it, child);
+              if (it.contents?.some((entry) => entry.item === child)) p.feedback = TEXT.log.handsFull;
+              else delete p.feedback;
+              return result;
+            },
+          };
       options.push(entry(child, action));
     }
     if (g.items.some((child) => canStore(g, it, child)))
@@ -136,7 +145,15 @@ export function inventoryPage(g, p, to, back) {
     });
 
   for (const action of inventoryActions(g, it, false)) {
-    options.push(action.label === 'cut rope' ? { ...action, label: TEXT.item.cut } : action);
+    const {refusal, ...choice} = action;
+    if (refusal) {
+      options.push({...choice, run: () => {
+        const result = action.run();
+        if (!result) p.feedback = refusal;
+        else delete p.feedback;
+        return result;
+      }});
+    } else options.push(action.label === 'cut rope' ? { ...action, label: TEXT.item.cut } : action);
   }
   options.push(...aimActions(g, it), dropAction(g, it));
   return { title: itemName(it), lines, options };

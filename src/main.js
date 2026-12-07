@@ -63,11 +63,12 @@ const canFullscreen = esoteric && !!(document.fullscreenEnabled || document.webk
 // Explicit seed links start a reproducible run. Ordinary launches resume Astra.
 let saveStore = null;
 if (astra && !new URLSearchParams(location.search).has('seed')) {
-  let journal;
+  let journal, durable;
   try { journal = window.sessionStorage; } catch {}
+  try { durable = window.localStorage; } catch {}
   try {
     const { openSave } = await import('../astra/save.js');
-    saveStore = await openSave(window.indexedDB, journal, () => location.reload());
+    saveStore = await openSave(window.indexedDB, journal, () => location.reload(), durable);
   } catch {}
 }
 let previous = null;

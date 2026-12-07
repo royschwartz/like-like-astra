@@ -202,6 +202,7 @@ test('from the chamber through the hole, a gathered herb changes a rabbit, its m
   star(g, 'take fortune herb');
   tap(g, rabbit.x, rabbit.y);
   choose(g, 'feed fortune herb');
+  assert.ok(g.log.some((l) => l.text === 'rabbit eats fortune herb'));
   while (g.page) act(g, { type: 'back' });
   act(g, { type: 'observe', x: rabbit.x, y: rabbit.y });
   assert.ok(g.log.at(-1).text.startsWith('polluted rabbit, '));

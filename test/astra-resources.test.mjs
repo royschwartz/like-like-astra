@@ -113,6 +113,28 @@ test('the fixed deal supports the three lords, and keeps 6 charges and two meals
     }
   }
 });
+test('a completed empty cast reports the ten spent turns and leaves the fish in the water', () => {
+  const g = fresh();
+  go(g, 2, 0, 3, 2);
+  const level = g.dungeon.levels[2];
+  level.animals = [];
+  const fish = level.rooms[0].stocks.find((s) => s.name === 'fish');
+  fish.found = true;
+  const initial = fish.count;
+  takeItem(g, newItem('pants'));
+  takeItem(g, newItem('fishing line'));
+  for (const seed of [1, 2]) {
+    g.bodyRng = makeRng(seed);
+    act(g, { type: 'menu', id: 'act' });
+    const i = view(g).event.options.findIndex((o) => o.label === 'fish');
+    assert.ok(i >= 0);
+    act(g, { type: 'choose', index: i });
+  }
+  assert.equal(g.turn, 20);
+  assert.equal(g.log.at(-1).text, 'nothing bites');
+  assert.equal(g.log.at(-1).count, 2);
+  assert.equal(fish.count, initial);
+});
 test('pockets, holsters and hands are supplied by the things actually worn', () => {
   const g = fresh();
   go(g, 0, 0, 3, 2);
@@ -575,8 +597,8 @@ test('a cold wall lantern cannot light a torch; swimming puts it out and a lamp 
     room = g.dungeon.levels[0].rooms[0],
     torch = newItem('torch', { slot: 'hand' });
   g.items = [torch];
-  room.lights = [{ kind: 'lantern', radius: 0, x: g.x, y: g.y }];
-  room.lanterns = [];
+  for (const lamp of room.lights) lamp.radius = 0;
+  Object.assign(g, { x: 1, y: room.lanterns[0].y });
   assert.ok(!resourceActions(g).some((a) => a.label === 'light torch'));
   const matches = newItem('matches', { slot: 'pocket' });
   g.items.push(matches);

@@ -4,10 +4,12 @@
 import { restoreCarrying } from './resources-deal.js';
 import { restoreFirstFloor } from './world.js';
 import { restoreChamberLedge } from './chamber.js';
+import { restoreStairLanding } from './travel.js';
 import { act, attachLog } from './game.js';
 
 const VERSION = 1;
 const JOURNAL = 'likelike.astra.uncommitted';
+const PENDING = JOURNAL + '.';
 const headOf = (entry) => ({ revision: entry?.revision ?? 0, writer: entry?.writer ?? null });
 const sameHead = (a, b) => a.revision === b.revision && a.writer === b.writer;
 
@@ -16,11 +18,12 @@ function restore(world) {
   delete world.reading;
   restoreFirstFloor(world);
   restoreChamberLedge(world);
+  restoreStairLanding(world);
   restoreCarrying(world);
   return attachLog(world);
 }
 
-export async function openSave(indexedDB, journalStore, onConflict) {
+export async function openSave(indexedDB, journalStore, onConflict, durableStore) {
   if (!indexedDB) return null;
   const db = await new Promise((ok, fail) => {
     const req = indexedDB.open('likelike.astra.run', 1);
@@ -39,11 +42,47 @@ export async function openSave(indexedDB, journalStore, onConflict) {
   let resume = false;
 
   function updateJournal() {
-    try {
-      if (actions.length) journalStore?.setItem(JOURNAL, JSON.stringify({ base, writer, actions }));
-      else journalStore?.removeItem(JOURNAL);
-    } catch { /* IndexedDB is also usable when session storage is disabled. */ }
+    const record = actions.length ? JSON.stringify({ base, writer, actions }) : null;
+    for (const [store, key] of [[journalStore, JOURNAL], [durableStore, PENDING + writer]]) {
+      try {
+        if (record) store?.setItem(key, record);
+        else store?.removeItem(key);
+      } catch { /* A blocked storage area leaves the other saves available. */ }
+    }
   }
+
+  // Session storage survives reloads. The per-writer durable copy also
+  // survives closing the tab before its last IndexedDB transaction commits.
+  function pending() {
+    const records = [];
+    const collect = (store, key) => {
+      try {
+        const raw = store?.getItem(key);
+        if (!raw) return;
+        const journal = JSON.parse(raw);
+        if (journal?.base && typeof journal.writer === 'string' &&
+            Number.isSafeInteger(journal.base.revision) && Array.isArray(journal.actions))
+          records.push({ ...journal, store, key, raw });
+      } catch { /* Malformed or unavailable journal. */ }
+    };
+    collect(journalStore, JOURNAL);
+    try {
+      for (let i = 0; i < (durableStore?.length ?? 0); i++) {
+        const key = durableStore.key(i);
+        if (key?.startsWith(PENDING)) collect(durableStore, key);
+      }
+    } catch { /* A private browser may expose only the session journal. */ }
+    return records;
+  }
+
+  function discard(record) {
+    try {
+      if (record.store.getItem(record.key) === record.raw) record.store.removeItem(record.key);
+    } catch {}
+  }
+
+  const endOf = journal => journal.base.revision + journal.actions.length;
+  const follows = (head, journal) => sameHead(head, journal.base) || head.writer === journal.writer;
 
   function read() {
     return new Promise((ok, fail) => {
@@ -85,8 +124,18 @@ export async function openSave(indexedDB, journalStore, onConflict) {
         actions.splice(0, count);
         committed = true;
       } else {
-        stale = true;
-        actions = [];
+        const current = headOf(await read());
+        const prefix = current.revision - base.revision;
+        // A newly opened tab may already have recovered part of this very
+        // journal. Its checkpoint agrees with the actions still in this tab.
+        if (current.writer === writer && prefix > 0 && prefix <= actions.length) {
+          actions.splice(0, prefix);
+          base = current;
+          committed = true;
+        } else {
+          stale = true;
+          actions = [];
+        }
       }
       updateJournal();
     } catch {
@@ -105,27 +154,32 @@ export async function openSave(indexedDB, journalStore, onConflict) {
       if (!saved) return null;
       if (saved.version !== VERSION) throw new Error('Unknown Astra save version');
       let g = restore(saved.world);
-      let journal;
-      try { journal = JSON.parse(journalStore?.getItem(JOURNAL) ?? 'null'); } catch {}
-      if (journal?.base && Array.isArray(journal.actions)) {
-        const following = sameHead(base, journal.base) || base.writer === journal.writer;
+      const records = pending();
+      for (;;) {
+        const journal = records.filter(j => follows(base, j) && j.base.revision <= base.revision && endOf(j) > base.revision)
+          .sort((a, b) => endOf(b) - endOf(a))[0];
+        if (!journal) break;
         const offset = base.revision - journal.base.revision;
-        if (following && offset >= 0 && offset < journal.actions.length) {
-          // Resume from the committed prefix. A continue or aimed throw
-          // still needs its target while replaying an interrupted gesture.
-          for (const action of journal.actions.slice(offset)) {
-            if (action.type === 'resume') { g.going = null; g.aiming = null; g.activity = null; }
-            else act(g, action);
-          }
-          const next = { writer, revision: journal.base.revision + journal.actions.length };
-          const stored = await checkpoint(g, base, next);
-          if (stored) base = next;
-          else {
-            const newer = await read();
-            g = restore(newer.world);
-            base = headOf(newer);
-          }
+        for (const action of journal.actions.slice(offset)) {
+          if (action.type === 'resume') { g.going = null; g.aiming = null; g.activity = null; }
+          else act(g, action);
         }
+        const next = { writer: journal.writer, revision: endOf(journal) };
+        if (await checkpoint(g, base, next)) base = next;
+        else {
+          // The live tab may have committed a shorter prefix while we were
+          // replaying. Start from its checkpoint and recover the remainder.
+          const newer = await read();
+          if (newer.version !== VERSION) throw new Error('Unknown Astra save version');
+          g = restore(newer.world);
+          base = headOf(newer);
+        }
+      }
+      for (const record of records) {
+        // An active tab can append to its record while this one opens. Only
+        // discard the exact copy read above and only after its branch is settled.
+        if (endOf(record) <= base.revision ||
+            (record.base.revision < base.revision && !follows(base, record))) discard(record);
       }
       updateJournal();
       resume = !!(g.going || g.aiming || g.activity);

@@ -861,6 +861,7 @@ function animalActions(g, e, level) {
         if (food.meals > 1) food.meals--;
         else removeItem(g, food);
         e.ate++;
+        g.logLine(e.name + ' eats ' + food.name);
         if (e.temper !== 'shy') acceptMeal(g, e);
         e.awakeAt = Math.min(e.awakeAt, level.lifeTurn);
         e.state = 'eating';
@@ -884,7 +885,8 @@ function animalActions(g, e, level) {
           e.comfortUntil = level.lifeTurn + 3;
           e.state = 'cuddling';
           g.mood = Math.max(0, g.mood - 0.08);
-        }
+          g.logLine(e.name + ' cuddles you');
+        } else g.logLine(e.name + ' grows calmer');
         return 1;
       },
     });
@@ -900,7 +902,11 @@ function animalActions(g, e, level) {
       label: 'play',
       run: () => {
         e.trust++;
-        e.friend = e.trust >= 3;
+        g.logLine('you play with the ' + e.name);
+        if (!e.friend && e.trust >= 3) {
+          e.friend = true;
+          g.logLine(e.name + ', friendly', 'good');
+        }
         e.state = 'playing';
         e.playAfter = level.lifeTurn + 20;
         g.mood = Math.max(0, (g.mood || 0) - 0.1);

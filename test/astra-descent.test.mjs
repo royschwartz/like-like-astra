@@ -3,7 +3,7 @@ import test from 'node:test';
 import { act, newGame, view } from '../astra/game.js';
 import { chamberLedge, furnitureActions, restoreChamberLedge } from '../astra/chamber.js';
 import { mapCells, obstacles, paintAstra, rememberRoom } from '../astra/map.js';
-import { featureAt, roomOf, travelActions } from '../astra/travel.js';
+import { featureAt, restoreStairLanding, roomOf, travelActions } from '../astra/travel.js';
 import { newItem } from '../astra/resources-catalog.js';
 import { storeCarried } from '../astra/resources-carry.js';
 import {
@@ -196,6 +196,33 @@ test('the bedroom rope works from both ends when spent', () => {
   assert.deepEqual([g.depth, g.x, g.y], [0, 2, 4]);
 });
 
+test('with full hands a rope or ladder stays fixed, with a refusal before any time or energy is spent', () => {
+  for (const setup of ['rope', 'wooden ladder', 'bridge']) {
+    const g = start();
+    Object.assign(g, { depth: 1, room: 5, x: 2, y: 3 });
+    const upper = roomOf(g);
+    const hole = upper.features.find((f) => f.kind === 'hole');
+    const lower = g.dungeon.levels[hole.to.depth].rooms[hole.to.room];
+    const ceiling = lower.features.find((f) => f.kind === 'ceiling' && f.x === hole.to.x && f.y === hole.to.y);
+    const gear = newItem(setup === 'bridge' ? 'wooden ladder' : setup);
+    if (setup === 'bridge') upper.features.push({ kind: 'bridge', name: gear.name, gear, x: 3, y: 3 });
+    else hole.gear = ceiling.gear = gear;
+    g.items.push(newItem('wooden spear', { slot: 'hand' }));
+    tap(g, { x: 3, y: 3 });
+    const before = [g.turn, g.energy];
+    choose(g, setup === 'bridge' ? 'take up ladder' : gear.name);
+    assert.deepEqual([g.turn, g.energy], before);
+    assert.match(g.log.at(-1).text, /your hands are full/);
+    if (setup === 'bridge') assert.ok(upper.features.some((f) => f.kind === 'bridge' && f.gear === gear));
+    else {
+      assert.equal(hole.gear, gear);
+      assert.equal(ceiling.gear, gear);
+      assert.equal(g.page.id, 'feature');
+      assert.ok(view(g).event.options.some((o) => o.label === 'climb down'));
+    }
+  }
+});
+
 test('a tap past the ring goes around it and an arrow toward it opens its page', () => {
   const g = start();
   Object.assign(g, { x: 2, y: 4 });
@@ -350,6 +377,29 @@ test('the toad key opens the door from a nested pouch, and remains in its pouch'
   assert.equal(g.room, 2);
   assert.equal(bag.contents[0].item, pouch);
   assert.equal(pouch.contents[0].item, key);
+});
+
+test('a saved player on a staircase keeps their inventory page and can use the stair through loose gear', () => {
+  const g = start();
+  const inventory = { id: 'inventory', cursor: 1 };
+  Object.assign(g, { depth: 1, room: 2, x: 6, y: 3, page: inventory, turn: 45 });
+  const room = roomOf(g);
+  const spear = newItem('wooden spear');
+  const drop = { kind: 'item', item: spear, x: 6, y: 3 };
+  room.features.push(drop);
+  restoreStairLanding(g);
+  assert.deepEqual([g.depth, g.room, g.x, g.y, g.turn], [1, 2, 5, 3, 45]);
+  assert.equal(g.page, inventory);
+  assert.ok(room.features.includes(drop));
+  act(g, { type: 'back' });
+  rememberRoom(g);
+  const cells = mapCells(g);
+  assert.match(cells[27].label, /stairs down · wooden spear/);
+  assert.equal(paintAstra(cells[27], 6, 3, { cells, size: 7 }).mask, stairsDownMask('e'));
+  tap(g, { x: 6, y: 3 });
+  assert.deepEqual([g.depth, g.room], [2, 0]);
+  assert.ok(g.items.includes(spear));
+  assert.ok(!room.features.includes(drop));
 });
 
 test('a passage skirts an occupied entrance and explains a wholly blocked exit on repeated taps', () => {

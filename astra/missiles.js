@@ -54,9 +54,12 @@ export function flight(g, to) {
       y += sy;
     }
     if (
-      room.tiles[y * 7 + x] === 'wall' ||
+      ['wall', 'passage'].includes(room.tiles[y * 7 + x]) ||
       room.features.some(
-        (f) => f.x === x && f.y === y && (fixtureBlocks(f) || (f.kind === 'goldenDoor' && f.locked)),
+        (f) =>
+          f.x === x &&
+          f.y === y &&
+          (fixtureBlocks(f) || ['stairsUp', 'stairsDown', 'goldenDoor'].includes(f.kind)),
       )
     )
       break;
@@ -101,6 +104,7 @@ export function release(g, to, events = []) {
       if (--missile.coat.uses === 0) delete missile.coat;
     }
   } else if (!glass) removeItem(g, missile);
+  const initialWear = projectile.wear ?? 0;
   const room = roomOf(g);
   const onSquare = room.features.filter((f) => f.x === end.x && f.y === end.y);
   const hole = onSquare.find((f) => f.kind === 'hole');
@@ -140,14 +144,13 @@ export function release(g, to, events = []) {
     events.push({ type: 'attack', by: 'player', x: end.x, y: end.y, hit: !!onTarget, dmg });
     if (health > 0 && body.hp <= 0) events.push({ type: 'kill', x: end.x, y: end.y });
   }
-  const before = glass ? 0 : (projectile.wear ?? 0);
   if (projectile.kind === 'battery' && projectile.charges > 0 && chance(g.rng, 0.25)) projectile.charges--;
   if (!shot && projectile.damage && projectile.kind !== 'ammo') {
     const wear = CONFIG.wears;
     const group = projectile.name === 'wooden spear' ? 'spear' : projectile.name;
     const risk = (wear.thrown[group] ?? 0.12) * (down ? wear.downHole : 1);
     const roll = float(g.rng);
-    projectile.wear = Math.min(3, before + (roll < risk * wear.hard ? 2 : Number(roll < risk)));
+    projectile.wear = Math.min(3, (projectile.wear ?? 0) + (roll < risk * wear.hard ? 2 : Number(roll < risk)));
   }
   if (shot && projectile.name === 'arrow' && chance(g.rng, 0.3)) projectile.wear = 3;
   const landing = down ? hole.to : end;
@@ -165,7 +168,7 @@ export function release(g, to, events = []) {
     g.logLine(TEXT.log.throwsDown(name));
   } else {
     if (!body) g.logLine(TEXT.log.throws(name));
-    if (projectile.wear > before) {
+    if (projectile.wear > initialWear) {
       g.logLine(
         projectile.wear >= 3
           ? TEXT.log.breaks(name, 'broken')

@@ -144,9 +144,11 @@ function gained(g, it, wording) {
     line.itemName = name;
   }
 }
+export function pickupSlot(g, it) {
+  return it && !g.items.includes(it) ? firstFit(g, it, destinations(it)) : undefined;
+}
 export function takeItem(g, it, wording = TEXT.log.take) {
-  if (!it || g.items.includes(it)) return false;
-  const slot = firstFit(g, it, destinations(it));
+  const slot = pickupSlot(g, it);
   if (!slot) return false;
   delete it.laidByPlayer;
   if (slot === 'bag') {
@@ -162,9 +164,9 @@ export function takeItem(g, it, wording = TEXT.log.take) {
   gained(g, it, wording);
   return true;
 }
-export function collectGround(g) {
+export function collectGround(g, at = g) {
   const room = here(g);
-  const pile = room.features.filter((f) => f.kind === 'item' && f.x === g.x && f.y === g.y);
+  const pile = room.features.filter((f) => f.kind === 'item' && f.x === at.x && f.y === at.y);
   let refused = false;
   for (const feature of pile) {
     if (takeItem(g, feature.item, TEXT.log.pickUp)) room.features.splice(room.features.indexOf(feature), 1);
@@ -221,6 +223,9 @@ export function layDown(room, it, x, y) {
               'squeezer',
               'refrigerator',
               'healingMachine',
+              'stairsUp',
+              'stairsDown',
+              'goldenDoor',
             ].includes(f.kind),
         )
       )
