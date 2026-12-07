@@ -731,7 +731,7 @@ function actReport(g, name) {
       : s.school === 'prayer'
         ? 'voice'
         : 'gaze',
-    c.turns + ' turns',
+    c.turns === 1 ? '1 turn' : c.turns + ' turns',
     s.cost + ' love',
     c.energy + ' energy',
     risks[c.risk],
