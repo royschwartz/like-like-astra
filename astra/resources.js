@@ -14,6 +14,7 @@ import {
   hand,
   here,
   isSoftHolder,
+  itemLocation,
   loose,
   layDown,
   removeItem,
@@ -478,18 +479,20 @@ function soakLights(g, room) {
     it.dampUntil = g.turn + 60;
   }
 }
-// Give identical vessel names their carrying locations. Number the vessels
-// only when those locations and visible fittings also match.
-function fillLocation(v, vessels, waterQuality = false) {
-  const sameName = vessels.filter(other => other.name === v.name);
+// A number is only needed when the player sees two otherwise identical choices.
+function choiceLocation(item, candidates, describe) {
+  const sameName = candidates.filter(other => other.name === item.name);
   if (sameName.length < 2) return '';
-  const describe = it => [
-    vesselLocation(it), it.vented && 'lid with holes', waterQuality && (it.foul ? 'foul water' : 'water'),
-  ].filter(Boolean).join(', ');
-  const place = describe(v);
+  const place = describe(item);
   const peers = sameName.filter(other => describe(other) === place);
-  const number = peers.length > 1 ? (peers.indexOf(v) + 1) + ' of ' + peers.length : '';
+  const number = peers.length > 1 ? (peers.indexOf(item) + 1) + ' of ' + peers.length : '';
   return [place, number].filter(Boolean).join(', ');
+}
+
+function fillLocation(v, vessels, waterQuality = false) {
+  return choiceLocation(v, vessels, it => [
+    vesselLocation(it), it.vented && 'lid with holes', waterQuality && (it.foul ? 'foul water' : 'water'),
+  ].filter(Boolean).join(', '));
 }
 
 const emptyWaterPot = it => it.name === 'pot' && !it.water && !it.doses.length;
@@ -911,24 +914,31 @@ function toolActions(g, it) {
         }),
       );
   if (['whetstone', 'sewing kit', 'tape'].includes(it.name)) {
-    for (const w of g.items.filter((w) => w.wear > 0 && !(w.element && w.wear >= 3))) {
-      const softHolder = isSoftHolder(w) && !usesPreFormat10Rules(g);
-      if (
-        (it.name === 'whetstone' && (!w.blade || w.wear >= 3)) ||
-        (it.name === 'sewing kit' && !['clothing', 'book', 'pack'].includes(w.kind) && !softHolder) ||
-        (it.name === 'tape' && (w.blade || w.kind === 'rope' || w.kind === 'book' ||
-          (isRopeLadder(w) && !usesOldClimbingRules(g)) ||
-          (isGlassContainer(w) && !usesPreFormat8Rules(g))))
-      )
-        continue;
+    const formerMenu = usesPreFormat10Rules(g);
+    const targets = g.items.filter(w => {
+      if (!(w.wear > 0) || (w.element && w.wear >= 3)) return false;
+      if (it.name === 'whetstone') return w.blade && w.wear < 3;
+      if (it.name === 'sewing kit')
+        return ['clothing', 'book', 'pack'].includes(w.kind) || (!formerMenu && isSoftHolder(w));
+      return !w.blade && w.kind !== 'rope' && w.kind !== 'book' &&
+        !(isRopeLadder(w) && !usesOldClimbingRules(g)) && !(isGlassContainer(w) && !usesPreFormat8Rules(g));
+    });
+    for (const w of targets) {
       const repair = action('mend ' + w.name, () =>
         duration(it.name === 'whetstone' ? 10 : it.name === 'sewing kit' ? 20 : 5, 'tend', () => {
           w.wear--;
           finishUse(g, it);
-          if (softHolder) reportHolderCondition(g, w);
+          if (!formerMenu && isSoftHolder(w)) reportHolderCondition(g, w);
         }),
       );
-      if (softHolder) repair.itemKey = actionItemKey(g, w);
+      // Old menus had no place text. Their previously selected row can still
+      // be followed to its current location if the held item already has an ID.
+      repair.itemKey = formerMenu ? w.actionKey ?? w.gainKey : actionItemKey(g, w);
+      if (!formerMenu) {
+        const place = choiceLocation(w, targets, item =>
+          [itemLocation(item), brokenWord(item) || wearWords[item.wear]].filter(Boolean).join(', '));
+        if (place) repair.place = place;
+      }
       a.push(repair);
     }
   }

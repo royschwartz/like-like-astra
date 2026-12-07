@@ -209,10 +209,34 @@ test('a queued sewing choice keeps the selected physical pouch when identical en
   const page = view(g).event;
   const choices = page.options.filter(o => o.label === 'mend pouch');
   assert.deepEqual(choices.map(c => c.itemKey), [first.gainKey, second.gainKey]);
+  assert.deepEqual(choices.map(c => c.place), ['in pocket, poor, 1 of 2', 'in pocket, poor, 2 of 2']);
   const recorded = journalInput(g, { type: 'choose', index: page.options.indexOf(choices[1]) }, page);
   g.items.reverse();
   assert.equal(replayInput(g, recorded, 10), true);
   assert.deepEqual([first.wear, second.wear, kit.uses, g.turn], [2, 1, 3, 20]);
+});
+
+test('an older tape choice mends its original bag and the new menu shows location and condition', () => {
+  const g = fresh();
+  const tape = newItem('tape');
+  const poor = newItem('plastic bag', { wear: 2 });
+  const torn = newItem('plastic bag', { wear: 3 });
+  const pack = newItem('backpack');
+  for (const item of [newItem('pants'), pack, tape, poor, torn]) assert.ok(takeItem(g, item));
+  assert.equal(storeCarried(g, pack, torn), 1);
+  inspect(g, tape);
+  const pick = page => page.options.filter(o => o.label === 'mend plastic bag');
+  assert.deepEqual(pick(view(g).event).map(o => o.place), ['in pocket, poor', 'in pack, ruined']);
+  const original = withLegacyRules(g, 9, () => {
+    const page = view(g).event;
+    const choices = pick(page);
+    assert.deepEqual(choices.map(o => o.place), [undefined, undefined]);
+    const input = journalInput(g, { type: 'choose', index: page.options.indexOf(choices[1]) }, page);
+    delete input.choice.key; // V39 tape stored the row ordinal, before item IDs were included.
+    return input;
+  });
+  assert.equal(replayInput(g, original, 9), true);
+  assert.deepEqual([poor.wear, torn.wear, tape.uses, g.turn], [2, 2, 3, 5]);
 });
 
 test('four repairs use up the kit, showing half-gone and almost used up on the way', () => {
