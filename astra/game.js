@@ -969,6 +969,7 @@ export function view(g) {
         ...(a.pool && { pool: a.pool }),
         ...(a.water && { water: a.water }),
         ...(a.creature && { creature: a.creature }),
+        ...(a.battery && { battery: a.battery }),
       }] : [],
     ),
     sense: !g.page ? senseControl(g, room) : null,

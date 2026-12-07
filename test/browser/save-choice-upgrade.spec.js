@@ -7,6 +7,7 @@ import { promisify } from 'node:util';
 import { choose, event, level, openJourneySetup, openTile, wake } from './controls.js';
 import { lightCandle, reachFalls, swimTo, waterGear } from '../fixtures/astra-swimming-gear.js';
 import * as campaign from '../../astra/game.js';
+import { workshopBatteryRoute } from '../fixtures/astra-machine-batteries.js';
 import { reachBlackWater } from '../fixtures/astra-water-pots.js';
 
 const git = promisify(execFile);
@@ -27,6 +28,7 @@ const v20 = 'f36c7153e1c24c9e4daf2e2b1da39db6d3e8c6c1';
 const v21 = 'b3bec19a5a4b55e7d0268787294c3ce41e364cb5';
 const v44 = '739f2f4790e28cf2b580b453c37922dfc3a77d7a';
 const v45 = '71760410390fad9901e0181dc587b45714f1ae3d';
+const v46 = 'e0e18a809c61005f0374513623f5a335ddc9db67';
 const types = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.woff2': 'font/woff2', '.png': 'image/png' };
 
 async function oldFile(file, revision) {
@@ -47,6 +49,7 @@ async function oldFile(file, revision) {
     [v21]: process.env.ASTRA_V21_DIR,
     [v44]: process.env.ASTRA_V44_DIR,
     [v45]: process.env.ASTRA_V45_DIR,
+    [v46]: process.env.ASTRA_V46_DIR,
   }[revision];
   if (directory) return readFile(resolve(directory, file));
   const result = await git('git', ['show', revision + ':' + file], { cwd: root, encoding: 'buffer', maxBuffer: 16 * 1024 * 1024 });
@@ -1479,3 +1482,78 @@ test('a V45 fishing line picked from the ten-item House of Dream chest is recove
   await openTile(current, 'chest', 'chest');
   expect(await chest(current)).toEqual({ ...accepted, selected: 'rope' });
 });
+
+for (const pending of [false, true]) {
+  test('a V46 equal-charge battery ' + (pending ? 'tap survives a closed writer' : 'cursor keeps the battery in hand'), async ({ page, context }) => {
+    await oldClient(page, v46);
+    const journey = await openJourneySetup(page);
+    await page.evaluate(async ({ journey, route }) => {
+      const { act, newGame, view } = await import('./astra/game.js');
+      const { openSave } = await import('./astra/save.js');
+      const { expandJourney, journeyAction } = await import(journey);
+      const g = newGame({ seed: 27 });
+      for (const token of expandJourney(route)) {
+        act(g, journeyAction(token, g.page && view(g).event));
+        while (g.going) act(g, { type: 'continue' });
+      }
+      await (await openSave(indexedDB, sessionStorage)).start(g);
+    }, { journey, route: workshopBatteryRoute });
+    await page.goto('/');
+    await page.waitForFunction(() => !!window.__likelike);
+    const stock = tab => tab.evaluate(() => {
+      const { game: g } = window.__likelike;
+      const machine = g.dungeon.levels[2].rooms[5].features.find(f => f.kind === 'squeezer');
+      return {
+        turn: g.turn, installed: machine.battery?.gainKey ?? null,
+        carried: g.items.filter(it => it.kind === 'battery').map(it => [it.gainKey, it.slot, it.charges]),
+      };
+    });
+    const pair = { turn: 49, installed: null, carried: [['item-17', 'pack', 3], ['item-8', 'hand', 3]] };
+    const installed = { turn: 50, installed: 'item-8', carried: [['item-17', 'pack', 3]] };
+    expect(await stock(page)).toEqual(pair);
+    await page.locator('#map [data-cell="19"]').tap();
+    const duplicates = event(page).getByRole('button', { name: 'insert battery · 3/8', exact: true });
+    await expect(duplicates).toHaveCount(2);
+    const index = Number(await duplicates.nth(1).getAttribute('data-choose'));
+    for (let n = 0; n < index; n++) {
+      await page.waitForFunction(() => !window.__likelike.renderer.busy());
+      await page.keyboard.press('ArrowDown');
+    }
+    await expect(duplicates.nth(1)).toHaveClass(/cursor/);
+    await page.waitForFunction(() => !sessionStorage.getItem('likelike.astra.uncommitted'));
+    if (pending) {
+      const holder = await context.newPage();
+      await holdDatabase(holder);
+      await duplicates.nth(1).tap();
+      expect(await stock(page)).toEqual(installed);
+      const journal = await pendingJournal(page);
+      expect(journal.choiceFormat).toBe(15);
+      expect(journal.actions.at(-1).choice).toMatchObject({ label: 'insert battery · 3/8', count: 2, ordinal: 1 });
+      await page.close();
+      await holder.evaluate(() => window.releaseGameStore());
+    } else await page.close();
+
+    const current = await context.newPage();
+    await current.goto('/');
+    await current.waitForFunction(() => !!window.__likelike);
+    if (!pending) {
+      expect(await stock(current)).toEqual(pair);
+      const hand = event(current).getByRole('button', { name: 'insert battery · 3/8 · in hand', exact: true });
+      await expect(hand).toHaveClass(/cursor/);
+      await expect(event(current).getByRole('button', { name: 'insert battery · 3/8 · in pack', exact: true })).toBeVisible();
+      await hand.tap();
+    }
+    expect(await stock(current)).toEqual(installed);
+    await current.reload();
+    await current.waitForFunction(() => !!window.__likelike);
+    expect(await stock(current)).toEqual(installed);
+    if (pending) {
+      await current.locator('#map [data-cell="19"]').tap();
+      await choose(current, 'take battery · 3/8');
+      expect(await stock(current)).toEqual({ ...pair, turn: 51 });
+      await current.locator('#btn-act').tap();
+      await choose(current, 'insert battery · 3/8 · in pack');
+      expect(await stock(current)).toEqual({ turn: 52, installed: 'item-17', carried: [['item-8', 'hand', 3]] });
+    }
+  });
+}
