@@ -352,7 +352,9 @@ export const wasPocketSupply = (it) => it.name === 'pot' || it.name === 'caniste
 export function newItem(name, patch = {}) {
   const source = goods[name] ?? { name, kind: 'tool', size: 'small' };
   const description = TEXT.slot[originalText[name]] ?? descriptions[name];
-  return { ...source, description, ...(source.doses ? { doses: [] } : {}), ...patch };
+  const item = { ...source, description, ...(source.doses ? { doses: [] } : {}), ...patch };
+  if (name === 'plastic bag' && item.contents?.length) item.size = 'large';
+  return item;
 }
 export function normalizeItem(raw) {
   if (raw.name && raw.kind) return raw;

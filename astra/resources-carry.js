@@ -476,7 +476,8 @@ export function holderContents(g, holder) {
 }
 export function canStore(g, holder, it) {
   if (!g.items.includes(holder) || !g.items.includes(it) || it === holder || it.slot === 'worn') return false;
-  if (isFoldedBag(g, holder) && holder.slot !== 'hand' && hand(g) && hand(g) !== it) return false;
+  const held = hand(g);
+  if (isFoldedBag(g, holder) && held && held !== holder && held !== it) return false;
   if (holder.kind === 'pack' && holder.slot === 'worn')
     return !['pack', 'strap'].includes(it.slot) && !!firstFit(g, it, ['pack', 'strap']);
   return roomIn(g, holder, it);
@@ -509,7 +510,7 @@ export function retrieveCarried(g, holder, it) {
     setSlot(holder, bagSlot);
   }
   holder.contents.splice(index, 1);
-  if (holder.name === 'plastic bag' && !holder.contents.length && !usesPreFormat9Rules(g)) holder.size = 'tiny';
+  if (holder.name === 'plastic bag' && !holder.contents.length) holder.size = 'tiny';
   takeItem(g, it);
   return Number(!!holder.bag || holder.kind === 'pack');
 }
