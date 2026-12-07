@@ -4,29 +4,39 @@ import { choose, event, level, openTile, tile, wake } from './controls.js';
 
 // All game input in these tests goes through the visible touch controls.
 // The simulation is read solely to wait for a walk and to check a saved turn.
-test('empty-handed descent through the lantern room and resumption on the second floor', async ({ page }) => {
-  const errors = [];
-  page.on('pageerror', e => errors.push(e.message));
-  await wake(page);
-  await openTile(page, 'hole', 'hole');
-  await choose(page, 'jump down');
-  await level(page, 1, 'soft grass');
-  await tile(page, 'east passage').tap();
-  await level(page, 1, 'lantern room');
-  await openTile(page, 'hole', 'hole');
-  await choose(page, 'jump down');
-  await level(page, 2, 'workshop');
-  const position = () => page.evaluate(() => {
-    const { depth, room, x, y, turn } = window.__likelike.game;
-    return [depth, room, x, y, turn];
+for (const [route, seed] of [['uninterrupted', 319], ['after a barefoot injury', 1675983]]) {
+  test('empty-handed descent ' + route + ' and resumption in the workshop', async ({ page }) => {
+    const errors = [];
+    page.on('pageerror', e => errors.push(e.message));
+    // Set the start time on an ordinary saved game. The second walk stops on dirt.
+    await page.clock.setFixedTime(812 * 2147483647 + seed);
+    await wake(page);
+    await openTile(page, 'hole', 'hole');
+    await choose(page, 'jump down');
+    await level(page, 1, 'soft grass');
+    await tile(page, 'east passage').tap();
+    if (route === 'after a barefoot injury') {
+      await expect(page.locator('#log .now')).toContainText('your feet start to bleed');
+      await page.waitForFunction(() => !window.__likelike.game.going && !window.__likelike.renderer.busy());
+      await expect(tile(page, 'east passage')).toBeVisible();
+      await tile(page, 'east passage').tap();
+    }
+    await level(page, 1, 'lantern room');
+    await openTile(page, 'hole', 'hole');
+    await choose(page, 'jump down');
+    await level(page, 2, 'workshop');
+    const position = () => page.evaluate(() => {
+      const { depth, room, x, y, turn } = window.__likelike.game;
+      return [depth, room, x, y, turn];
+    });
+    const saved = await position();
+    await page.reload();
+    await expect(tile(page, 'you')).toBeVisible();
+    await expect.poll(position).toEqual(saved);
+    await level(page, 2, 'workshop');
+    expect(errors).toEqual([]);
   });
-  const saved = await position();
-  await page.reload();
-  await expect(tile(page, 'you')).toBeVisible();
-  await expect.poll(position).toEqual(saved);
-  await level(page, 2, 'workshop');
-  expect(errors).toEqual([]);
-});
+}
 
 test('wear, take, put back, secure the rope and return to the bedroom', async ({ page }) => {
   await page.setViewportSize({ width: 375, height: 667 });
