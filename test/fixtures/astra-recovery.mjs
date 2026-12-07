@@ -6,10 +6,11 @@ import { expandJourney, journeyAction } from './astra-journeys.js';
 
 // The first campaign ends at the Guide. The second begins with the actual
 // restart button, so it uses the seed derived by the game from the original 7.
-const journey = [
+const liftRope = ' abilities [take rope]';
+const journey = (current) => [
   // Wake, descend, suffer the spider bite and dance it out.
   "next*4 [rise from your bed] [rise!] e 31 [pants] [belt + holster] [rope] back wait*3 s 34 [climb down] 43",
-  "e*2 24 35 s*2 43 [climb down] 32 n wait*12 n w 14 n w 44 w*2 13 w*2 34 s*2 [open door] wait*13 s 42",
+  `e*2 24 35 s*2 43 [climb down] 32 n wait*12 n w 14 n w${current ? liftRope : ''} 44 w*2 13 w*2 34 s*2 [open door] wait*${current ? 12 : 13} s 42`,
   "[coat] [can of beans] [can of fish] [crackers] back wait*4 n wait*15 inventory [can of beans]",
   "[eat can of beans] 44 [climb down] n*3 [backpack] back wait 53 e [raise bars] wait*16 e*3 44 [jaw trap]",
   "back wait n*3 44 53 e n 23 e*4 22 e 23 w*2 psy back s 45 w s 22 13 w s 45 w*2 s [clear rubble] s*6 psy",
@@ -84,7 +85,10 @@ const journey = [
   "[eat can of beans] e*3 22 31 n e 54 n wait*30 e 22 e*2 53 e*2 34 wait*15 45 [climb down] 34 43",
   "[steel shield] [gas mask] back inventory [steel shield] [put on] back*2 n 42 e abilities",
   "[take deep green staff] 33 23 w*2 44 35 s 42 53 e*2 24 35 s e wait*18 51 [climb down] s*2 e wait*16 14",
-  "[climb down] 23 32 n*3 44 53 e psy back 22 e*2 53 e*2 32 abilities [take flesh mace] 43 34 s*2 wait*20 22",
+  '[climb down] 23 32 n*3 44 53 e psy back 22',
+  current ? `e${liftRope} e 53 e${liftRope} e${liftRope} 32${liftRope}` : 'e*2 53 e*2 32',
+  'abilities [take flesh mace]',
+  current ? `43${liftRope} 34${liftRope} s*2 wait*19 22` : '43 34 s*2 wait*20 22',
   "[climb down · slope] e*2 53 e*3 abilities [take light yellow sword] w*3 s wait*14 55 [climb down] w 34 23",
   // Rest before the descent. The rope parts and lands beside the traveller.
   "w*2 wait*18 52 [climb down] psy back inventory [crackers] [eat crackers] abilities [take rope] 43 wait*21 33 psy back 42",
@@ -151,8 +155,8 @@ const journey = [
   "e s e 52 s 44 35 s 22 13 w [open door] w 42 31 [jar of honey] [crackers] back w 23 14 back inventory",
   "[jar of honey] [eat jar of honey] wait*35 34 43 e*2 22 31 n 43 e*2 w e w e w e w e w e w e w e w e w e w",
   "e w e w psy back abilities [shout] wait*8 psy back psy back 41 w n wait*32 45 [climb down] 34 23 w*2 44",
-  "35 s 42 53 e*2 24 35 s e wait*18 51 [climb down] s*2 e wait*18 14 [climb down] 23 32 n*3 44 53 e 22 33",
-  "e*4 32 43 e*2 [open door] e 22 [can of beans] back w 44 35 s wait*20 22 [climb down · slope] 13 w 42 31 n",
+  "35 s 42 53 e*2 24 35 s e wait*18 51 [climb down] s*2 e wait*18 14 [climb down] 23 32 n*3 44 53 e 22",
+  `${current ? '31 42 53 e*2' : '33 e*4'} 32 43 e*2 [open door] e 22 [can of beans] back w 44 35 s wait*20 22 [climb down · slope] 13 w 42 31 n`,
   "44 53 e [raise bars] e 12 back inventory [can of beans] [eat can of beans] 12 [sleep] w 44 35 s 42 53 e",
   "24 e*2 wait*3 psy back wait*90 w 42 31 n*2 44 53 e*3 42 53 e [open door] e*2 32 [rope] back 34 e 53",
   "wait*20 e*6 24 e*2 53 e 22 [climb down] psy back 13 w 44 w*2 13 w 44 35 s*6 abilities",
@@ -169,31 +173,37 @@ const journey = [
   "[take deep green staff] inventory [deep green staff] [equip] back*2 43 abilities",
   "[take light yellow sword] @33 psy back wait*30 33 [strike] 33 psy back inventory [deep green staff] back",
   "[light yellow sword] back [flesh mace] [equip] back*2 abilities [throw] [flesh mace] 33 psy back",
-  "abilities [take flesh mace] wait*68 34 s*2 42 53 e 24 35 s 42 53 e*6 22 31 n wait*16 inventory",
+  `abilities ${current ? 'back e' : '[take flesh mace]'} wait*68 34 s*2 42 53 e 24 35 s 42 53 e*6 22 31 n wait*16 inventory`,
   "[light yellow sword] [equip] back*2 s psy back s 33 [eat its fruit] n*2 wait*60 psy back psy back s",
   "abilities [throw] [light yellow sword] 33 abilities [throw] [flesh mace] 33 s abilities",
   "[take light yellow sword] n abilities [throw] [light yellow sword] 33 psy back abilities [throw]",
   "[flesh mace] 33 s abilities [take light yellow sword] n abilities [throw] [light yellow sword] 33",
-  "abilities [throw] [flesh mace] 33 psy back inventory [deep green staff] [drop] inventory [backpack]",
+  "abilities [throw] [flesh mace] 33 psy back",
+  // Draw the Tree away from the sword, retrieve it, then throw at its new square.
+  current ? 'n wait*27 s*2 abilities [take light yellow sword] n abilities [throw] [light yellow sword] 42' : '',
+  "inventory [deep green staff] [drop] inventory [backpack]",
   "[drop] 22 13 w 42 31 n*4 31 [use computer]",
 ];
-// The archived campaign was played with the V40 and V41 swimming rules.
-export function replayRecovery(format = 11) {
+// Replay the original V40/V41 inputs or the expedition in which the swimmer retrieves the rope.
+export function replayRecovery(format = 12) {
   const g = newGame({ seed: 7 });
-  return withLegacyRules(g, format, () => playRecovery(g));
+  if (format < 12) return withLegacyRules(g, format, () => playRecovery(g, false));
+  return playRecovery(g, true);
 }
 
-function playRecovery(g) {
+function playRecovery(g, current) {
   const deaths = [];
   const seen = new Set();
   let restart, fallenRope, inputs = 0;
-  for (const token of expandJourney(journey)) {
+  for (const token of expandJourney(journey(current))) {
     const event = token.startsWith('[') ? view(g).event : null;
     const depth = g.depth;
     const before = g.nextLogId;
     const carriedRope = restart && depth === 10 && token === '[climb down]'
       ? g.items.find(item => item.kind === 'rope' && item.uses > 0)
       : null;
+    const ropeAtFeet = token === '[take rope]' ? g.dungeon.levels[depth].rooms[g.room].features
+      .find(f => f.item?.kind === 'rope' && f.x === g.x && f.y === g.y)?.item : null;
     for (const e of act(g, journeyAction(token, event))) {
       if (e.type === 'death') deaths.push([depth, g.turn, g.bed.depth]);
       if (e.type === 'restart') {
@@ -207,7 +217,10 @@ function playRecovery(g) {
       assert.ok(!g.items.includes(carriedRope));
       fallenRope = carriedRope;
     }
-    if (token === '[take rope]') assert.ok(fallenRope && g.items.includes(fallenRope));
+    if (token === '[take rope]') {
+      assert.ok(ropeAtFeet && g.items.includes(ropeAtFeet));
+      if (fallenRope) assert.equal(ropeAtFeet, fallenRope);
+    }
     if (token === '[sell rope · 1 love]') {
       assert.ok(fallenRope && g.lords.find(lord => lord.id === 11).bought.includes(fallenRope));
       assert.ok(!g.items.includes(fallenRope));
@@ -215,18 +228,21 @@ function playRecovery(g) {
     for (const line of g.log) if (line.id >= before) seen.add(line.text);
     inputs++;
   }
-  assert.deepEqual(deaths, [[6, 1283, 2], [11, 1694, 2], [11, 468, 0], [9, 1132, 9], [11, 1365, 9]]);
+  assert.deepEqual(deaths, [
+    [6, 1283, 2], [11, 1694, 2], [11, current ? 473 : 468, 0],
+    [9, current ? 1136 : 1132, 9], [11, current ? 1369 : 1365, 9],
+  ]);
   for (const line of ['your feet grow still', 'solar bird eats fish', 'sheep eats desert herb',
     'friendly otter, playing, shallow water', 'wet otter, cuddling, shallow water',
     'you pick up the backpack', 'you wake beside your bed', 'the great door opens']) {
     assert.ok(seen.has(line), line);
   }
   assert.equal(restart, 2109675859);
-  assert.deepEqual([g.ended, g.turn, g.hp], ['won', 1791, 10]);
+  assert.deepEqual([g.ended, g.turn, g.hp], current ? ['won', 1828, 4] : ['won', 1791, 10]);
   assert.deepEqual(g.crowns, [true, true, true]);
   return { inputs, restart, deaths, turn: g.turn, hp: g.hp, ending: g.ended };
 }
 
 if (process.argv.includes('--replay')) {
-  for (const format of [10, 11]) console.log({ format, ...replayRecovery(format) });
+  for (const format of [10, 11, 12]) console.log({ format, ...replayRecovery(format) });
 }
