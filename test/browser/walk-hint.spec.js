@@ -24,14 +24,6 @@ async function descend(page, seed, look, percent) {
   await settled(page);
 }
 
-function textBounds(locator) {
-  return locator.evaluate(el => {
-    const range = document.createRange();
-    range.selectNodeContents(el);
-    return range.getBoundingClientRect().toJSON();
-  });
-}
-
 async function checkReading(page, info, injury) {
   const hint = page.getByText(message, { exact: true });
   const status = page.locator('#log .line.now').filter({ hasText: injury });
@@ -40,10 +32,23 @@ async function checkReading(page, info, injury) {
   // padding above the row, against the viewport that actually clips its ink.
   await expect(status).toBeVisible();
   await settled(page);
-  const note = await textBounds(hint), line = await textBounds(status);
-  const band = await page.locator('#log').boundingBox();
-  const lines = await page.locator('#log-lines').boundingBox();
-  const map = await page.locator('#map-wrap').boundingBox();
+  // The three-frame damage jolt translates the log and map together.
+  // Read every rectangle in one frame so two jolt positions cannot be compared.
+  const { note, line, band, lines, map } = await status.evaluate(el => {
+    function textBounds(node) {
+      const range = document.createRange();
+      range.selectNodeContents(node);
+      return range.getBoundingClientRect().toJSON();
+    }
+    const bounds = selector => document.querySelector(selector).getBoundingClientRect().toJSON();
+    return {
+      note: textBounds(document.querySelector('#log .walk-hint')),
+      line: textBounds(el),
+      band: bounds('#log'),
+      lines: bounds('#log-lines'),
+      map: bounds('#map-wrap'),
+    };
+  });
   expect(note.y).toBeGreaterThanOrEqual(band.y - 1);
   expect(note.y + note.height).toBeLessThanOrEqual(line.y + 1);
   expect(line.y).toBeGreaterThanOrEqual(lines.y - 1);
