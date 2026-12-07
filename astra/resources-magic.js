@@ -1,4 +1,5 @@
 import { survey, surveyReport } from './plan.js';
+import { usesPreFormat6Rules } from './save-legacy.js';
 import { lighting, vision } from './map.js';
 import { los } from '../src/fov.js';
 import { canWork, diseaseWords } from './resources-conditions.js';
@@ -474,7 +475,8 @@ function usesFor(g, s) {
     case 'mirror of the self':
       return one(() => {
         affect(g, s, 100);
-        if (diseaseWords(g, { incubating: true }).length) g.mood = Math.min(1, g.mood + 0.1);
+        if (!usesPreFormat6Rules(g) && diseaseWords(g, { incubating: true }).length)
+          g.mood = Math.min(1, g.mood + 0.1);
       });
     case 'dark gaze':
     case 'meaning of the letter':
@@ -605,6 +607,7 @@ function casting(g, s, target) {
 function badAct(g, name) {
   switch (name) {
     case 'mirror of the self':
+      if (usesPreFormat6Rules(g)) break;
       affect(g, name, 100);
       g.effects[name].clouded = true;
       break;
