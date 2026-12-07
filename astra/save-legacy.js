@@ -5,6 +5,7 @@ const replayFormats = new WeakMap();
 export const usesLegacyRules = game => (replayFormats.get(game) ?? Infinity) < 2;
 export const usesOldClimbingRules = game => (replayFormats.get(game) ?? Infinity) < 3;
 export const usesOldHookRules = game => (replayFormats.get(game) ?? Infinity) < 4;
+export const usesOldShaftChoices = game => (replayFormats.get(game) ?? Infinity) < 5;
 
 export function withLegacyRules(game, format, replay) {
   const previous = replayFormats.get(game);
