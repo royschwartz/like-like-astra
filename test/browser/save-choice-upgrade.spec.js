@@ -29,6 +29,7 @@ const v21 = 'b3bec19a5a4b55e7d0268787294c3ce41e364cb5';
 const v44 = '739f2f4790e28cf2b580b453c37922dfc3a77d7a';
 const v45 = '71760410390fad9901e0181dc587b45714f1ae3d';
 const v46 = 'e0e18a809c61005f0374513623f5a335ddc9db67';
+const v49 = '9454ae7107de511f495380b9e519bbae350d93c6';
 const types = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.woff2': 'font/woff2', '.png': 'image/png' };
 
 async function oldFile(file, revision) {
@@ -50,6 +51,7 @@ async function oldFile(file, revision) {
     [v44]: process.env.ASTRA_V44_DIR,
     [v45]: process.env.ASTRA_V45_DIR,
     [v46]: process.env.ASTRA_V46_DIR,
+    [v49]: process.env.ASTRA_V49_DIR,
   }[revision];
   if (directory) return readFile(resolve(directory, file));
   const result = await git('git', ['show', revision + ':' + file], { cwd: root, encoding: 'buffer', maxBuffer: 16 * 1024 * 1024 });
@@ -891,6 +893,44 @@ const state = page => page.evaluate(() => {
 });
 
 test.use({ serviceWorkers: 'block' });
+
+test('an older restart finishes with its original dungeon before a fresh restart plants the new banks', async ({ page, context }) => {
+  const bank = tab => tab.evaluate(() => {
+    const g = window.__likelike.game;
+    const r = g.dungeon.levels[1].rooms[0];
+    return { seed: g.seed, turn: g.turn, ground: r.tiles[23],
+      snails: r.stocks.find(s => s.x === 2 && s.y === 3 && s.name === 'naked snails')?.count ?? 0 };
+  });
+  await oldClient(page, v49);
+  await page.clock.setFixedTime(830 * 2147483647 + 27);
+  await wake(page);
+  await page.locator('#btn-options').tap();
+  await expect(event(page).getByRole('button', { name: 'restart' })).toBeVisible();
+  await page.waitForFunction(() => !sessionStorage.getItem('likelike.astra.uncommitted'));
+  const holder = await context.newPage();
+  await holdDatabase(holder);
+  await choose(page, 'restart');
+  await expect(event(page)).toHaveAttribute('data-id', 'waking');
+  const accepted = await bank(page);
+  expect(accepted).toMatchObject({ turn: 0, ground: 'dirt', snails: 0 });
+  const journal = await pendingJournal(page);
+  expect(journal.choiceFormat).toBe(17);
+  expect(journal.actions.at(-1).choice.label).toBe('restart');
+  await page.close();
+  await holder.evaluate(() => window.releaseGameStore());
+  const current = await context.newPage();
+  await wake(current);
+  expect(await bank(current)).toEqual(accepted);
+  await current.locator('#btn-options').tap();
+  await choose(current, 'restart');
+  await expect(event(current)).toHaveAttribute('data-id', 'waking');
+  const fresh = await bank(current);
+  expect(fresh.seed).not.toBe(accepted.seed);
+  expect(fresh).toMatchObject({ turn: 0, ground: 'roots', snails: 2 });
+  await current.reload();
+  await expect(event(current)).toHaveAttribute('data-id', 'waking');
+  expect(await bank(current)).toEqual(fresh);
+});
 
 test('a first-release player at the locked golden door can continue to the workshop with their dagger', async ({ page, context }) => {
   try { await oldFile('index.html', firstRelease); }
