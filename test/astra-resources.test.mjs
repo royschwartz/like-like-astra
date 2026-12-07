@@ -88,14 +88,14 @@ test('pockets, holsters and hands are supplied by the things actually worn', () 
 });
 test('stock is invisible until searched and is finite on a damaged level', () => {
   const g = fresh();
-  go(g, 1, 1, 2, 1);
-  assert.ok(!resourceActions(g).some((a) => a.label === 'gather worms'));
+  go(g, 1, 7, 4, 3);
+  assert.ok(!resourceActions(g).some((a) => a.label === 'gather hanged spiders'));
   const inspect = resourceActions(g).find((a) => a.label.startsWith('inspect '));
   assert.ok(inspect);
   inspect.run();
-  takeAction(resourceActions(g), 'gather worms');
+  takeAction(resourceActions(g), 'gather hanged spiders');
   const l = g.dungeon.levels[1],
-    s = l.rooms[1].stocks.find((s) => s.name === 'worms'),
+    s = l.rooms[7].stocks.find((s) => s.name === 'hanged spiders'),
     before = s.count;
   l.healthy = false;
   tick(g, 400);
@@ -353,4 +353,22 @@ test('the chamber hides circle worms under its chest and poor moths in its close
   g.items = [newItem('torch', { slot: 'hand', lit: true })];
   tick(g, 10);
   assert.ok(!resourceActions(g, closet).some((a) => a.label.includes('moths')));
+});
+test('keeping still restores breath at the combat rate for a visible hostile lord', () => {
+  const g = fresh(),
+    lord = g.lords[0];
+  go(g, 2, 6, 2, 2);
+  const level = g.dungeon.levels[g.depth],
+    room = level.rooms[g.room];
+  level.animals = [];
+  Object.assign(lord, { depth: g.depth, room: g.room, x: 3, y: 2, hp: 10, state: 'awake', hostile: true });
+  room.lights.push({ kind: 'lantern', x: g.x, y: g.y, radius: 5 });
+  Object.assign(g, { energy: 2, stillTurns: 0, belly: 1 });
+  tick(g, 11);
+  assert.equal(g.energy, 2);
+  tick(g, 1);
+  assert.equal(g.energy, 3);
+  lord.room = 3;
+  tick(g, 3);
+  assert.equal(g.energy, 4);
 });

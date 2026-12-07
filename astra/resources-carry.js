@@ -1,4 +1,5 @@
 import { TEXT } from '../src/text.js';
+import { CONFIG } from '../src/config.js';
 import { NEIGHBOURS } from '../src/path.js';
 
 export const here = (g) => g.dungeon.levels[g.depth].rooms[g.room];
@@ -8,7 +9,30 @@ export const weaponInHand = (g) => {
   return held?.damage && !(held.wear >= 3) ? held : null;
 };
 export const itemName = (it) => (it.name === 'stained shirt' ? TEXT.thing.stainedShirt : it.name);
-const bulk = (it) => (it.size === 'tiny' ? 1 : 6);
+const bulk = (it) => (it.size === 'tiny' ? 1 : CONFIG.carry.tinyPerPocket);
+const handBag = (items) => items.find((i) => i.slot === 'hand' && i.bag);
+export const isHolder = (it) => it?.kind === 'pack' || !!it?.holds;
+
+function roomIn(holder, it) {
+  if (
+    !isHolder(holder) ||
+    holder.wear >= 3 ||
+    holder.specimen ||
+    holder.doses?.length ||
+    holder === it ||
+    it.name === holder.name ||
+    it.kind === 'pack' ||
+    it.bag
+  )
+    return false;
+  const h = holder.holds ?? { count: holder.capacity, upTo: 'medium' };
+  const rank = ['tiny', 'small', 'medium', 'large', 'extra large'];
+  const size = (t) => (foldable(t) ? 'medium' : t.size);
+  if (rank.indexOf(size(it)) > rank.indexOf(h.upTo)) return false;
+  const cost = (t) =>
+    size(t) === 'tiny' ? (h.upTo === 'tiny' ? 6 : 1) : size(t) === 'medium' ? 6 * (h.mediumCost ?? 1) : 6;
+  return (holder.contents ?? []).reduce((sum, entry) => sum + cost(entry.item), 0) + cost(it) <= 6 * h.count;
+}
 const foldable = (it) => it.kind === 'clothing' || (it.place && !it.cover && it.kind !== 'pack');
 const canHolster = (it) =>
   it.size === 'medium' &&
@@ -22,7 +46,7 @@ function canFit(others, it, slot) {
   const pack = worn.find((i) => i.kind === 'pack');
   switch (slot) {
     case 'worn':
-      return it.place && !(it.wear >= 3) && !others.some((i) => i.slot === 'worn' && i.place === it.place);
+      return it.place && !others.some((i) => i.slot === 'worn' && i.place === it.place);
     case 'hand':
       return it.size !== 'extra large' && used.length === 0;
     case 'holster':
@@ -53,6 +77,7 @@ function canFit(others, it, slot) {
       return (
         pack &&
         it.kind !== 'pack' &&
+        !it.bag &&
         (it.size !== 'large' || foldable(it)) &&
         used.reduce((n, i) => n + bulk(i), 0) + bulk(it) <= pack.capacity * 6
       );
@@ -60,30 +85,39 @@ function canFit(others, it, slot) {
       return (
         pack &&
         it.kind !== 'pack' &&
+        !it.bag &&
         it.size === 'large' &&
         !(it.kind === 'ladder' && it.material !== 'rope') &&
         used.length < pack.straps
       );
+    case 'bag':
+      return roomIn(handBag(others), it);
+    case 'kept':
+      return true;
     default:
       return false;
   }
 }
 function destinations(it) {
-  if (it.place) return ['worn', 'hand', 'pack', 'strap'];
-  return ['tiny', 'small'].includes(it.size)
-    ? ['pocket', 'hand', 'pack']
-    : ['hand', 'holster', 'pack', 'strap'];
+  if (it.size === 'extra large') return [];
+  const slots = [];
+  if (it.place && it.kind !== 'armour') slots.push('worn');
+  if (['tiny', 'small'].includes(it.size)) slots.push('pocket');
+  slots.push('hand');
+  if (it.size === 'medium') slots.push('holster');
+  if (it.kind !== 'pack' && !it.bag) slots.push('pack', 'strap', 'bag');
+  return slots;
 }
 function firstFit(g, it, slots, free = null) {
   const others = g.items.filter((i) => i !== it && i !== free);
   return slots.find((slot) => canFit(others, it, slot));
 }
 function setSlot(it, slot) {
-  if (it.name === 'torch' && slot !== 'hand') it.lit = false;
+  if (it.lit && slot !== 'hand') it.lit = false;
   it.slot = slot;
 }
 function openPack(g, it) {
-  if (!it.contents) return;
+  if (it.kind !== 'pack' || !it.contents) return;
   for (const entry of it.contents) {
     setSlot(entry.item, entry.slot);
     g.items.push(entry.item);
@@ -102,8 +136,7 @@ function gained(g, it, wording) {
   const name = itemName(it);
   const line = g.logLine?.(wording(name));
   if (line) {
-    it.gainKey ??= 'item-' + line.id;
-    line.item = it.gainKey;
+    line.item = it.name;
     line.itemName = name;
   }
 }
@@ -111,9 +144,17 @@ export function takeItem(g, it, wording = TEXT.log.take) {
   if (!it || g.items.includes(it)) return false;
   const slot = firstFit(g, it, destinations(it));
   if (!slot) return false;
-  setSlot(it, slot);
-  g.items.push(it);
-  if (slot === 'worn') openPack(g, it);
+  delete it.laidByPlayer;
+  if (slot === 'bag') {
+    const holder = handBag(g.items);
+    (holder.contents ??= []).push({ item: it });
+    delete it.slot;
+    if (it.lit) it.lit = false;
+  } else {
+    setSlot(it, slot);
+    g.items.push(it);
+    if (slot === 'worn') openPack(g, it);
+  }
   gained(g, it, wording);
   return true;
 }
@@ -186,7 +227,7 @@ export function loose(g, it, x = g.x, y = g.y) {
   return layDown(here(g), it, x, y);
 }
 
-function resettle(g) {
+export function resettle(g) {
   const fixed = g.items.filter((it) => it.slot === 'worn' || it.slot === 'hand');
   const displaced = [];
   for (const it of g.items.filter((i) => i.slot !== 'worn' && i.slot !== 'hand')) {
@@ -202,7 +243,10 @@ function resettle(g) {
       it,
       destinations(it).filter((s) => s !== 'worn'),
     );
-    if (to) setSlot(it, to);
+    if (to === 'bag') {
+      removeItem(g, it);
+      (handBag(g.items).contents ??= []).push({ item: it });
+    } else if (to) setSlot(it, to);
     else if (removeItem(g, it)) {
       loose(g, it);
       g.logLine?.(TEXT.log.drops(itemName(it)));
@@ -214,6 +258,7 @@ function drop(g, it) {
   const worn = it.slot === 'worn';
   closePack(g, it);
   removeItem(g, it);
+  if (it.meals > 0) it.laidByPlayer = true;
   loose(g, it);
   g.logLine?.(TEXT.log.drops(itemName(it)));
   if (worn) resettle(g);
@@ -243,7 +288,6 @@ function changeDress(g, it) {
     setSlot(it, to);
     g.logLine?.(TEXT.log.takeOff(itemName(it)));
   } else {
-    if (it.wear >= 3) return 0;
     const old = g.items.find((i) => i !== it && i.slot === 'worn' && i.place === it.place);
     if (old) {
       closePack(g, old);
@@ -254,7 +298,7 @@ function changeDress(g, it) {
     g.logLine?.(TEXT.log.putOn(itemName(it)));
   }
   resettle(g);
-  return 0;
+  return { turns: it.dressTurns ?? 0, effort: 'work' };
 }
 function stow(g, it, free) {
   return firstFit(
@@ -266,16 +310,21 @@ function stow(g, it, free) {
 }
 function equip(g, it) {
   if (!g.items.includes(it)) return 0;
+  const from = it.slot;
   if (it.slot === 'hand') {
     const to = stow(g, it);
     if (!to) return 0;
-    setSlot(it, to);
+    if (to === 'bag') {
+      const holder = handBag(g.items);
+      removeItem(g, it);
+      (holder.contents ??= []).push({ item: it });
+    } else setSlot(it, to);
     g.logLine?.(TEXT.log.putAway(itemName(it)));
   } else {
     const held = hand(g);
     if (held) {
-      const to = stow(g, held, it);
-      if (!to) {
+      const to = from === 'kept' ? 'kept' : stow(g, held, it);
+      if (!to || to === 'bag') {
         g.logLine?.(TEXT.log.handsFull);
         return 0;
       }
@@ -284,20 +333,22 @@ function equip(g, it) {
     setSlot(it, 'hand');
     g.logLine?.(TEXT.log.inHand(itemName(it)));
   }
-  return 0;
+  return Number(from === 'pack' && it.slot === 'hand');
 }
 export function readyActions(g, it) {
   const options = [];
   if (it.place) {
-    if (it.slot === 'worn' ? firstFit(g, it, ['hand', 'pack', 'strap']) : !(it.wear >= 3))
+    if (it.slot !== 'worn' || firstFit(g, it, ['hand', 'pack', 'strap']))
       options.push({
         label: it.slot === 'worn' ? TEXT.item.takeOff : TEXT.item.putOn,
+        keepPage: true,
         run: () => changeDress(g, it),
       });
-  } else {
+  } else if (it.bag || ['weapon', 'light', 'dynamite', 'book', 'ladder'].includes(it.kind)) {
     if (it.slot !== 'hand' || stow(g, it))
       options.push({
         label: it.slot === 'hand' ? TEXT.item.unequip : TEXT.item.equip,
+        keepPage: true,
         run: () => equip(g, it),
       });
   }
@@ -326,7 +377,7 @@ export function fromContainer(g, container, it) {
   return 0;
 }
 export function canPutBack(g, container) {
-  return g.depth === 0 || container.items.length < (container.capacity ?? 8);
+  return ['chest', 'closet'].includes(container.kind) || container.items.length < (container.capacity ?? 8);
 }
 export function intoContainer(g, container, it) {
   if (!g.items.includes(it) || !canPutBack(g, container)) return 0;
@@ -337,4 +388,38 @@ export function intoContainer(g, container, it) {
   g.logLine?.(TEXT.log.putIn(itemName(it), container.kind));
   if (worn) resettle(g);
   return 0;
+}
+
+export function holderContents(g, holder) {
+  if (holder.kind === 'pack' && holder.slot === 'worn')
+    return g.items.filter((i) => i.slot === 'pack' || i.slot === 'strap');
+  return (holder.contents ?? []).map((e) => e.item);
+}
+export function canStore(g, holder, it) {
+  if (!g.items.includes(holder) || !g.items.includes(it) || it === holder || it.slot === 'worn') return false;
+  if (holder.kind === 'pack' && holder.slot === 'worn')
+    return !['pack', 'strap'].includes(it.slot) && !!firstFit(g, it, ['pack', 'strap']);
+  return roomIn(holder, it);
+}
+export function storeCarried(g, holder, it) {
+  if (!canStore(g, holder, it)) return 0;
+  if (holder.kind === 'pack' && holder.slot === 'worn') setSlot(it, firstFit(g, it, ['pack', 'strap']));
+  else {
+    removeItem(g, it);
+    (holder.contents ??= []).push({ item: it, slot: 'pack' });
+  }
+  g.logLine?.(TEXT.log.putIn(itemName(it), itemName(holder)));
+  return Number(!!holder.bag || holder.kind === 'pack');
+}
+export function retrieveCarried(g, holder, it) {
+  const index = (holder.contents ?? []).findIndex((entry) => entry.item === it);
+  if (index < 0 || !g.items.includes(holder)) return 0;
+  const place = firstFit(g, it, destinations(it));
+  if (!place || (place === 'bag' && hand(g) === holder)) {
+    g.logLine?.(TEXT.log.handsFull);
+    return 0;
+  }
+  holder.contents.splice(index, 1);
+  takeItem(g, it);
+  return Number(!!holder.bag || holder.kind === 'pack');
 }

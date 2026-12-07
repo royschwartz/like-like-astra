@@ -70,7 +70,8 @@ export function approach(g, e, room, target, rng, away = false) {
   const moves = [];
   for (let dy = -1; dy <= 1; dy++)
     for (let dx = -1; dx <= 1; dx++) {
-      if ((dx || dy) && free(g, e, e.depth, room, e.x + dx, e.y + dy)) moves.push({ x: e.x + dx, y: e.y + dy });
+      if ((dx || dy) && free(g, e, e.depth, room, e.x + dx, e.y + dy))
+        moves.push({ x: e.x + dx, y: e.y + dy });
     }
   if (!moves.length) return false;
   const score = (p) => Math.abs(p.x - target.x) + Math.abs(p.y - target.y);
@@ -106,12 +107,14 @@ export function animalDeath(g, animal, byPlayer = false) {
       mate.state = 'bereft';
     }
   }
-  const meat = animal.species === 2 ? 0 : Math.max(1, Math.round(MEALS[animal.size] * (1 + animal.vigour / 4)));
+  const meat =
+    animal.species === 2 ? 0 : Math.max(1, Math.round(MEALS[animal.size] * (1 + animal.vigour / 4)));
   const corpse = {
     kind: 'carcass',
     name: animal.name,
     color: animal.color,
     species: animal.species,
+    taint: animal.taint ?? 0,
     x: animal.x,
     y: animal.y,
     meat,
@@ -120,7 +123,17 @@ export function animalDeath(g, animal, byPlayer = false) {
     size: animal.size,
     icon: '%',
   };
-  room.features.push(corpse);
+  if (animal.species === 25) {
+    for (let y = Math.max(1, animal.y - 1); y <= Math.min(5, animal.y + 1); y++) {
+      for (let x = Math.max(1, animal.x - 1); x <= Math.min(5, animal.x + 1); x++) {
+        const i = y * 7 + x;
+        if (room.tiles[i] === 'wall') continue;
+        room.fire[i] = 20;
+        room.tiles[i] = 'fire';
+      }
+    }
+    room.phoenixAsh = { x: animal.x, y: animal.y, due: level.lifeTurn + 320 };
+  } else room.features.push(corpse);
   if (byPlayer) {
     g.love += animal.love;
     const shell = g.lords.find(

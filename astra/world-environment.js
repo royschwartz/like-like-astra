@@ -77,6 +77,7 @@ const interior = Array.from({ length: 25 }, (_, i) => ({ x: (i % 5) + 1, y: Math
 // One glyph corresponds to one of the author's terrain squares in world-levels.
 const groundKey = {
   '#': 'wall',
+  d: 'dirt',
   g: 'grass',
   G: 'glowing grass',
   P: 'purplish grass',
@@ -117,6 +118,7 @@ export function buildGround(room, layout, lit, depth) {
           : ['falls', 'young river', 'dark mirror'].includes(room.kind)
             ? 'winding'
             : 'cave';
+  if (depth === 1 && room.wall === 'straight') room.style = 'tiled';
   room.cutWall = [];
   room.lights = [];
   room.gas = {};

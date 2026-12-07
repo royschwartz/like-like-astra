@@ -1,3 +1,4 @@
+import { CONFIG } from '../src/config.js';
 import { TEXT } from '../src/text.js';
 // The item catalogue defines properties. The authored floor sheets place individual objects.
 export const goods = {};
@@ -62,8 +63,8 @@ for (const [color, base, size, damage, element, blunt] of [
 
 for (const [name, place, pockets, cover] of [
   ['shirt', 'body', 1, 0],
-  ['stained shirt', 'body', 0, 0],
-  ['pants', 'legs', 2, 0],
+  ['stained shirt', 'body', CONFIG.carry.wear.stainedShirt.pockets, 0],
+  ['pants', 'legs', CONFIG.carry.wear.pants.pockets, 0],
   ['sneakers', 'feet', 0, 0],
   ['belt + holster', 'waist', 0, 0],
   ['jacket', 'over', 2, 5],
@@ -87,7 +88,30 @@ for (const [name, place, pockets, cover] of [
   ['breastplate', 'over', 0, 35],
   ['gauntlets', 'hands', 0, 5],
 ])
-  define(name, cover >= 10 ? 'armour' : 'clothing', 'large', { place, pockets, cover, wear: 0 });
+  define(
+    name,
+    [
+      'lid',
+      'wooden shield',
+      'steel shield',
+      'hard hat',
+      'helmet',
+      'leather armour',
+      'mail shirt',
+      'breastplate',
+      'gauntlets',
+    ].includes(name)
+      ? 'armour'
+      : 'clothing',
+    'large',
+    {
+      place,
+      pockets,
+      cover,
+      wear: 0,
+      dressTurns: { 'leather armour': 5, 'mail shirt': 5, breastplate: 5 }[name] ?? 0,
+    },
+  );
 for (const [name, capacity, straps] of [
   ['satchel', 4, 0],
   ['backpack', 8, 1],
@@ -95,6 +119,17 @@ for (const [name, capacity, straps] of [
 ]) {
   define(name, 'pack', 'large', { capacity, straps, place: 'back', wear: 0 });
 }
+// A holder carries its own loose contents when it changes hands. Sizes and limits
+// are the item table's, in ordinary places (six tiny things per place).
+for (const [name, size, count, upTo, bag, mediumCost] of [
+  ['sack', 'large', 10, 'medium', true],
+  ['plastic bag', 'large', 2, 'medium', true, 2],
+  ['cooler', 'large', 4, 'medium', true],
+  ['bucket', 'large', 4, 'medium', true],
+  ['box', 'small', 6, 'tiny', false],
+  ['pouch', 'small', 1, 'small', false],
+])
+  define(name, 'bag', size, { holds: { count, upTo, mediumCost }, bag, wear: 0 });
 define('rope', 'rope', 'large', { yards: 6, uses: 8 });
 for (const [name, material] of [
   ['wooden ladder', 'wood'],
@@ -125,6 +160,7 @@ for (const [name, capacity, gas] of [
       capacity,
       gas,
       doses: [],
+      ...(name === 'jar' && { holds: { count: 1, upTo: 'small' } }),
     },
   );
 for (const [name, size, uses] of [
@@ -307,11 +343,12 @@ export function normalizeItem(raw) {
     stainedShirt: 'stained shirt',
     belt: 'belt + holster',
     goldenKey: 'golden key',
+    key: 'golden key',
   };
   const name = raw.name ?? aliases[raw.key] ?? raw.key;
   return newItem(name, {
     ...raw,
     wear: raw.ruin ?? raw.wear ?? 0,
-    slot: raw.inHand ? 'hand' : raw.worn ? 'worn' : raw.slot,
+    slot: raw.slot ?? raw.at ?? (raw.inHand ? 'hand' : raw.worn ? 'worn' : undefined),
   });
 }

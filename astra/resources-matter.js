@@ -48,6 +48,7 @@ export function applyDose(g, dose, stone = '') {
   g.logLine?.(word);
 }
 export function addDose(vessel, dose) {
+  if (vessel.wear >= 3 || vessel.contents?.length || vessel.specimen) return false;
   if (dose.source === 'lunaria' && vessel.doses.length) {
     const siblings = {
       'deep yellow': 'light yellow',

@@ -1,13 +1,16 @@
 // Astra uses the esoteric game's input, event pages, art and phone renderer.
 // Its dungeon and rules live here, with only the active depth advancing.
+import { CONFIG } from '../src/config.js';
 import { TEXT } from '../src/text.js';
-import { wakingPage } from '../src/game.js';
+import { wakingPage, statusLines } from '../src/game.js';
 import { STEP } from '../src/gen.js';
 import { makeRng, deriveSeed, chance } from '../src/rng.js';
-import { stepsFrom, walkDown, isStep } from '../src/path.js';
+import { NEIGHBOURS, stepsFrom, walkDown, isStep } from '../src/path.js';
 import { flight, release } from './missiles.js';
 import { inventoryPage, storagePage, gainedItem } from './inventory.js';
 import { menuPage, menuSettings, hudStats, abilityColor, abilityRow, senseControl, waitColor } from './menu.js';
+import { firstEncounter, firstGroundActions } from './life-first.js';
+import { sensedRoom, worthSensing, visibleCreatures, visibleHostile, observeSquare } from './perception.js';
 import { collectGround } from './resources-carry.js';
 import { affect } from './resources-body.js';
 import { chamber, furnitureActions } from './chamber.js';
@@ -59,9 +62,19 @@ export function attachLog(g) {
     const id = this.nextLogId++;
     const prior = this.log.at(-1);
     const count = prior?.text === text ? (this.log.pop().count ?? 1) + 1 : 1;
-    this.log.push({ id, text, kind, turn: this.turn, actionId: id, count });
+    const actionId = this.actionStart ?? id;
+    this.log.push({ id, text, kind, turn: this.turn, actionId, count });
     if (this.log.length > 80) this.log.shift();
     this.fresh = id;
+    // Only the latest two wrapped lines of an action light up together.
+    // Earlier pickups remain in the scrolling log, including their item links.
+    let lines = statusLines(text);
+    for (let i = this.log.length - 2; lines < CONFIG.saysAtMost && i >= 0; i--) {
+      const line = this.log[i];
+      lines += statusLines(line.text);
+      if (line.actionId !== actionId || lines > CONFIG.saysAtMost) break;
+      this.fresh = line.id;
+    }
     return this.log.at(-1);
   };
   return g;
@@ -147,7 +160,7 @@ function onDeath(g) {
   g.mood = Math.max(0.75, g.mood);
   for (const injury of g.injuries || []) injury.bleeding = false;
   g.bleeding = 0;
-  enter(g, g.bed);
+  enter(g, g.bed, false);
   g.logLine('awake', 'story');
 }
 
@@ -187,12 +200,12 @@ function spend(g, result, events) {
   const start = pos(g);
   let completed = true;
   for (let i = 0; i < turns; i++) {
-    const health = g.hp;
+    const health = g.hp, firstEvent = events.length;
     g.turn++;
     tickBody(g, i < effortTurns ? effort : 'idle');
     result?.progress?.();
     if (g.depth > 0) stepEnvironment(g.dungeon.levels[g.depth], g.dungeon);
-    tickLife(g);
+    tickLife(g, events);
     hazards(g, effort);
     tickFuse(g);
     g.mood = Math.max(0, g.mood - 0.002);
@@ -204,12 +217,19 @@ function spend(g, result, events) {
     }
     if (g.hp < health) {
       g.mood = Math.min(1, Math.max(g.mood, 0.3) + (health - g.hp) * 0.05);
-      events.push({ type: 'attack', by: 'animal', hit: true, x: g.x, y: g.y });
+      if (!events.slice(firstEvent).some(e => e.type === 'attack' && e.by === 'animal' && e.hit))
+        events.push({ type: 'attack', by: 'animal', hit: true, x: g.x, y: g.y });
       g.going = null;
       if (turns > 1) {
+        if (result.stopped) g.logLine(result.stopped);
         completed = false;
         break;
       }
+    }
+    if (result?.interrupted?.() || (result?.quiet && visibleHostile(g))) {
+      if (result.stopped) g.logLine(result.stopped);
+      completed = false;
+      break;
     }
     if (start.depth !== g.depth || start.room !== g.room || !at(g, start)) {
       completed = false;
@@ -240,11 +260,12 @@ function localActions(g, target) {
     ...bridgeActions(g, target),
     ...furnitureActions(g, room, target),
     ...environmentActions(g, target),
+    ...firstGroundActions(g, target, () => visibleHostile(g)),
     ...resourceActions(g, target, { includeStorage: false }),
     ...lifeActions(g, target),
     ...(!target ? blastAction(g) : []),
-    ...(!target && (g.hp < g.maxHp || g.energy < 4) && !(room.animals ?? []).some((e) => e.hp > 0 && e.hostile)
-      ? [button('rest', () => ({ turns: 10, effort: 'rest' }), { color: 'flesh' })]
+    ...(!target && (g.hp < g.maxHp || g.energy < 4) && !visibleHostile(g)
+      ? [button('rest', () => ({ turns: 10, effort: 'rest', quiet: true, stopped: TEXT.log.restStopped }), { color: 'flesh' })]
       : []),
   ].filter((a) => {
     if (!a.at) return true;
@@ -284,10 +305,12 @@ function interact(g, x, y) {
   }
 }
 function senseRoom(g) {
-  const room = roomOf(g);
-  if (room.sensed) return 0;
-  room.sensed = true;
-  return { turns: 1, effort: 'observe', complete: () => show(g, { id: 'sense' }) };
+  if (!worthSensing(g)) return 0;
+  return { turns: 1, effort: 'observe', complete() {
+    const sensed = sensedRoom(g);
+    roomOf(g).sensedAs = JSON.stringify(sensed);
+    show(g, { id: 'sense', sensed });
+  } };
 }
 
 function pageContent(g) {
@@ -368,35 +391,23 @@ function pageContent(g) {
     }
     case 'inventory':
     case 'item':
+    case 'putIn':
     case 'throw':
       id = p.id;
-      ({ title, lines, options } = inventoryPage(g, p, to));
+      ({ title, lines, options } = inventoryPage(g, p, to, () => back(g)));
       break;
     case 'putBack':
       id = p.id;
       ({ title, lines, options } = storagePage(g, p, featureAt(room, p.target), to));
       break;
-    case 'sense':
-      title = room.kind;
-      lines = room.senseLines ?? [];
-      if (g.depth === 0) lines = Object.values(TEXT.sense.room.top);
-      if (room.kind === 'soft grass')
-        lines = [room.kind, TEXT.sense.room.first.smell, TEXT.sense.room.first.feel];
-      if (!lines.length)
-        lines = [
-          ...new Set([
-            room.wall && room.wall + ' walls',
-            room.tendency || g.dungeon.levels[g.depth].tendencies?.[0],
-            ...Object.keys(room.gas ?? {}).filter((k) => room.gas[k] > 0),
-            ...room.features
-              .filter((f) => ['sluice', 'bed', 'drain', 'rift', 'computer'].includes(f.kind))
-              .map((f) => f.kind),
-            ...room.tiles.filter((t) => !['floor', 'wall', 'passage', 'dirt'].includes(t)),
-          ]),
-        ]
-          .filter(Boolean)
-          .slice(0, 4);
-      break;
+    case 'sense': {
+      const sensed = p.sensed ?? sensedRoom(g);
+      options = [ret];
+      return { event: {
+        id: 'sense', color: sensed.color, now: 0, cursor: 0, out: true, options,
+        lines: sensed.lines.map((text, passage) => ({ text, passage })),
+      }, options };
+    }
     case 'feature': {
       const f = featureAt(room, p.target);
       title = squareDescription(g, p.target.x, p.target.y);
@@ -427,12 +438,15 @@ function pageContent(g) {
       if (f?.gear && f.kind !== 'hole') lines.push(f.gear.name + ' · ' + (f.gear.uses ?? '∞'));
       break;
     }
-    case 'entity':
+    case 'entity': {
+      const encounter = firstEncounter(g, p.entity, { strike: attackChoice(g, p.entity).run, back: () => back(g) });
+      if (encounter) return encounter;
       title = p.entity.kind === 'lord' && !p.entity.known ? p.entity.seenAs : p.entity.name;
       lines = [p.entity.state].filter(Boolean);
       if (entitiesAt(g, p.target.x, p.target.y).includes(p.entity))
         options = [...lifeActions(g, p.target), attackChoice(g, p.entity)];
       break;
+    }
     case 'restart':
       title = 'restart';
       options = [button('restart', () => ({ restart: true }))];
@@ -460,6 +474,8 @@ function pageContent(g) {
 function runOption(g, option, events) {
   if (!option || option.disabled) return;
   const previous = g.page;
+  if (previous) delete previous.notice;
+  const logBefore = g.nextLogId;
   const result = option.run();
   if (result?.effect) events.push(result.effect);
   if (result?.report) {
@@ -478,6 +494,12 @@ function runOption(g, option, events) {
   const turns = typeof result === 'number' ? result : result?.turns;
   if (turns && previous === g.page && !option.keepPage) close(g);
   spend(g, result, events);
+  // The map's log is covered by an item or fixture page. Show refusals
+  // there too, so a repeated tap never appears to do nothing.
+  if (previous && g.page === previous && g.nextLogId !== logBefore) {
+    const last = g.log.at(-1);
+    if (!last?.item && last?.text) previous.notice = last.text;
+  }
 }
 
 function route(g, target) {
@@ -498,18 +520,21 @@ function route(g, target) {
       y = Math.floor(i / 7);
     return (x === 0 || x === 6 || y === 0 || y === 6) && x !== 3 && y !== 3 ? 'wall' : 'floor';
   });
-  if (
-    known[index] === 'wall' &&
-    shown[index] &&
-    !room.lights?.some((l) => at(l, target)) &&
-    !(room.wall === 'thorny' && !room.cutWall.includes(index))
-  )
-    return [];
-  const dist = stepsFrom(known, [index], (i) => {
-    if (i === g.y * 7 + g.x) return true;
-    if (['wall', 'bed', 'closet', 'chest', 'hole'].includes(known[i])) return false;
-    return !shown[i] || !entitiesAt(g, i % 7, Math.floor(i / 7)).some((e) => e.kind !== 'apparition');
-  });
+  const standing = g.y * 7 + g.x;
+  const pass = (i) => {
+    if (i === standing) return true;
+    if (['wall', 'bed', 'closet', 'chest', 'hole', 'passage'].includes(known[i])) return false;
+    // A stair can be a destination only. Walking past it must never change floors.
+    if (shown[i] && room.features.some(f => f.kind.startsWith('stairs') && f.y * 7 + f.x === i)) return false;
+    return !shown[i] || !entitiesAt(g, i % 7, Math.floor(i / 7)).some(e => e.kind !== 'apparition');
+  };
+  const plainWall = known[index] === 'wall' &&
+    !room.lights?.some(l => at(l, target)) && !(room.wall === 'thorny' && !room.cutWall.includes(index));
+  const goals = plainWall
+    ? NEIGHBOURS.map(([dx, dy]) => ({ x: target.x + dx, y: target.y + dy }))
+        .filter(inside).map(p => p.y * 7 + p.x).filter(pass)
+    : [index];
+  const dist = stepsFrom(known, goals, pass);
   const path = walkDown(known, dist, g.x, g.y, target.x, target.y) || [];
   const firstUnknown = path.findIndex((p) => !room.seen?.[p.y * 7 + p.x] && !shown[p.y * 7 + p.x]);
   return firstUnknown < 0 ? path : path.slice(0, firstUnknown + 1);
@@ -549,6 +574,20 @@ function move(g, target, events, explicit = false) {
     return false;
   }
   const dir = directionAt(x, y);
+  if (f?.kind === 'goldenDoor' && room.passages[dir]?.closed) {
+    const unlock = environmentActions(g, target).find(option => option.label === 'unlock golden door');
+    if (unlock) {
+      runOption(g, unlock, events);
+      g.logLine(TEXT.log.golddoorOpens, 'good');
+      events.push({ type: 'unlock', x, y });
+    } else g.logLine(TEXT.log.golddoorLocked);
+    return false;
+  }
+  if ((f?.kind === 'stairsDown' || f?.kind === 'stairsUp') && !f.way && !f.locked) {
+    const stairs = travelActions(g, target).find(option => option.at === f);
+    if (stairs) runOption(g, stairs, events);
+    return false;
+  }
   if (dir && room.exits[dir] != null && (tile === 'passage' || f?.kind === 'throneDoor')) {
     cross(g, target, dir, events);
     return false;
@@ -557,7 +596,10 @@ function move(g, target, events, explicit = false) {
     if (environmentActions(g, target).length) interact(g, x, y);
     return false;
   }
-  if (f && ((explicit && f.kind !== 'item') || fixtureBlocks(f) || f.kind === 'hole')) {
+  // A tap on ordinary ground is a step. Open a walkable fixture only
+  // when it actually offers a choice; arrows can walk under a hanging rope.
+  if (f && (fixtureBlocks(f) || f.kind === 'hole' ||
+      (explicit && f.kind !== 'item' && localActions(g, target).length))) {
     interact(g, x, y);
     return false;
   }
@@ -600,6 +642,7 @@ export function act(g, a) {
     g.going = null;
     return events;
   }
+  g.actionStart = g.nextLogId;
   if (a.type !== 'continue') g.going = null;
   if (g.aiming && a.type === 'travel' && inside(a)) {
     spend(g, release(g, a), events);
@@ -646,16 +689,19 @@ export function act(g, a) {
         runOption(g, a.type === 'context' ? opts[0] : opts.find((o) => o?.label === a.id), events);
       }
     }
-    if (a.type === 'observe' && inside(a) && vision(g)[a.y * 7 + a.x]) {
-      const e = entitiesAt(g, a.x, a.y)[0],
-        f = featureAt(room, a);
-      if (at(g, a)) g.selfUntil = g.turn + 12;
-      const base = at(g, a) ? 'you' : e ? observeEntity(g, e) : squareDescription(g, a.x, a.y);
-      const detail = observedDetails(g, a, e, f);
+    if (a.type === 'observe' && inside(a) && room.seen?.[a.y * 7 + a.x]) {
+      const index = a.y * 7 + a.x, seen = vision(g)[index];
+      const e = seen && entitiesAt(g, a.x, a.y)[0], f = seen && featureAt(room, a);
+      const self = at(g, a);
+      const base = !seen ? room.memory?.[index]?.name : self ? 'you' :
+        e ? observeEntity(g, e) : observeSquare(g, a.x, a.y, f);
+      const detail = seen && observedDetails(g, a, e, f);
       const line = detail ? [base, detail].join(', ') : base;
-      g.logLine(line, 'observe');
-      spend(g, { turns: 1, effort: 'observe' }, events);
       events.push({ type: 'observe', x: a.x, y: a.y });
+      spend(g, { turns: 1, effort: 'observe', complete() {
+        if (self) g.selfUntil = g.turn + CONFIG.selfTurns;
+        g.logLine(line, 'observe');
+      } }, events);
     }
     if (a.type === 'move' && STEP[a.dir]) {
       const [dx, dy] = STEP[a.dir];
@@ -673,7 +719,14 @@ export function act(g, a) {
           if (step) {
             const there = at(step, target);
             g.going = there ? null : { x: target.x, y: target.y };
-            if (!move(g, step, events, there)) g.going = null;
+            const log = g.nextLogId;
+            const wasVisible = g.going && visibleCreatures(g);
+            if (!move(g, step, events, there) || g.nextLogId !== log) {
+              g.going = null;
+            } else if (g.going) {
+              const now = visibleCreatures(g);
+              if (now.some(e => e.hostile || (!wasVisible.includes(e) && !at(e, target)))) g.going = null;
+            }
           } else g.going = null;
         }
       }
@@ -688,8 +741,12 @@ export function view(g) {
   const room = roomOf(g),
     opts = g.page ? [] : shortcuts(g);
   const event = g.page ? pageContent(g).event : null;
-  if (event)
+  if (event) {
+    const notice = g.page.notice;
+    if (notice && !event.lines.some(line => line.text === notice))
+      event.lines.push({ text: notice, passage: (event.lines.at(-1)?.passage ?? 0) + 1 });
     event.options = event.options.map(({ run, at, keepPage, ...option }) => ({ kind: 'action', ...option }));
+  }
   return {
     seed: g.seed,
     depth: g.depth,

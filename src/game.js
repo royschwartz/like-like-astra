@@ -166,7 +166,7 @@ function corpseAt(room, x, y) {
 
 // The log is monospaced and wraps at spaces. Count the actual lines a status uses
 // so a two-line observation leaves no room for a second status in the same action.
-function statusLines(text) {
+export function statusLines(text) {
   let lines = 1;
   let used = 0;
   for (const word of text.split(' ')) {

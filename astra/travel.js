@@ -1,5 +1,5 @@
 import { chamberLedge } from './chamber.js';
-import { loose } from './resources-carry.js';
+import { collectGround, loose } from './resources-carry.js';
 import { chance } from '../src/rng.js';
 import { takeItem, wound, status } from './resources.js';
 import { openBlastHole, environmentAt } from './world.js';
@@ -13,16 +13,24 @@ export function featureAt(room, p) {
     here.find((f) => f.kind === 'closet' || f.kind === 'chest') ??
     here.find((f) => f.kind === 'bridge') ??
     here.find((f) => f.kind === 'hole' || f.kind === 'ceiling') ??
-    here.find((f) => f.kind === 'hole') ??
     here.find((f) => f.kind === 'item') ??
     here[0]
   );
 }
 
-export function enter(g, place) {
+export function enter(g, place, collect = true) {
   Object.assign(g, { depth: place.depth, room: place.room, x: place.x, y: place.y, going: null, page: null });
   const room = roomOf(g);
   g.logLine('level ' + g.depth + ' · ' + room.kind);
+  if (collect) collectGround(g);
+}
+
+function stairLanding(place) {
+  return {
+    ...place,
+    x: Math.max(1, Math.min(5, place.x)),
+    y: Math.max(1, Math.min(5, place.y)),
+  };
 }
 
 function partner(g, f) {
@@ -61,6 +69,18 @@ function land(g) {
   }
 }
 
+function jumpDown(g, hole) {
+  return {
+    turns: 1,
+    effort: 'climb',
+    effortTurns: 0,
+    complete() {
+      enter(g, hole.to);
+      land(g);
+    },
+  };
+}
+
 export function travelActions(g, target) {
   const room = roomOf(g);
   const options = [];
@@ -97,39 +117,38 @@ export function travelActions(g, target) {
     const hook = g.items.some((i) => i.name === 'hook');
     const rig = f.gear;
     const climb = rig || (below && carried);
-    const canTravel = stairs || f.way || climb || below;
-    if (canTravel) {
-      const jump = !stairs && !f.way && !climb;
-      let label = stairs
-        ? below
-          ? 'descend'
-          : 'ascend'
-        : jump
-          ? 'jump down'
-          : below
-            ? 'climb down'
-            : 'climb up';
+    const bedroomShaft = g.depth === 0 || f.to.depth === 0;
+    // A rope gives a safe route while you can climb it. When spent you can
+    // still choose to fall; a rope secured above stays where you left it.
+    if (below && !stairs && !f.way && (!climb || (!bedroomShaft && g.energy < 1))) {
+      add('jump down', () => jumpDown(g, f));
+    }
+    if (stairs || f.way || climb) {
+      let label = stairs ? (below ? 'descend' : 'ascend') : below ? 'climb down' : 'climb up';
       if (f.way) label += ' · ' + f.way;
       add(label, () => {
-        const cost = jump || (stairs && below) ? 0 : !stairs && !below ? 2 : 1;
-        const bedroomShaft = g.depth === 0 || f.to.depth === 0;
+        const cost = stairs ? (below ? 0 : 1) : below ? 1 : 2;
         if (!bedroomShaft && g.energy < cost) {
           g.logLine('spent');
           return 0;
         }
         return {
-          turns: jump || stairs ? 1 : below ? 3 : 4,
+          turns: stairs ? 1 : below ? 3 : 4,
           effort: 'climb',
           effortTurns: cost,
           complete() {
             const parted = climb && !stairs && !f.way && !useClimb(g, climb, f, other);
             // A rope parting on the ascent drops you back to its foot.
-            if (!parted || below) enter(g, ledge ? { ...f.to, ...ledge } : f.to);
-            if (jump || parted) land(g);
+            if (!parted || below) {
+              const landing = stairs ? stairLanding(f.to) : { ...f.to, ...ledge };
+              enter(g, landing);
+            }
+            if (parted) land(g);
           },
         };
       });
     }
+    const travelCount = options.length - firstOption;
     if (stairs || f.way || !other) continue;
     if (!rig) {
       for (const [gear, label] of [
@@ -180,8 +199,8 @@ export function travelActions(g, target) {
     }
     // On the page, put the rope or its securing action first, then the descent.
     // In the small map row keep the way down/up itself immediately accessible.
-    if (target && canTravel && options.length > firstOption + 1) {
-      options.push(...options.splice(firstOption, 1));
+    if (target && travelCount && options.length > firstOption + travelCount) {
+      options.push(...options.splice(firstOption, travelCount));
     }
   }
   return options;

@@ -18,7 +18,7 @@ export function chamber(entry) {
       items: [
         { key: 'stainedShirt' },
         { key: 'rope', yards: 6, uses: 8 },
-        { key: 'pants', pockets: 2 },
+        { key: 'pants', pockets: 3, origin: 'chamber' },
         { key: 'belt' },
       ],
     },

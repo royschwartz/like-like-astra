@@ -1,4 +1,4 @@
-import { newItem, normalizeItem } from './resources-catalog.js';
+import { goods, newItem, normalizeItem } from './resources-catalog.js';
 import { materials } from './resources-matter.js';
 import { book } from './resources-magic.js';
 
@@ -65,7 +65,7 @@ const WEAPONS = [
   [10, 1, 4, 2, 'white spear'],
 ];
 const STOCKS = [
-  [1, 1, 2, 1, 'worms', 6],
+  [1, 1, 2, 1, 'worms', 4],
   [1, 1, 1, 3, 'purplish grass', 4],
   [1, 4, 2, 2, 'glowing grass', 4],
   [1, 7, 4, 3, 'hanged spiders', 2],
@@ -129,6 +129,61 @@ const coldFood = {
   6: ['leftovers', 'cheese'],
   9: ['dried meat'],
 };
+// Supplies added with portable storage also belong in runs already in progress.
+// The version records the deal, so an emptied chest stays empty after a reload.
+const CARRY_SUPPLIES = [
+  [1, 3, 2, 1, ['sneakers']],
+  [1, 5, 4, 2, ['shirt', 'pouch']],
+  [1, 2, 2, 3, ['sack']],
+  [2, 8, 2, 2, ['plastic bag', 'box']],
+  [3, 3, 4, 1, ['cooler']],
+  [3, 2, 4, 2, ['bucket']],
+];
+function restoreItem(it) {
+  if (!it) return;
+  const base = goods[it.name];
+  if (it.name === 'stained shirt') it.pockets = base.pockets;
+  if (it.name === 'pants' && it.key === 'pants' && it.pockets === 2) {
+    it.pockets = base.pockets;
+    it.origin = 'chamber';
+  }
+  if (base?.kind === 'armour') {
+    it.kind = base.kind;
+    it.dressTurns ??= base.dressTurns;
+  }
+  if (it.name === 'torch') {
+    it.damage ??= base.damage;
+    it.wear ??= 0;
+  }
+  if (base?.holds) it.holds ??= base.holds;
+  for (const child of it.contents ?? []) restoreItem(child.item);
+}
+export function restoreCarrying(g) {
+  if (g.carryRevision >= 1) return;
+  for (const it of g.items) restoreItem(it);
+  for (const level of g.dungeon.levels) {
+    if (!level) continue;
+    for (const room of Object.values(level.rooms))
+      for (const feature of room.features) {
+        restoreItem(feature.item);
+        for (const it of feature.items ?? []) restoreItem(it);
+      }
+  }
+  for (const [depth, id, x, y, names] of CARRY_SUPPLIES) {
+    const box = g.dungeon.levels[depth]?.rooms[id]?.features.find(
+      (f) => f.kind === 'chest' && f.x === x && f.y === y,
+    );
+    if (box) for (const name of names) box.items.push(newItem(name));
+  }
+  const worms = g.dungeon.levels[1]?.rooms[1]?.stocks?.find((s) => s.name === 'worms');
+  if (worms && worms.capacity === 6) {
+    worms.count = Math.max(0, worms.count - 2);
+    worms.capacity = 4;
+    worms.regrow = 60;
+    worms.growAt = Math.min(worms.growAt ?? Infinity, (g.dungeon.levels[1].rooms[1].localTurn ?? 0) + 60);
+  }
+  g.carryRevision = 1;
+}
 export function populateResources(g) {
   for (const level of Object.values(g.dungeon.levels))
     if (level)
@@ -182,6 +237,7 @@ export function populateResources(g) {
       growAt: 150,
     };
     if (d > 7 && m.kind !== 'stone') stock.weight = Math.max(5, stock.weight);
+    if (d === 1 && id === 1 && name === 'worms') Object.assign(stock, { regrow: 60, growAt: 60 });
     room.stocks.push(stock);
     if (stock.found)
       room.features.push({
@@ -194,4 +250,5 @@ export function populateResources(g) {
         icon: m.kind === 'stone' ? 4 : m.kind === 'fungus' ? 44 : 40,
       });
   }
+  restoreCarrying(g);
 }

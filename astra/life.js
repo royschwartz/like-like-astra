@@ -1,4 +1,8 @@
 import { chance, int, makeRng, pick } from '../src/rng.js';
+import { playerBlow, incomingBlow } from './life-combat.js';
+import { CONFIG } from '../src/config.js';
+import { los } from '../src/fov.js';
+import { regrowGrass, toadDay, toadReadout } from './life-first.js';
 import { ANIMALS } from './life-animals.js';
 import { POPULATION } from './life-population.js';
 import { placeLords, tickLords, strikeLord, lordActions, touches } from './life-domain.js';
@@ -14,10 +18,10 @@ import {
   POINTS,
   updateHealth,
 } from './life-space.js';
-import { affect, incomingDamage, outgoingDamage, status } from './resources-body.js';
-import { takeItem, removeItem, weaponInHand } from './resources-carry.js';
+import { affect, eat as eatMeal, incomingDamage, outgoingDamage, status } from './resources-body.js';
+import { takeItem, removeItem, weaponInHand, loose } from './resources-carry.js';
 import { newItem } from './resources-catalog.js';
-import { doseAnimal } from './resources-matter.js';
+import { doseAnimal, materials } from './resources-matter.js';
 import { specialTurn, startle } from './life-natures.js';
 
 const byName = new Map(ANIMALS.map((a) => [a.name, a]));
@@ -46,6 +50,8 @@ export function populateLife(g) {
       if (!record || !room || !free(g, record, d, room, x, y, true))
         throw new Error('Occupied den: ' + [d, roomId, x, y, name].join(', '));
       const id = level.animals.length;
+      // The original sleeper gets hungry only after the player has time to meet it on level one.
+      const wakes = record.id === 1 ? CONFIG.life.firstHunger[0] : 12 + id * 13;
       const animal = {
         ...record,
         id,
@@ -65,8 +71,8 @@ export function populateLife(g) {
         state: 'sleeping',
         vigour: 0,
         energy: 8,
-        awakeAt: 12 + id * 13,
-        nextMeal: 12 + id * 13,
+        awakeAt: wakes,
+        nextMeal: wakes,
         ate: 0,
         remedyUntil: 0,
         lightTurns: 0,
@@ -95,7 +101,12 @@ function refreshLights(g, level) {
     );
     for (const animal of level.animals) {
       if (animal.room !== room.id || !living(animal) || ![19, 25, 64].includes(animal.species)) continue;
-      room.lights.push({ kind: 'creature', x: animal.x, y: animal.y, radius: animal.species === 64 ? 1 : 1.5 });
+      room.lights.push({
+        kind: 'creature',
+        x: animal.x,
+        y: animal.y,
+        radius: animal.species === 64 ? 1 : 1.5,
+      });
     }
     for (const lord of g.lords) {
       if (!living(lord) || lord.inTransit || lord.depth !== level.depth || lord.room !== room.id) continue;
@@ -141,6 +152,7 @@ export function observeEntity(g, e) {
     return [e.known ? e.name : e.seenAs, state].join(', ');
   }
   e.met = true;
+  if (e.species === 1) return toadReadout(g.dungeon.levels[e.depth].rooms[e.room], e);
   if (e.species === 11 && e.state === 'lying still') return 'fox corpse, fresh';
   const vigor = ['starved', 'weakened', null, 'grown', 'fat'][e.vigour + 2];
   return [e.name, e.state, vigor, e.friend ? 'friendly' : null].filter(Boolean).join(', ');
@@ -148,7 +160,6 @@ export function observeEntity(g, e) {
 
 function foodFor(e, stock) {
   if (stock.count <= 0) return false;
-  if (e.species === 1) return /worm|grass|grapes/.test(stock.name);
   if (e.species === 51 || [54, 55, 56].includes(e.species)) return /fish|water/.test(stock.name);
   if (e.diet === 'grazer') return stock.kind === 'plant';
   if (e.diet === 'scavenger') return /fly|beetle|worm|maggot|dead/.test(stock.name);
@@ -157,6 +168,7 @@ function foodFor(e, stock) {
 }
 
 function offeredFood(e, it) {
+  if (e.species === 25 || (it.dead && !['hunter', 'scavenger', 'omnivore'].includes(e.diet))) return false;
   if (!['food', 'meat', 'small', 'plant', 'fungus'].includes(it.kind)) return false;
   if (e.species === 1) return /worm|grape|grass|insect/.test(it.name);
   if (e.diet === 'grazer') return it.kind === 'plant' || /bread|grass|fruit|seed/.test(it.name);
@@ -204,18 +216,21 @@ function moveNear(g, e, level, goal) {
   return approach(g, e, level.rooms[e.room], goal, level.lifeRng);
 }
 
-function bodyBlow(g, e, damage) {
+function bodyBlow(g, e, damage, events) {
   const harm = incomingDamage(g, Math.max(1, damage + Math.min(0, e.vigour)));
+  incomingBlow(g, e, harm, events);
   if (!harm) return;
   g.hp = Math.max(0, g.hp - harm);
   g.mood = Math.max(g.mood || 0, 0.65);
   if (e.species === 61) g.belly = Math.max(0, g.belly - 1);
   else if (e.species === 62) affect(g, 'asleep', 30);
   else if (e.species === 63) g.bleeding = Math.max(g.bleeding || 0, 1);
-  if (e.species !== 61) g.logLine(e.name + ', −' + harm + ' hp');
 }
 
 function eat(g, e, level, room) {
+  const scraps = room.features
+    .filter((f) => f.kind === 'item' && f.item?.meals > 0 && offeredFood(e, f.item))
+    .sort((a, b) => distance(e, a) - distance(e, b));
   const stocks = (room.stocks || []).filter((s) => foodFor(e, s));
   const food = stocks.sort((a, b) => distance(e, a) - distance(e, b))[0];
   const corpse =
@@ -232,7 +247,7 @@ function eat(g, e, level, room) {
         a.species !== e.species &&
         (e.species === 8 ? a.icon === 32 || a.species === 65 : POINTS[e.size] >= 2),
     );
-  const source = corpse || prey || food;
+  const source = scraps[0] || corpse || prey || food;
   if (source && distance(e, source) > 1) {
     e.state = source === prey ? 'hunting' : 'foraging';
     return moveNear(g, e, level, source);
@@ -250,9 +265,20 @@ function eat(g, e, level, room) {
       }
       return true;
     }
-    if (source === corpse) source.meat--;
+    if (source === scraps[0]) {
+      const it = source.item;
+      if (
+        it.laidByPlayer &&
+        g.room === e.room &&
+        los(room.tiles, e.x, e.y, g.x, g.y) &&
+        (e.temper !== 'shy' || distance(e, g) >= 3)
+      )
+        acceptMeal(g, e);
+      if (it.meals > 1) it.meals--;
+      else room.features.splice(room.features.indexOf(source), 1);
+    } else if (source === corpse) source.meat--;
     else source.count--;
-  } else if (e.species === 1 || e.diet === 'grazer') {
+  } else if (e.diet === 'grazer') {
     const i = e.y * 7 + e.x;
     if (!/grass|straw|seedlings/.test(room.tiles[i])) return false;
     room.tiles[i] = 'dirt';
@@ -274,7 +300,7 @@ function setVigour(e, n) {
   e.hp = Math.max(1, Math.min(e.maxHp, e.hp + e.maxHp - old));
 }
 
-function nature(g, e, level, room) {
+function nature(g, e, level, room, events) {
   const turn = level.lifeTurn,
     here = g.room === e.room,
     tile = room.tiles[e.y * 7 + e.x];
@@ -316,7 +342,7 @@ function nature(g, e, level, room) {
     (room.lights?.length || g.items.some((i) => i.lit))
   ) {
     e.state = 'looking';
-    bodyBlow(g, e, 3);
+    bodyBlow(g, e, 3, events);
     return true;
   }
   if (e.species === 56 && here && isWater(room.tiles[g.y * 7 + g.x]) && distance(e, g) <= 1 && g.energy < 3) {
@@ -346,7 +372,7 @@ function nature(g, e, level, room) {
   return false;
 }
 
-function tickAnimal(g, e, level) {
+function tickAnimal(g, e, level, events) {
   const r = level.rooms[e.room],
     t = level.lifeTurn,
     rng = level.lifeRng;
@@ -384,7 +410,9 @@ function tickAnimal(g, e, level) {
   }
   if (e.state === 'empty') return;
   if (e.enragedUntil > g.turn) {
-    const nearby = level.animals.find((a) => living(a) && a !== e && a.room === e.room && distance(a, e) <= 1);
+    const nearby = level.animals.find(
+      (a) => living(a) && a !== e && a.room === e.room && distance(a, e) <= 1,
+    );
     if (nearby) {
       e.state = 'enraged';
       nearby.hp -= Math.max(1, e.blow);
@@ -396,13 +424,20 @@ function tickAnimal(g, e, level) {
     e.hostile = false;
   }
   if (t % 3 === 0) e.energy = Math.min(8, e.energy + 1);
-  if (specialTurn(g, e, level, r, moveNear) || nature(g, e, level, r) || (t < e.awakeAt && !e.hostile)) return;
+  if (
+    specialTurn(g, e, level, r, moveNear) ||
+    nature(g, e, level, r, events) ||
+    (t < e.awakeAt && !e.hostile)
+  )
+    return;
   if (t === e.awakeAt || e.state === 'sleeping') {
     e.state = 'awake';
     e.ate = 0;
   }
   const here = e.room === g.room;
-  const lord = bodies(g, e.depth, e.room).find((o) => o.kind === 'lord' && o.state !== 'asleep' && o.id !== 11);
+  const lord = bodies(g, e.depth, e.room).find(
+    (o) => o.kind === 'lord' && o.state !== 'asleep' && o.id !== 11,
+  );
   if (
     (lord || e.fearUntil > t) &&
     !refugeKinds.has(e.species) &&
@@ -423,6 +458,24 @@ function tickAnimal(g, e, level) {
     !status(g, 'dead face')
   )
     e.hostile = true;
+  if (e.species === 1 && e.hostile) {
+    if (here && los(r.tiles, e.x, e.y, g.x, g.y)) e.lastSeen = { x: g.x, y: g.y, turn: t };
+    if (!e.lastSeen) e.lastSeen = { x: e.x, y: e.y, turn: t };
+    if (t - e.lastSeen.turn >= CONFIG.toad.sleepsAfter) {
+      e.hostile = false;
+      e.state = 'sleeping';
+      e.awakeAt = e.nextMeal = t + CONFIG.life.hungryEvery[0];
+      e.lastSeen = null;
+      e.roamUntil = 0;
+      e.ate = 0;
+      return;
+    }
+    if (!here || e.lastSeen.turn !== t) {
+      e.state = 'hostile';
+      if (here && distance(e, e.lastSeen)) moveNear(g, e, level, e.lastSeen);
+      return;
+    }
+  }
   if (e.hostile && here) {
     if (e.energy <= 1) {
       e.state = 'spent';
@@ -439,7 +492,14 @@ function tickAnimal(g, e, level) {
       return;
     }
     e.energy = Math.max(0, e.energy - 1);
-    for (let n = 0; n < (e.species === 64 ? 2 : 1); n++) if (chance(rng, e.hit / 100)) bodyBlow(g, e, e.blow);
+    for (let n = 0; n < (e.species === 64 ? 2 : 1); n++) {
+      if (chance(rng, e.hit / 100)) bodyBlow(g, e, e.blow, events);
+      else incomingBlow(g, e, 0, events);
+    }
+    return;
+  }
+  if (e.friend && here && e.comfortUntil > t && distance(e, g) <= 1) {
+    e.state = 'cuddling';
     return;
   }
   if (e.friend && here && [13, 28, 39].includes(e.species)) {
@@ -457,8 +517,12 @@ function tickAnimal(g, e, level) {
       return;
     }
   }
-  if (t >= e.nextMeal && e.ate < POINTS[e.size] && eat(g, e, level, r)) return;
-  if (t >= e.nextMeal + 60 && e.ate < POINTS[e.size]) {
+  if (e.species === 1) {
+    toadDay(g, e, level, moveNear, setVigour, acceptMeal);
+    return;
+  }
+  if (e.species !== 25 && t >= e.nextMeal && e.ate < POINTS[e.size] && eat(g, e, level, r)) return;
+  if (e.species !== 25 && t >= e.nextMeal + 60 && e.ate < POINTS[e.size]) {
     setVigour(e, e.vigour - 1);
     e.nextMeal = t + 180;
     e.roamUntil = t + 60;
@@ -500,26 +564,41 @@ function tickAnimal(g, e, level) {
   }
 }
 
-export function tickLife(g) {
+export function tickLife(g, events) {
   const level = g.dungeon.levels[g.depth];
   if (!level) return;
   if (g.depth > 0) {
     level.lifeTurn++;
+    if (g.depth === 1) regrowGrass(level);
     for (const room of Object.values(level.rooms)) {
       for (const f of room.features) if (f.kind === 'carcass') f.age++;
+      const ash = room.phoenixAsh;
+      if (ash && room.tiles[ash.y * 7 + ash.x] === 'ash' && level.lifeTurn >= ash.due && level.healthy) {
+        room.stocks.push({
+          ...materials.worms,
+          x: ash.x,
+          y: ash.y,
+          count: 2,
+          capacity: 2,
+          regrow: 100,
+          growAt: room.localTurn + 100,
+          found: false,
+        });
+        delete room.phoenixAsh;
+      }
     }
-    for (const e of level.animals) if (living(e)) tickAnimal(g, e, level);
+    for (const e of level.animals) if (living(e)) tickAnimal(g, e, level, events);
     for (const room of Object.values(level.rooms))
       room.animals = level.animals.filter((a) => living(a) && a.room === room.id);
   }
   const affected = new Set(g.lords.map((l) => l.depth));
-  tickLords(g);
+  tickLords(g, events);
   for (const l of g.lords) affected.add(l.depth);
   if (g.depth > 0) affected.add(g.depth);
   for (const depth of affected) refreshLights(g, g.dungeon.levels[depth]);
 }
 
-export function strike(g, e, weapon) {
+export function strike(g, e, weapon, { ranged = false } = {}) {
   if (!e || !living(e) || e.inTransit || e.kind === 'apparition') return;
   if (e.kind === 'lord') {
     strikeLord(g, e, weapon);
@@ -534,11 +613,14 @@ export function strike(g, e, weapon) {
   e.awakeAt = 0;
   e.state = 'hostile';
   const armed = weapon && !(weapon.wear >= 3);
-  if (!asleep && chance(rng, (e.cover + (e.species === 3 ? 30 : 0)) / 100)) {
-    g.logLine('miss');
+  if (!ranged && !asleep && chance(rng, (e.cover + (e.species === 3 ? 30 : 0)) / 100)) {
+    playerBlow(g, e, 0);
     return;
   }
-  const power = outgoingDamage(g, armed ? weapon.damage : 1) + Number(e.markedUntil > g.turn);
+  const physical = armed
+    ? Math.max(1, Math.round(weapon.damage * (CONFIG.wears.damage[weapon.wear ?? 0] ?? 1)))
+    : 1;
+  const power = outgoingDamage(g, physical) + Number(e.markedUntil > g.turn);
   const tile = level.rooms[e.room].tiles[e.y * 7 + e.x];
   const elemental = armed ? weapon.element : null;
   const damage = power + Number(elemental === 'fire' || (elemental === 'lightning' && isWater(tile)));
@@ -554,9 +636,14 @@ export function strike(g, e, weapon) {
       : /(?:dagger|knife|axe|machete|hatchet|spear)$/.test(weapon?.name)
         ? 0.02
         : 0.01;
-  if (armed && chance(rng, useWear)) weapon.wear = Math.min(3, (weapon.wear || 0) + 1);
-  if (!armed && e.species === 2) affect(g, 'poisoned', 25);
-  if (!armed && e.species === 3 && e.rolledUntil > level.lifeTurn) affect(g, 'scratched', 25);
+  if (!ranged && armed && chance(rng, useWear)) weapon.wear = Math.min(3, (weapon.wear || 0) + 1);
+  if (!ranged && !armed && e.species === 2) affect(g, 'poisoned', 25);
+  if (!ranged && !armed && e.species === 3 && e.rolledUntil > level.lifeTurn) affect(g, 'scratched', 25);
+  if (e.species === 25 && e.hp < e.maxHp / 2) {
+    animalDeath(g, e, true);
+    g.logLine('the phoenix burns', 'bad');
+    return;
+  }
   if (e.hp <= 0) {
     if ((!armed || weapon.blunt) && !elemental && !e.disabled) {
       e.hp = 1;
@@ -566,7 +653,7 @@ export function strike(g, e, weapon) {
       g.logLine(e.name + ', knocked out');
     } else {
       animalDeath(g, e, true);
-      g.logLine(e.name + ', dead');
+      g.logLine('the ' + (e.species === 1 ? 'toad' : e.name) + ' dies', 'good');
     }
     return;
   }
@@ -588,7 +675,7 @@ export function strike(g, e, weapon) {
     e.state = 'stunned';
   }
   startle(g, e, level);
-  g.logLine(e.name + ', −' + damage + ' hp');
+  playerBlow(g, e, damage);
 }
 
 function accept(g, it) {
@@ -609,23 +696,67 @@ function bodyActions(g, body) {
         return 1;
       },
     });
-  const blade = weaponInHand(g)?.blade;
-  if (body.meat > 0 && blade)
+  if (!(body.meat > 0)) return options;
+  const meat = () =>
+    newItem('meat', {
+      color: body.color,
+      age: body.species === 24 ? 0 : body.age,
+      keeps: body.species === 24 ? 0 : 150,
+      weight: Math.max(1 + Number(g.depth >= 4) + Number(g.depth >= 8), body.taint ?? 0),
+      meals: Math.min(1, body.meat),
+    });
+  if (g.belly < 2)
+    options.push({
+      label: 'eat',
+      run: () => ({
+        turns: 10,
+        effort: 'eat',
+        quiet: true,
+        stopped: 'you stop eating',
+        complete() {
+          const piece = meat();
+          const before = piece.meals;
+          if (before > 0 && eatMeal(g, piece)) {
+            body.meat = Math.max(0, body.meat - (before - piece.meals));
+            g.logLine('you eat the meat');
+          }
+        },
+      }),
+    });
+  if (weaponInHand(g)?.blade)
     options.push({
       label: 'cut meat',
-      run: () => {
-        const m = newItem('meat', {
-          color: body.color,
-          age: body.species === 24 ? 0 : body.age,
-          keeps: body.species === 24 ? 0 : 150,
-          weight: 1 + Number(g.depth >= 4) + Number(g.depth >= 8),
-        });
-        if (!body.meat || !accept(g, m)) return 0;
-        body.meat--;
-        return 10;
-      },
+      run: () => ({
+        turns: 5,
+        effort: 'work',
+        quiet: true,
+        stopped: 'you stop cutting',
+        complete() {
+          const piece = meat();
+          if (!piece.meals) return;
+          body.meat -= piece.meals;
+          if (!takeItem(g, piece)) {
+            loose(g, piece, body.x, body.y);
+            g.logLine('the meat lies on the ground');
+          }
+        },
+      }),
     });
   return options;
+}
+function acceptMeal(g, e) {
+  e.trust++;
+  e.peace = Math.max(e.peace || 0, 10);
+  e.hostile = false;
+  if (
+    !e.friend &&
+    tameable.has(e.species) &&
+    e.temper !== 'fierce' &&
+    e.trust >= (e.temper === 'bold' ? 6 : 3)
+  ) {
+    e.friend = true;
+    g.logLine(e.name + ', friendly', 'good');
+  }
 }
 function animalActions(g, e, level) {
   const actions = [];
@@ -654,7 +785,8 @@ function animalActions(g, e, level) {
           if (!removeItem(g, trap)) return 0;
           e.trap = trap;
           e.state = 'held';
-          e.trust -= 1;
+          e.friend = false;
+          e.trust -= 3;
           return 2;
         },
       });
@@ -669,24 +801,51 @@ function animalActions(g, e, level) {
       },
     });
   }
-  if (!e.friend && tameable.has(e.species)) {
-    const food = g.items.find((i) => offeredFood(e, i));
-    if (food)
-      actions.push({
-        label: 'feed ' + food.name,
-        run: () => {
-          if (!removeItem(g, food)) return 0;
-          e.ate++;
-          e.trust += 1;
-          e.hostile = false;
-          e.friend = e.trust >= (e.temper === 'bold' ? 6 : 3);
-          e.state = 'eating';
-          setVigour(e, e.vigour + 1);
-          return 1;
-        },
-      });
+  const foods = new Map();
+  for (const item of g.items) if (offeredFood(e, item) && !foods.has(item.name)) foods.set(item.name, item);
+  for (const food of foods.values()) {
+    actions.push({
+      label: 'feed ' + food.name,
+      run: () => {
+        if (!g.items.includes(food)) return 0;
+        if (food.meals > 1) food.meals--;
+        else removeItem(g, food);
+        e.ate++;
+        if (e.temper !== 'shy') acceptMeal(g, e);
+        e.awakeAt = Math.min(e.awakeAt, level.lifeTurn);
+        e.state = 'eating';
+        if (e.vigour < 0 || e.ate >= 2 * POINTS[e.size]) setVigour(e, e.vigour + 1);
+        return 1;
+      },
+    });
   }
-  if (e.species === 51 && !e.hostile && !(e.playAfter > level.lifeTurn))
+  if (
+    !e.hostile &&
+    !e.trap &&
+    !e.disabled &&
+    e.state !== 'sleeping' &&
+    (e.friend || e.fearUntil > level.lifeTurn)
+  )
+    actions.push({
+      label: 'touch',
+      run: () => {
+        e.fearUntil = Math.max(0, (e.fearUntil || 0) - 10);
+        if (e.friend) {
+          e.comfortUntil = level.lifeTurn + 3;
+          e.state = 'cuddling';
+          g.mood = Math.max(0, g.mood - 0.08);
+        }
+        return 1;
+      },
+    });
+  if (
+    e.species === 51 &&
+    !e.hostile &&
+    !e.trap &&
+    !e.disabled &&
+    e.state !== 'sleeping' &&
+    !(e.playAfter > level.lifeTurn)
+  )
     actions.push({
       label: 'play',
       run: () => {

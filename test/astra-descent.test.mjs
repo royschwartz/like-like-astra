@@ -4,7 +4,15 @@ import { act, newGame, view } from '../astra/game.js';
 import { chamberLedge, furnitureActions, restoreChamberLedge } from '../astra/chamber.js';
 import { mapCells, obstacles, paintAstra, rememberRoom } from '../astra/map.js';
 import { featureAt, roomOf, travelActions } from '../astra/travel.js';
-import { holeMask, ropeHoleMask, solidHoleMask, symbolMask } from '../esoteric/symbols.js';
+import { newItem } from '../astra/resources-catalog.js';
+import {
+  holeMask,
+  ropeHoleMask,
+  solidHoleMask,
+  stairsDownMask,
+  stairsUpMask,
+  symbolMask,
+} from '../esoteric/symbols.js';
 
 const start = () => newGame({ seed: 382, opening: false });
 const entry = { x: 3, y: 4 };
@@ -176,4 +184,90 @@ test('a tap past the ring goes around it and an arrow toward it opens its page',
   act(g, { type: 'move', dir: 'w' });
   assert.deepEqual([g.x, g.y], [4, 4]);
   assert.ok(view(g).event.options.some((option) => option.label === 'jump down'));
+});
+
+for (const carrying of [false, true]) {
+  test(
+    'reach level two from bed through the lantern room ' + (carrying ? 'with the rope' : 'empty-handed'),
+    () => {
+      const g = start();
+      if (carrying) getRope(g);
+      const descend = carrying ? 'climb down' : 'jump down';
+      tap(g, entry);
+      choose(g, descend);
+      const east = mapCells(g)[27];
+      assert.equal(east.state, 'visible');
+      assert.equal(east.label, 'east passage');
+      tap(g, { x: 6, y: 3 });
+      assert.deepEqual([g.depth, g.room], [1, 5]);
+      const opening = mapCells(g)[24];
+      assert.equal(opening.state, 'visible');
+      assert.equal(opening.astraMark.base, 'hole');
+      tap(g, { x: 3, y: 3 });
+      choose(g, descend);
+      assert.deepEqual([g.depth, g.room, g.x, g.y], [2, 5, 3, 3]);
+      assert.equal(
+        g.items.some((it) => it.kind === 'rope'),
+        carrying,
+      );
+    },
+  );
+}
+
+test('a spent explorer can jump with a rope, keeping it and all its remaining uses', () => {
+  const g = start();
+  getRope(g);
+  tap(g, entry);
+  choose(g, 'climb down');
+  tap(g, { x: 6, y: 3 });
+  tap(g, { x: 3, y: 3 });
+  const rope = g.items.find((it) => it.kind === 'rope');
+  const uses = rope.uses;
+  g.energy = 0;
+  choose(g, 'climb down');
+  assert.equal(g.depth, 1);
+  assert.ok(view(g).event.options.some((o) => o.label === 'jump down'));
+  choose(g, 'jump down');
+  assert.equal(g.depth, 2);
+  assert.ok(g.items.includes(rope));
+  assert.equal(rope.uses, uses);
+});
+
+test('items on a passage arrival and directly under a hole are picked up when the player lands', () => {
+  for (const crossing of [true, false]) {
+    const g = start();
+    const room = g.dungeon.levels[1].rooms[crossing ? 5 : 4];
+    const item = newItem('bandage');
+    const drop = { kind: 'item', name: item.name, item, ...(crossing ? { x: 1, y: 3 } : entry) };
+    room.features.push(drop);
+    tap(g, entry);
+    choose(g, 'jump down');
+    if (crossing) tap(g, { x: 6, y: 3 });
+    assert.ok(g.items.includes(item));
+    assert.ok(!room.features.includes(drop));
+  }
+});
+
+test('the one key opens the tower and both wall stairs take a single tap in the direction of travel', () => {
+  const g = start();
+  Object.assign(g, { depth: 1, room: 1, x: 5, y: 3 });
+  const east = { x: 6, y: 3 },
+    west = { x: 0, y: 3 };
+  tap(g, east);
+  assert.equal(g.room, 1);
+  assert.ok(roomOf(g).passages.e.closed);
+  g.items.push(newItem('golden key', { key: 'goldenKey', slot: 'hand' }));
+  tap(g, east);
+  assert.ok(!roomOf(g).passages.e.closed);
+  tap(g, east);
+  assert.equal(g.room, 2);
+  let cells = mapCells(g);
+  assert.equal(cells[27].state, 'visible');
+  assert.equal(paintAstra(cells[27], 6, 3, { cells, size: 7 }).mask, stairsDownMask('e'));
+  tap(g, east);
+  assert.deepEqual([g.depth, g.room, g.x, g.y], [2, 0, 1, 3]);
+  cells = mapCells(g);
+  assert.equal(paintAstra(cells[21], 0, 3, { cells, size: 7 }).mask, stairsUpMask('w'));
+  tap(g, west);
+  assert.deepEqual([g.depth, g.room, g.x, g.y], [1, 2, 5, 3]);
 });

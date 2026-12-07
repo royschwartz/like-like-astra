@@ -20,6 +20,7 @@ import { affect, eat, stateOfMind, status, tickPhysiology } from './resources-bo
 import { addDose, applyDose, doseAnimal, materials, squeezeable } from './resources-matter.js';
 import { readingActions, spellActions } from './resources-magic.js';
 import { canWork, infect } from './resources-conditions.js';
+import { visibleHostile } from './perception.js';
 import { bodies, distance, occupies } from './life-space.js';
 
 export { populateResources } from './resources-deal.js';
@@ -38,6 +39,7 @@ export {
 export { applyDose };
 const action = (label, run, at) => ({ label, run, at });
 const duration = (turns, effort, complete) => ({ turns, effort, complete });
+const quietDuration = (turns, effort, complete) => ({ ...duration(turns, effort, complete), quiet: true });
 const same = (p, q) => p.x === q.x && p.y === q.y;
 function finishUse(g, it) {
   if (it.uses != null && --it.uses <= 0) removeItem(g, it);
@@ -130,7 +132,13 @@ function machineActions(g, f) {
         if (b.charges < cost) continue;
         const vessels = g.items.filter(
           (v) =>
-            v.kind === 'vessel' && !v.specimen && v.gas === gas && v.doses.length < v.capacity && v !== it,
+            v.kind === 'vessel' &&
+            !(v.wear >= 3) &&
+            !v.contents?.length &&
+            !v.specimen &&
+            v.gas === gas &&
+            v.doses.length < v.capacity &&
+            v !== it,
         );
         for (const v of [...vessels, null])
           a.push(
@@ -185,14 +193,14 @@ function bedActions(g, f) {
     g.awake < 300 ||
     g.illnesses.dance ||
     ['enraged', 'crisis'].includes(stateOfMind(g)) ||
-    bodies(g, g.depth, g.room).some((e) => e.hostile && e.state !== 'asleep')
+    visibleHostile(g)
   )
     return [];
   return [
     action(
       'sleep',
       () =>
-        duration(g.residue[1] >= 8 ? 150 : 100, 'sleep', () => {
+        quietDuration(g.residue[1] >= 8 ? 150 : 100, 'sleep', () => {
           g.bed = { depth: g.depth, room: g.room, x: g.x, y: g.y };
           g.awake = 0;
           g.mood = 0;
@@ -223,12 +231,50 @@ function bedActions(g, f) {
     ),
   ];
 }
+const BASE_GEAR = new Set([
+  'dagger',
+  'sword',
+  'wooden spear',
+  'torch',
+  'rope',
+  'stained shirt',
+  'shirt',
+  'pants',
+  'sneakers',
+  'belt + holster',
+  'golden key',
+]);
+// Lighting a held torch is a map ability, as it is in the original chamber.
+function lightChoice(g) {
+  const it = hand(g);
+  if (it?.kind !== 'light' || it.lit || it.fuel <= 0 || it.wear >= 3 || it.dampUntil > g.turn) return null;
+  const room = here(g);
+  const flame =
+    [
+      ...(room.lanterns ?? []),
+      ...(room.lights ?? []).filter((l) => ['lantern', 'fire'].includes(l.kind)),
+    ].some((l) => distance(g, l) <= 1) ||
+    room.tiles.some((tile, k) => tile === 'fire' && distance(g, { x: k % 7, y: Math.floor(k / 7) }) <= 1) ||
+    room.features.some((f) => f.item?.lit && distance(g, f) <= 1);
+  const match = g.items.find((i) => i.name === 'matches' && i.uses > 0);
+  if (!flame && !match) return null;
+  return {
+    ...action('light ' + it.name, () => {
+      if (!flame) finishUse(g, match);
+      it.lit = true;
+      return 1;
+    }),
+    color: 'light-yellow',
+  };
+}
 export function resourceActions(g, target, { includeStorage = true } = {}) {
   const r = here(g),
     a = [];
+  const light = !target && lightChoice(g);
+  if (light) a.push(light);
   for (const f of r.features) {
     if (distance(g, f) > 1 || (target && !same(f, target))) continue;
-    if (f.kind === 'item')
+    if (f.kind === 'item' && (same(g, f) || !BASE_GEAR.has(f.item.name)))
       a.push(...getItemActions(g, f, f.item, () => r.features.splice(r.features.indexOf(f), 1)));
     if (includeStorage && f.items) a.push(...containerActions(g, f));
     if (f.moths?.count) {
@@ -297,7 +343,13 @@ export function resourceActions(g, target, { includeStorage = true } = {}) {
     }
     if (f.kind === 'pool' && f.dose)
       for (const v of g.items.filter(
-        (i) => i.kind === 'vessel' && !i.specimen && !i.gas && i.doses.length < i.capacity,
+        (i) =>
+          i.kind === 'vessel' &&
+          !(i.wear >= 3) &&
+          !i.contents?.length &&
+          !i.specimen &&
+          !i.gas &&
+          i.doses.length < i.capacity,
       ))
         a.push(
           action(
@@ -324,6 +376,7 @@ export function resourceActions(g, target, { includeStorage = true } = {}) {
       );
   }
   for (const s of r.stocks ?? []) {
+    if (g.depth === 1 && r.kind === 'worm ground' && s.name === 'worms') continue;
     if (s.underChest && r.features.some((f) => f.kind === 'chest' && same(f, s))) continue;
     if (distance(g, s) > 1 || (target && !same(s, target)) || s.count <= 0) continue;
     if (s.name === 'fish' && s.found && g.items.some((i) => i.name === 'fishing line') && s.count > 0) {
@@ -433,7 +486,14 @@ function vesselActions(g, it) {
           }),
         );
       for (const v of g.items.filter(
-        (i) => i !== it && i.kind === 'vessel' && !i.specimen && !i.gas && i.doses.length < i.capacity,
+        (i) =>
+          i !== it &&
+          i.kind === 'vessel' &&
+          !(i.wear >= 3) &&
+          !i.contents?.length &&
+          !i.specimen &&
+          !i.gas &&
+          i.doses.length < i.capacity,
       ))
         a.push(
           action('pour into ' + v.name, () => {
@@ -471,7 +531,7 @@ function vesselActions(g, it) {
 }
 function toolActions(g, it) {
   const a = [];
-  if (['bandage', 'rag', 'tape'].includes(it.name)) {
+  if (['bandage', 'rag', 'tape'].includes(it.name) && !visibleHostile(g)) {
     for (const w of g.injuries.filter((i) => !i.tended && i.grade < 4)) {
       const broken = w.name.includes('broken');
       if (broken && !g.items.some((i) => ['staff', 'club', 'torch'].includes(i.name))) continue;
@@ -479,7 +539,7 @@ function toolActions(g, it) {
       const method = broken ? 'set' : 'bandage';
       a.push(
         action(method + ' ' + w.name, () =>
-          duration(5, 'tend', () => {
+          quietDuration(5, 'tend', () => {
             w.tended = broken ? 'set' : 'bandaged';
             w.remaining /= 2;
             g.bleeding = 0;
@@ -552,7 +612,7 @@ export function inventoryActions(g, it, includeCarry = true) {
         return { report: { title: it.name, lines: [line] } };
       }),
     );
-  if (it.meals > 0 && g.belly < 1.999)
+  if (it.meals > 0 && g.belly < 1.999 && !visibleHostile(g))
     a.push(
       action('eat ' + it.name, () => {
         if (!eat(g, it)) return 0;
@@ -561,39 +621,39 @@ export function inventoryActions(g, it, includeCarry = true) {
       }),
     );
   if (it.kind === 'book') a.push(...readingActions(g, it));
-  if (it.kind === 'vessel') a.push(...vesselActions(g, it));
-  if (it.kind === 'light' && it.fuel > 0) {
-    if (it.lit)
-      a.push(
-        action('put out ' + it.name, () => {
-          it.lit = false;
-          return 1;
-        }),
-      );
-    else if (
-      it.slot === 'hand' &&
-      (here(g).lights?.some((f) => distance(f, g) <= 2) ||
-        here(g).tiles[g.y * 7 + g.x] === 'fire' ||
-        g.items.some((i) => i.name === 'matches' && i.uses > 0))
-    )
-      a.push(
-        action('light ' + it.name, () => {
-          const match = g.items.find((i) => i.name === 'matches' && i.uses > 0);
-          if (match && !here(g).lights?.some((f) => distance(f, g) <= 2)) finishUse(g, match);
-          it.lit = true;
-          return 1;
-        }),
-      );
-  }
-  if (it.kind === 'rope' && it.yards >= 6 && g.items.some((i) => i.blade && i.wear < 3))
+  if (it.kind === 'vessel' && !(it.wear >= 3)) a.push(...vesselActions(g, it));
+  if (it.kind === 'light' && it.lit)
+    a.push(
+      action('put out ' + it.name, () => {
+        it.lit = false;
+        return 1;
+      }),
+    );
+  if (it.kind === 'rope' && it.yards >= 6 && it.uses > 0 && g.items.some((i) => i.blade && i.wear < 3))
     a.push(
       action('cut rope', () => {
         it.yards = 3;
         const half = newItem('rope', { yards: 3, uses: it.uses });
-        if (!takeItem(g, half)) loose(g, half);
+        if (!takeItem(g, half, () => TEXT.log.cut)) {
+          loose(g, half);
+          g.logLine?.(TEXT.log.cut);
+        }
         return 1;
       }),
     );
+  if (it.kind === 'rope' && it.yards === 3 && it.uses > 0) {
+    const other = g.items.find((i) => i !== it && i.kind === 'rope' && i.yards === 3 && i.uses > 0);
+    if (other)
+      a.push(
+        action('tie the pieces together', () => {
+          it.yards += other.yards;
+          it.uses = Math.min(it.uses, other.uses);
+          removeItem(g, other);
+          g.logLine?.('[you tie the pieces together]');
+          return 1;
+        }),
+      );
+  }
   if (it.name === 'ditimo' && (g.illnesses.flux || g.injuries.some((w) => w.grade === 1)))
     a.push(
       action('chew ditimo', () => {
@@ -676,7 +736,7 @@ export function inventoryActions(g, it, includeCarry = true) {
           return 1;
         }),
       );
-  if (it.name === 'jar' && !it.doses.length && !it.specimen) {
+  if (it.name === 'jar' && !(it.wear >= 3) && !it.doses.length && !it.contents?.length && !it.specimen) {
     for (const m of g.items.filter((v) => v.kind === 'small' && !v.dead))
       a.push(
         action('put ' + m.name + ' in jar', () => {
@@ -854,13 +914,11 @@ export function describeItem(g, it) {
     lines.push(it.uses <= 0 || brokenWord(it) ? 'broken' : TEXT.inCondition(condition));
   } else if (
     it.name === 'torch' ||
-    ['weapon', 'clothing', 'armour', 'pack', 'book', 'ladder', 'tool'].includes(it.kind)
+    ['weapon', 'clothing', 'armour', 'pack', 'bag', 'book', 'ladder', 'tool'].includes(it.kind)
   )
     lines.push(brokenWord(it) || TEXT.inCondition(wearWords[it.wear ?? 0]));
   else if (brokenWord(it)) lines.push(brokenWord(it));
   if (it.kind === 'battery') lines.push('■'.repeat(it.charges) + '□'.repeat(8 - it.charges));
-  if (it.kind === 'pack')
-    lines.push(it.capacity + ' places' + (it.straps ? ' · ' + it.straps + ' straps' : ''));
   if (it.kind === 'book')
     lines.push(
       it.color + ' cover',
@@ -871,7 +929,7 @@ export function describeItem(g, it) {
     lines.push(it.lit ? 'lit' : 'unlit');
     if (burn) lines.push(burn);
   }
-  if (it.doses)
+  if (it.doses && !it.contents?.length && !it.specimen)
     lines.push(
       ...(it.doses.length
         ? it.doses.map(

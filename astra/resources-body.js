@@ -6,6 +6,8 @@ import {
   foodExposure,
   illnessWeakness,
 } from './resources-conditions.js';
+import { visibleHostile } from './perception.js';
+import { resettle } from './resources-carry.js';
 import { normalizeItem } from './resources-catalog.js';
 
 export function initBody(g) {
@@ -155,7 +157,7 @@ export function incomingDamage(g, damage) {
   }
   for (const item of g.items.filter((i) => i.slot === 'worn' && i.cover > 0 && i.wear < 3)) {
     if (chance(g.bodyRng, item.cover / 100)) {
-      if (chance(g.bodyRng, 0.15)) item.wear++;
+      if (chance(g.bodyRng, 0.15) && ++item.wear >= 3) resettle(g);
       return 0;
     }
   }
@@ -260,11 +262,17 @@ export function tickPhysiology(g, effort = 'wait') {
   } else if (!still && effort !== 'idle') spent = ['push', 'pull', 'set ladder'].includes(effort) ? 2 : 1;
   g.energy = Math.max(0, g.energy - spent);
   g.stillTurns = still ? g.stillTurns + 1 : 0;
-  const hostile = g.dungeon.levels[g.depth]?.rooms[g.room]?.animals?.some((a) => a.hostile && a.hp > 0);
-  const breath = (hostile ? 12 : 3) * (g.belly < 0.5 ? 2 : 1) * (status(g, 'cold') ? 2 : 1);
-  if (still && g.stillTurns >= breath && g.energy < cap) {
-    g.energy = Math.min(cap, g.energy + (status(g, 'vigorous') ? 2 : 1));
-    g.stillTurns = 0;
+  let sight;
+  const hostile = () =>
+    (sight ??= !!(g.dungeon?.levels?.[g.depth]?.rooms?.[g.room] && g.lords && visibleHostile(g)));
+  if (still && g.energy < cap && g.stillTurns >= 3) {
+    const chest = g.injuries.some((w) => w.grade >= 2 && /chest|rib/.test(w.name));
+    const breath =
+      (hostile() ? 12 : 3) * (g.belly < 0.5 ? 2 : 1) * (status(g, 'cold') ? 2 : 1) * (chest ? 2 : 1);
+    if (g.stillTurns >= breath) {
+      g.energy = Math.min(cap, g.energy + (status(g, 'vigorous') ? 2 : 1));
+      g.stillTurns = 0;
+    }
   }
   if (g.energy > cap && g.turn % 50 === 0) g.energy--;
   g.belly = Math.max(
@@ -284,7 +292,7 @@ export function tickPhysiology(g, effort = 'wait') {
     }
     if (
       still &&
-      !hostile &&
+      !hostile() &&
       effort !== 'eat' &&
       !g.bleeding &&
       !(g.illnesses.surfeit?.age >= 30) &&

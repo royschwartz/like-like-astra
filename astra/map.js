@@ -1,7 +1,9 @@
 import { frame, light, litFov } from '../src/fov.js';
+import { CONFIG } from '../src/config.js';
+import { TEXT } from '../src/text.js';
 import { paintEsoteric } from '../esoteric/edition.js';
 import { entitiesAt } from './life.js';
-import { playerLight, status } from './resources.js';
+import { brokenWord, playerLight, status } from './resources.js';
 import { featureAt, roomOf } from './travel.js';
 
 const palette = {
@@ -71,6 +73,7 @@ const gateSide = (x, y) =>
           ? 'w'
           : null;
 const hasCrowns = (g) => g.crowns?.length === 3 && g.crowns.every(Boolean);
+const compass = { n: 'north', e: 'east', s: 'south', w: 'west' };
 
 export function fixtureBlocks(f) {
   return f && solid.has(f.kind);
@@ -99,10 +102,21 @@ function featureMark(f, g) {
     return markGlyph(label, facilitySigns[f.kind], f.color ?? (f.battery ? 'light yellow' : 'white'));
   }
   if (it) {
+    const clothing = it.kind === 'clothing';
+    const condition = brokenWord(it);
+    const label = clothing
+      ? TEXT.readout.who.pile
+      : condition
+        ? TEXT.readout.modified(condition, name)
+        : name;
     const glyph = it.damage
       ? '↑'
-      : ({ book: '?', armour: '[', clothing: 'c', rope: '~', pack: '%', battery: '=' }[it.kind] ?? '!');
-    return { name, glyph, color: it.color ?? 'light yellow' };
+      : it.kind === 'bag'
+        ? it.name === 'bucket'
+          ? '!'
+          : '('
+        : ({ book: '?', armour: '[', clothing: 'c', rope: '~', pack: '%', battery: '=' }[it.kind] ?? '!');
+    return { name: label, glyph, color: it.color ?? 'light yellow' };
   }
   return {
     name: f.kind === 'drain' ? name + ', ' + (f.open ? 'open' : 'shut') : name,
@@ -112,7 +126,8 @@ function featureMark(f, g) {
 }
 function passageMark(g, room, dir) {
   const p = room.passages[dir];
-  if (!p) return { name: 'passage', base: 'door' };
+  const name = compass[dir] + ' passage';
+  if (!p) return { name, base: 'door' };
   if (p.kind === 'great door') return featureMark({ kind: 'throneDoor' }, g);
   if (p.kind === 'golden door') return featureMark({ kind: 'goldenDoor', locked: p.closed }, g);
   if (p.closed) {
@@ -121,7 +136,7 @@ function passageMark(g, room, dir) {
     return markGlyph('door, shut', '+', 'white');
   }
   return {
-    name: p.kind === 'open' ? 'passage' : p.kind + ' passage, open',
+    name: p.kind === 'open' ? name : name + ', ' + p.kind,
     base: 'door',
     color: p.kind === 'flooded' ? 'deep blue' : p.kind === 'thorns' ? 'deep green' : null,
   };
@@ -209,8 +224,20 @@ export function vision(g) {
   if (status(g, 'blind')) return t.map((_, i) => i === g.y * 7 + g.x);
   const sources = (room.lights ?? []).filter((p) => p.radius > 0).map((p) => ({ ...p, reach: p.radius }));
   for (const [i, terrain] of room.tiles.entries()) {
-    const reach = { 'glowing grass': 2, fire: 3.5, embers: 1, 'burning water': 3.5 }[terrain];
-    if (reach) sources.push({ x: i % 7, y: Math.floor(i / 7), reach });
+    const x = i % 7,
+      y = Math.floor(i / 7);
+    if (terrain === 'passage') {
+      const passage = room.passages[gateSide(x, y)];
+      const shut = passage?.closed || (passage?.kind === 'great door' && !hasCrowns(g));
+      // The original renderer draws the outline of a gap with the wall. Open
+      // mouths also light the ground leading into them, within line of sight.
+      t[i] = shut ? 'golddoor' : 'door';
+      if (!shut) sources.push({ x, y, reach: CONFIG.light.passage });
+    }
+    const reach = { 'glowing grass': CONFIG.light.grass, fire: 3.5, embers: 1, 'burning water': 3.5 }[
+      terrain
+    ];
+    if (reach) sources.push({ x, y, reach });
   }
   for (const f of room.features)
     if (f.item?.lit && (f.item.fuel ?? 1) > 0) sources.push({ x: f.x, y: f.y, reach: f.item.radius ?? 2.5 });
@@ -271,12 +298,17 @@ function airOver(room, i, elapsed) {
 export function squareDescription(g, x, y) {
   const room = roomOf(g),
     i = y * 7 + x;
-  const ground = roomMark(g, room, x, y);
+  const feature = featureAt(room, { x, y });
+  const words = [roomMark(g, room, x, y).name];
+  if (feature?.kind === 'item') {
+    if (feature.item.lit && (feature.item.fuel ?? 1) > 0) words.push('lit');
+    words.push(groundMark(g, room, x, y, room.tiles[i]).name);
+  }
   if (room.tiles[i] !== 'wall' && room.tiles[i] !== 'passage') {
     const air = airOver(room, i, g.dungeon.levels[g.depth].elapsed ?? 0);
-    if (air) return ground.name + ', ' + air.name;
+    if (air) words.push(air.name);
   }
-  return ground.name;
+  return TEXT.readout.line(words);
 }
 export function mapCells(g) {
   const room = roomOf(g),

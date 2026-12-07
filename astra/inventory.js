@@ -2,6 +2,11 @@ import { TEXT } from '../src/text.js';
 import { aimActions } from './missiles.js';
 import {
   canPutBack,
+  canStore,
+  holderContents,
+  isHolder,
+  retrieveCarried,
+  storeCarried,
   dropAction,
   fromContainer,
   intoContainer,
@@ -10,15 +15,47 @@ import {
 } from './resources-carry.js';
 import { brokenWord, describeItem, inventoryActions } from './resources.js';
 
-const location = (it) => TEXT.menu.at[it.slot] ?? (it.slot === 'strap' ? 'on strap' : '');
+const location = (it) => TEXT.menu.at[it.slot] ?? (it.slot === 'strap' ? 'on a strap' : '');
 const state = (it) => [location(it), brokenWord(it)].filter(Boolean).join(', ');
 export function gainedItem(g, key) {
-  return key && g.items.find((it) => it.gainKey === key);
+  if (!key) return null;
+  const matches = (it) => it.name === key || it.gainKey === key || it.key === key;
+  const contains = (it) =>
+    matches(it) ||
+    it.contents?.some((entry) => contains(entry.item)) ||
+    (it.specimen && matches(it.specimen));
+  return g.items.find(matches) ?? g.items.find(contains);
 }
 function entry(it, action, place = state(it)) {
-  return { ...action, label: itemName(it), kind: 'item', place };
+  const color =
+    it.kind === 'weapon' || it.kind === 'book' ? it.color : it.doses?.length ? it.doses[0].color : null;
+  return {
+    ...action,
+    label: itemName(it),
+    kind: 'item',
+    ...(place && { place }),
+    ...(color && { color: color.replaceAll(' ', '-') }),
+  };
 }
-export function inventoryPage(g, p, to) {
+export function inventoryPage(g, p, to, back) {
+  if (p.id === 'putIn') {
+    const holder = p.holder;
+    return {
+      title: itemName(holder),
+      lines: ['put which in'],
+      options: g.items
+        .filter((it) => canStore(g, holder, it))
+        .map((it) =>
+          entry(it, {
+            run: () => {
+              const turns = storeCarried(g, holder, it);
+              back();
+              return turns;
+            },
+          }),
+        ),
+    };
+  }
   if (p.id === 'throw') {
     return {
       title: TEXT.item.throw,
@@ -58,7 +95,30 @@ export function inventoryPage(g, p, to) {
       });
     }
   }
-  options.push(...readyActions(g, it));
+  if (isHolder(it)) {
+    const worn = it.kind === 'pack' && it.slot === 'worn';
+    for (const child of holderContents(g, it)) {
+      const action = worn
+        ? to(itemName(child), { id: 'item', item: child })
+        : { keepPage: true, run: () => retrieveCarried(g, it, child) };
+      options.push(entry(child, action));
+    }
+    if (g.items.some((child) => canStore(g, it, child)))
+      options.push(to('put a thing in', { id: 'putIn', holder: it }));
+  }
+  if (p.feedback) lines.push(p.feedback);
+  for (const action of readyActions(g, it))
+    options.push({
+      ...action,
+      run: () => {
+        const before = it.slot;
+        const result = action.run();
+        if (it.slot === before) p.feedback = TEXT.log.handsFull;
+        else delete p.feedback;
+        return result;
+      },
+    });
+
   for (const action of inventoryActions(g, it, false)) {
     options.push(action.label === 'cut rope' ? { ...action, label: TEXT.item.cut } : action);
   }

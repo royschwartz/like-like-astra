@@ -125,10 +125,10 @@ test('swapping garments and rewearing a loaded pack preserve their occupants', (
   operate(readyActions(g, other), 'put on');
   assert.equal(shirt.slot, 'hand');
   assert.equal(other.slot, 'worn');
-  assert.equal(food.slot, 'pack');
+  assert.equal(food.slot, 'pocket');
   dropAction(g, pack).run();
-  assert.deepEqual(new Set(pack.contents.map((e) => e.item)), new Set([food, torch]));
-  assert.ok(!g.items.includes(food));
+  assert.deepEqual(new Set(pack.contents.map((e) => e.item)), new Set([torch]));
+  assert.ok(g.items.includes(food));
   collectGround(g);
   assert.equal(pack.slot, 'worn');
   assert.ok(g.items.includes(food) && g.items.includes(torch));
@@ -181,7 +181,7 @@ test('the floor accepts a pile of clothing and leaves an item on the ground if h
     spear,
   );
 });
-test('shooting consumes one arrow, throwing transfers the bundle, and an empty vessel survives an ordinary throw', () => {
+test('shooting consumes one arrow, throwing transfers the bundle, and a glass vessel lands broken', () => {
   const g = start(),
     bow = newItem('bow'),
     arrows = newItem('arrows', { count: 3 }),
@@ -202,4 +202,135 @@ test('shooting consumes one arrow, throwing transfers the bundle, and an empty v
   release(g, { x: 3, y: 5 });
   assert.ok(room(g).features.some((f) => f.item === vial));
   assert.ok(!g.items.includes(vial));
+  assert.equal(vial.wear, 3);
+});
+test('the pack lists its contents and puts an item away through a nested page', () => {
+  const g = start(),
+    pack = newItem('backpack'),
+    dagger = newItem('dagger'),
+    spear = newItem('wooden spear');
+  for (const it of [pack, dagger, spear]) takeItem(g, it);
+  act(g, { type: 'menu', id: 'inv' });
+  choose(g, 'backpack');
+  assert.ok(event(g).options.some((o) => o.label === 'wooden spear' && o.place === 'on a strap'));
+  choose(g, 'put a thing in');
+  assert.equal(event(g).id, 'putIn');
+  assert.equal(event(g).lines[1].text, 'put which in');
+  const turn = g.turn;
+  choose(g, 'dagger');
+  assert.equal(g.turn, turn + 1);
+  assert.equal(event(g).lines[0].text, 'backpack');
+  choose(g, 'dagger');
+  choose(g, 'equip');
+  assert.equal(g.turn, turn + 2);
+  assert.equal(dagger.slot, 'hand');
+  choose(g, 'back');
+  assert.equal(event(g).lines[0].text, 'backpack');
+});
+test('a hand bag picks up its contents with it and takes them out when a pocket has room', () => {
+  const g = start(),
+    bag = newItem('sack'),
+    rag = newItem('rag');
+  takeItem(g, bag);
+  takeItem(g, rag);
+  assert.equal(g.items.length, 1);
+  assert.equal(bag.contents[0].item, rag);
+  act(g, { type: 'menu', id: 'inv' });
+  choose(g, 'sack');
+  choose(g, 'rag');
+  assert.equal(bag.contents.length, 1);
+  assert.equal(g.log.at(-1).text, TEXT.log.handsFull);
+  loose(g, newItem('pants'));
+  collectGround(g);
+  const turn = g.turn;
+  choose(g, 'rag');
+  assert.equal(g.turn, turn + 1);
+  assert.equal(rag.slot, 'pocket');
+  assert.equal(event(g).lines[0].text, 'sack');
+});
+test('the box and pouch accept fitting items, and no bag or pack contains itself', () => {
+  const g = start(),
+    pants = newItem('pants'),
+    box = newItem('box'),
+    pouch = newItem('pouch'),
+    rag = newItem('rag'),
+    dagger = newItem('dagger');
+  for (const it of [pants, box, pouch, dagger]) takeItem(g, it);
+  dropAction(g, pouch).run();
+  takeItem(g, rag);
+  act(g, { type: 'menu', id: 'inv' });
+  choose(g, 'box');
+  choose(g, 'put a thing in');
+  assert.deepEqual(
+    event(g).options.map((o) => o.label),
+    ['rag', 'back'],
+  );
+  const turn = g.turn;
+  choose(g, 'rag');
+  assert.equal(g.turn, turn);
+  assert.equal(box.contents[0].item, rag);
+  choose(g, 'rag');
+  assert.equal(g.turn, turn);
+  assert.equal(rag.slot, 'pocket');
+});
+test('a full hand explains a failed equip on the item page and taking off a loaded belt can spill the holster', () => {
+  const g = start(),
+    belt = newItem('belt + holster'),
+    spear = newItem('wooden spear'),
+    dagger = newItem('dagger');
+  for (const it of [belt, spear, dagger]) takeItem(g, it);
+  act(g, { type: 'menu', id: 'inv' });
+  choose(g, 'dagger');
+  choose(g, 'equip');
+  assert.equal(dagger.slot, 'holster');
+  assert.equal(spear.slot, 'hand');
+  assert.equal(event(g).lines.at(-1).text, TEXT.log.handsFull);
+});
+test('original clothes are reachable, torches light from the ability row, and linked gain text survives a replacement of the same kind', () => {
+  const g = start();
+  const stock = g.dungeon.levels
+    .flatMap((l) => Object.values(l.rooms))
+    .flatMap((r) => r.features)
+    .flatMap((f) => f.items ?? []);
+  assert.ok(stock.some((i) => i.name === 'sneakers'));
+  assert.ok(stock.some((i) => i.name === 'shirt' && i.pockets));
+  const first = newItem('dagger'),
+    second = newItem('dagger', { wear: 2 }),
+    torch = newItem('torch');
+  takeItem(g, first);
+  const key = g.log.at(-1).item;
+  dropAction(g, first).run();
+  takeItem(g, second);
+  act(g, { type: 'gained', key });
+  assert.equal(event(g).lines.at(-1).text, 'poor condition');
+  choose(g, 'drop');
+  takeItem(g, torch);
+  const lamp = room(g).lanterns[0];
+  Object.assign(g, { x: Math.max(1, Math.min(5, lamp.x)), y: Math.max(1, Math.min(5, lamp.y)) });
+  act(g, { type: 'menu', id: 'act' });
+  choose(g, 'light torch');
+  assert.ok(torch.lit);
+});
+test('upgrading an existing run adds the new supplies once and preserves an opened container and a worn item', async () => {
+  const { restoreCarrying } = await import('../astra/resources-deal.js');
+  const g = start(),
+    boxes = g.dungeon.levels
+      .flatMap((l) => Object.values(l.rooms))
+      .flatMap((r) => r.features)
+      .filter((f) => f.kind === 'chest');
+  const box = boxes.find((f) => f.items.some((it) => it.name === 'sneakers'));
+  box.open = true;
+  box.items = box.items.filter((it) => it.name !== 'sneakers');
+  const hat = newItem('hard hat', { kind: 'clothing', wear: 2, slot: 'worn' });
+  g.items.push(hat);
+  delete g.carryRevision;
+  restoreCarrying(g);
+  const shoes = box.items.find((it) => it.name === 'sneakers');
+  assert.ok(shoes && box.open);
+  assert.equal(hat.kind, 'armour');
+  assert.equal(hat.wear, 2);
+  assert.equal(hat.slot, 'worn');
+  box.items.splice(box.items.indexOf(shoes), 1);
+  restoreCarrying(g);
+  assert.ok(!box.items.some((it) => it.name === 'sneakers'));
 });

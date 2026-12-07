@@ -72,21 +72,34 @@ function buildLevel(depth, seed) {
   for (const [slot, id] of plan.temples ?? []) level.rooms[id].lordSlot = slot;
   for (const room of Object.values(level.rooms))
     buildGround(room, plan.rooms[room.id][1], plan.lights.includes(String(room.id)), depth);
+  for (const [id, x, y] of plan.lanterns ?? []) {
+    level.rooms[id].lights.push({ kind: 'lantern', x, y, radius: 4.5 });
+  }
   for (const [id, kind, x, y, props] of plan.fixtures) {
     const fixture = addFeature(level.rooms[id], kind, x, y, props);
     if (kind === 'crystal') fixture.love = LOVE[fixture.size];
   }
   return level;
 }
-function linkFloors(dungeon, depth, id, x, y, way, props = {}) {
-  const upper = { depth, room: id, x, y },
-    lower = { depth: depth + 1, room: id, x, y };
+function linkFloors(dungeon, depth, id, x, y, way, { opposite, ...props } = {}) {
+  const upper = { depth, room: id, x, y };
+  const [lowerRoom, lowerX, lowerY] = opposite ?? [id, x, y];
+  const lower = { depth: depth + 1, room: lowerRoom, x: lowerX, y: lowerY };
   const link = way === 'stairs' ? 'stairsDown' : 'hole',
     back = way === 'stairs' ? 'stairsUp' : 'ceiling';
   const detail = way !== 'hole' && way !== 'stairs' ? { way } : {};
+  if (opposite) {
+    // The tower's stairs cut the outer wall. At the other end you are still
+    // travelling east, just inside the west wall at the far side of the block.
+    for (const place of [upper, lower]) {
+      const room = roomAt(dungeon, place);
+      const index = place.y * 7 + place.x;
+      room.tiles[index] = room.beds[index] = 'rock';
+    }
+  }
   if (props.climbs) detail.gear = newItem('rope', { yards: 3, uses: props.climbs });
   addFeature(roomAt(dungeon, upper), link, x, y, { ...props, ...detail, to: lower });
-  addFeature(roomAt(dungeon, lower), back, x, y, {
+  addFeature(roomAt(dungeon, lower), back, lower.x, lower.y, {
     ...detail,
     ...(props.climbs ? { climbs: props.climbs } : {}),
     to: upper,
@@ -97,7 +110,7 @@ export function makeDungeon(seed = 1, chamberHole = { x: 3, y: 4 }) {
   const levels = [null];
   for (let depth = 1; depth <= 12; depth++) levels.push(buildLevel(depth, seed));
   const entry = { depth: 1, room: 4, x: chamberHole.x, y: chamberHole.y };
-  const dungeon = { levels, entry };
+  const dungeon = { levels, entry, firstFloorRevision: 2 };
   addFeature(roomAt(dungeon, entry), 'ceiling', entry.x, entry.y, {
     to: { depth: 0, room: 0, x: entry.x, y: entry.y },
   });
@@ -116,6 +129,62 @@ export function makeDungeon(seed = 1, chamberHole = { x: 3, y: 4 }) {
   levels[12].throneApproach = { depth: 12, room: 7, x: 3, y: 1 };
   addFeature(levels[12].rooms[7], 'throneDoor', 3, 0);
   return dungeon;
+}
+
+// Move a way in an older save only while both ends are still undiscovered.
+// A hanging rope, a known way back, and anything left on the new site stay put.
+function restoreUnseenWay(dungeon, from, kind, replacement) {
+  const upper = roomAt(dungeon, from);
+  const top = upper.features.find((f) => f.kind === kind && f.x === from.x && f.y === from.y);
+  if (!top || top.gear || upper.seen?.some(Boolean)) return false;
+  const lower = roomAt(dungeon, top.to);
+  const foot = lower.features.find((f) => f.x === top.to.x && f.y === top.to.y && f.to?.depth === 1);
+  if (!foot || foot.gear || lower.seen?.[foot.y * 7 + foot.x]) return false;
+  const [id, x, y, , props] = replacement;
+  const [otherId, otherX, otherY] = props?.opposite ?? [id, x, y];
+  for (const [room, cx, cy] of [
+    [dungeon.levels[1].rooms[id], x, y],
+    [dungeon.levels[2].rooms[otherId], otherX, otherY],
+  ]) {
+    if (room.features.some((f) => f.x === cx && f.y === cy)) return false;
+  }
+  upper.features.splice(upper.features.indexOf(top), 1);
+  lower.features.splice(lower.features.indexOf(foot), 1);
+  linkFloors(dungeon, 1, ...replacement);
+  return true;
+}
+
+export function restoreFirstFloor(g) {
+  const dungeon = g.dungeon;
+  if (dungeon.firstFloorRevision >= 2) return;
+  const original = dungeon.levels[1];
+  const authored = buildLevel(1, 0);
+  const landing = original.rooms[4];
+  for (const [index, tile] of landing.tiles.entries()) {
+    if (tile.includes('grass') && authored.rooms[4].tiles[index] === 'dirt') {
+      landing.tiles[index] = landing.beds[index] = 'dirt';
+    }
+  }
+  original.draught = authored.draught;
+  const [stairs, hole] = FLOORS[1].down;
+  for (const room of Object.values(original.rooms)) {
+    if (room.wall === 'straight') room.style = 'tiled';
+  }
+  for (const [id, x, y] of FLOORS[1].lanterns) {
+    const lights = original.rooms[id].lights;
+    if (!lights.some((l) => l.x === x && l.y === y)) lights.push({ kind: 'lantern', x, y, radius: 4.5 });
+  }
+  const moved = restoreUnseenWay(dungeon, { depth: 1, room: 0, x: 2, y: 4 }, 'hole', hole);
+  if (moved) {
+    const oldRoom = original.rooms[0];
+    for (const key of ['kind', 'ground', 'color', 'variable', 'wall', 'tiles', 'beds', 'heights']) {
+      oldRoom[key] = authored.rooms[0][key];
+    }
+  }
+  restoreUnseenWay(dungeon, { depth: 1, room: 2, x: 5, y: 2 }, 'stairsDown', stairs);
+  const towerStair = original.rooms[2].features.find((f) => f.kind === 'stairsDown');
+  if (towerStair) delete towerStair.locked;
+  dungeon.firstFloorRevision = 2;
 }
 
 // The blast belongs to the active room, but the ceiling scar belongs to the level

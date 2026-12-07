@@ -64,31 +64,37 @@ export function flight(g, to) {
   }
   return path;
 }
+// A line can cross an open hole. It falls through only if aimed at the hole;
+// stopped by a wall beyond it, it lies on the last ground it crossed.
+function landingAt(g, path, to) {
+  const room = roomOf(g);
+  for (let i = path.length - 1; i >= 0; i--) {
+    const p = path[i];
+    if (
+      (p.x === to.x && p.y === to.y) ||
+      entitiesAt(g, p.x, p.y).length ||
+      !room.features.some((f) => f.kind === 'hole' && f.x === p.x && f.y === p.y)
+    )
+      return p;
+  }
+  return { x: g.x, y: g.y };
+}
 export function release(g, to) {
   const { weapon, missile, shot } = g.aiming;
   g.aiming = null;
   if ((to.x === g.x && to.y === g.y) || !g.items.includes(weapon) || !g.items.includes(missile)) return 0;
   const path = flight(g, to);
-  const end = path.at(-1) ?? { x: g.x, y: g.y };
+  const end = landingAt(g, path, to);
   const body = entitiesAt(g, end.x, end.y)[0];
   if (balks(g, end, body)) return { turns: 1, effort: 'wait' };
   const name = itemName(missile);
-  if (
-    !shot &&
-    missile.kind === 'vessel' &&
-    !missile.gas &&
-    !['pot', 'bottle'].includes(missile.name) &&
-    missile.doses?.length
-  ) {
-    splashVessel(g, missile, end);
-    g.logLine(TEXT.log.throws(name));
-    return { turns: 1, effort: 'attack' };
-  }
+  const glass =
+    !shot && ['jar', 'vial', 'flask', 'wine bottle'].includes(missile.name) && !(missile.wear >= 3);
   let projectile = missile;
   if (shot && missile.name === 'arrows') {
     if (--missile.count <= 0) removeItem(g, missile);
     projectile = { name: 'arrow', kind: 'ammo', size: 'tiny', wear: 0 };
-  } else removeItem(g, missile);
+  } else if (!glass) removeItem(g, missile);
   const room = roomOf(g);
   const onSquare = room.features.filter((f) => f.x === end.x && f.y === end.y);
   const hole = onSquare.find((f) => f.kind === 'hole');
@@ -98,8 +104,16 @@ export function release(g, to) {
     end.x === to.x &&
     end.y === to.y &&
     !onSquare.some((f) => ['bridge', 'chest', 'closet'].includes(f.kind));
+  if (glass) {
+    if (!down && missile.doses?.length) {
+      splashVessel(g, missile, end);
+      delete missile.stone;
+    } else removeItem(g, missile);
+    missile.doses = [];
+    missile.wear = 3;
+  }
   if (body && (!shot || chance(g.rng, weapon.name.endsWith('bow') ? 0.75 : 0.7))) {
-    if (weapon.damage > 0 && !(weapon.wear >= 3)) strike(g, body, weapon);
+    if (weapon.damage > 0) strike(g, body, weapon, { ranged: true });
     else if (body.kind === 'animal') {
       body.hostile = true;
       body.friend = false;
@@ -108,7 +122,8 @@ export function release(g, to) {
       g.logLine('the ' + name + ' hits the ' + body.name);
     }
   }
-  const before = projectile.wear ?? 0;
+  const before = glass ? 0 : (projectile.wear ?? 0);
+  if (projectile.kind === 'battery' && projectile.charges > 0 && chance(g.rng, 0.25)) projectile.charges--;
   if (!shot && (projectile.kind === 'weapon' || projectile.name === 'torch')) {
     const wear = CONFIG.wears;
     const group = projectile.name === 'wooden spear' ? 'spear' : projectile.name;
@@ -117,12 +132,20 @@ export function release(g, to) {
     projectile.wear = Math.min(3, before + (roll < risk * wear.hard ? 2 : Number(roll < risk)));
   }
   if (projectile.name === 'arrow' && chance(g.rng, 0.3)) projectile.wear = 3;
+  const landing = down ? hole.to : end;
+  const landingRoom = down ? g.dungeon.levels[landing.depth].rooms[landing.room] : room;
+  const position = layDown(landingRoom, projectile, landing.x, landing.y);
+  if (glass) {
+    const contents = (projectile.contents ?? []).map((e) => e.item);
+    contents.push(...[projectile.specimen, projectile.stone].filter(Boolean));
+    for (const stored of contents) layDown(landingRoom, stored, position.x, position.y);
+    delete projectile.contents;
+    delete projectile.specimen;
+    delete projectile.stone;
+  }
   if (down) {
-    const landing = hole.to;
-    layDown(g.dungeon.levels[landing.depth].rooms[landing.room], projectile, landing.x, landing.y);
     g.logLine(TEXT.log.throwsDown(name));
   } else {
-    layDown(room, projectile, end.x, end.y);
     if (!body) g.logLine(TEXT.log.throws(name));
     if (projectile.wear > before) {
       g.logLine(

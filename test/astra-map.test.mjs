@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { newGame, act, view } from '../astra/game.js';
-import { rememberRoom, mapCells, vision } from '../astra/map.js';
+import { rememberRoom, mapCells, squareDescription, vision } from '../astra/map.js';
 import { affect } from '../astra/resources-body.js';
 import { enter, roomOf } from '../astra/travel.js';
 
@@ -18,7 +18,7 @@ function choose(g, label) {
   act(g, { type: 'choose', index });
 }
 
-test('keyboard walks over plants and stairs while a direct tap can inspect a plant', () => {
+test('keyboard walks over a plant, a tap can inspect it, and bumping a stair descends', () => {
   const g = setup(5, 1, 2, 3);
   // The root grows at 1,3 on the only westward route around the thorn wall.
   act(g, { type: 'move', dir: 'w' });
@@ -28,49 +28,63 @@ test('keyboard walks over plants and stairs while a direct tap can inspect a pla
   assert.equal(g.page.id, 'feature');
   const e = setup(3, 2, 2, 2);
   act(e, { type: 'move', dir: 'w' });
-  assert.deepEqual([e.x, e.y, e.page], [1, 2, null]);
-  act(e, { type: 'menu', id: 'act' });
-  assert.ok(options(e).includes('descend'));
+  assert.deepEqual([e.depth, e.room, e.x, e.y, e.page], [4, 2, 1, 2, null]);
 });
 
 test('dark taps explore toward the finger, dark gaze opens sight and smoke cuts it short', () => {
-  const g = setup(3, 0, 1, 1),
+  const g = setup(3, 0, 5, 5),
     r = roomOf(g);
-  // The dark sand has no lantern. Keep the room empty to isolate sight.
+  // The two open passages light the southeast. The northwest corner is dark.
   g.dungeon.levels[3].animals.length = 0;
-  const to = { x: 5, y: 5 };
-  assert.equal(vision(g)[40], false);
+  const to = { x: 1, y: 1 };
+  assert.equal(vision(g)[8], false);
   const initial = act(g, { type: 'look', ...to })[0].path;
   assert.ok(initial.length && initial.length < 4);
   const p = { x: g.x, y: g.y };
   act(g, { type: 'travel', ...to });
   assert.notDeepEqual({ x: g.x, y: g.y }, p);
   for (let i = 0; i < 8 && g.going; i++) act(g, { type: 'continue' });
-  assert.deepEqual([g.x, g.y], [5, 5]);
+  assert.deepEqual([g.x, g.y], [1, 1]);
   affect(g, 'dark gaze', 100);
-  assert.ok(vision(g)[8]);
+  assert.ok(vision(g)[40]);
   r.gas.smoke = 5;
-  assert.equal(vision(g)[8], false);
+  assert.equal(vision(g)[40], false);
   affect(g, 'blind', 4);
   assert.equal(vision(g).filter(Boolean).length, 1);
 });
 
 test('unseen and remembered cells never disclose a moving animal', () => {
-  const g = setup(3, 0, 1, 1),
+  const g = setup(3, 0, 5, 5),
     r = roomOf(g),
     level = g.dungeon.levels[3];
   const animal = level.animals[0];
-  Object.assign(animal, { room: r.id, x: 5, y: 5 });
-  assert.equal(mapCells(g)[40].state, 'unknown');
-  assert.equal(mapCells(g)[40].thing, null);
+  Object.assign(animal, { room: r.id, x: 1, y: 1 });
+  assert.equal(mapCells(g)[8].state, 'unknown');
+  assert.equal(mapCells(g)[8].thing, null);
   affect(g, 'dark gaze', 100);
   rememberRoom(g);
-  assert.equal(mapCells(g)[40].astraMark.name, animal.name);
+  assert.equal(mapCells(g)[8].astraMark.name, animal.name);
   delete g.effects['dark gaze'];
-  const memory = mapCells(g)[40];
+  const memory = mapCells(g)[8];
   assert.equal(memory.state, 'remembered');
   assert.notEqual(memory.astraMark.name, animal.name);
   assert.equal(memory.thing, null);
+});
+
+test('ground observations distinguish bag and bucket signs, item condition, light and terrain', () => {
+  const g = setup(1, 4, 3, 3);
+  const feature = { kind: 'item', x: 3, y: 2 };
+  roomOf(g).features.push(feature);
+  for (const [item, glyph, observation] of [
+    [{ name: 'sack', kind: 'bag', wear: 3 }, '(', 'ruined sack, dirt'],
+    [{ name: 'bucket', kind: 'bag' }, '!', 'bucket, dirt'],
+    [{ name: 'candle', kind: 'light', lit: true, fuel: 20 }, '!', 'candle, lit, dirt'],
+    [{ name: 'dagger', kind: 'weapon', damage: 2, wear: 3 }, '↑', 'broken dagger, dirt'],
+  ]) {
+    feature.item = item;
+    assert.equal(mapCells(g)[17].astraMark.glyph, glyph);
+    assert.equal(squareDescription(g, feature.x, feature.y), observation);
+  }
 });
 
 test('the wall can be targeted to cut thorns or extinguish an actual lantern', () => {

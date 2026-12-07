@@ -4,6 +4,7 @@ import {
   makeDungeon,
   sides,
   roomAt,
+  restoreFirstFloor,
   passageDestination,
   environmentActions,
   environmentAt,
@@ -82,7 +83,7 @@ test('twelve authored levels preserve every landing, fixed temple and checkpoint
         );
         if (f.to?.depth) {
           const back = roomAt(d, f.to).features.find(
-            (g) => at(g, f) && g.to?.depth === depth && g.to.room === r.id,
+            (g) => at(g, f.to) && g.to?.depth === depth && g.to.room === r.id,
           );
           assert.ok(back, 'missing inverse of ' + depth + ' ' + r.id + ' ' + f.kind);
           assert.deepEqual([back.to.x, back.to.y], [f.x, f.y]);
@@ -203,4 +204,38 @@ test('heavy air settles down an open shaft while the room below stays frozen', (
   for (let i = 0; i < 5; i++) stepEnvironment(upper, d);
   assert.equal(lower.gas.fume, 1);
   assert.equal(d.levels[5].elapsed, 0);
+});
+
+test('older saves gain the closer hole unless the old shaft was seen or has a rope', () => {
+  for (const prior of ['unseen', 'seen', 'rigged']) {
+    const dungeon = makeDungeon(2);
+    delete dungeon.firstFloorRevision;
+    // Recreate the earlier authored shaft, which was in the northwest room.
+    const oldEnds = [];
+    for (const [depth, kind, below] of [
+      [1, 'hole', 2],
+      [2, 'ceiling', 1],
+    ]) {
+      const newRoom = dungeon.levels[depth].rooms[5];
+      const f = newRoom.features.findIndex((p) => p.x === 3 && p.y === 3 && p.kind === kind);
+      newRoom.features.splice(f, 1);
+      const old = { kind, x: 2, y: 4, to: { depth: below, room: 0, x: 2, y: 4 } };
+      dungeon.levels[depth].rooms[0].features.push(old);
+      oldEnds.push(old);
+    }
+    if (prior === 'seen') {
+      dungeon.levels[1].rooms[0].seen = Array(49).fill(false);
+      dungeon.levels[1].rooms[0].seen[30] = true;
+    }
+    if (prior === 'rigged') oldEnds[0].gear = oldEnds[1].gear = { kind: 'rope', uses: 4 };
+    restoreFirstFloor({ dungeon });
+    restoreFirstFloor({ dungeon });
+    assert.equal(
+      dungeon.levels[1].rooms[5].features.some((f) => f.kind === 'hole'),
+      prior === 'unseen',
+    );
+    assert.equal(dungeon.levels[1].rooms[0].features.includes(oldEnds[0]), prior !== 'unseen');
+    assert.equal(dungeon.levels[2].rooms[0].features.includes(oldEnds[1]), prior !== 'unseen');
+    assert.equal(dungeon.levels[1].rooms[2].features.find((f) => f.kind === 'stairsDown').locked, undefined);
+  }
 });

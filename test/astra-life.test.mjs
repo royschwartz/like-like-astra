@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { makeDungeon } from '../astra/world.js';
+import { makeDungeon, stepEnvironment } from '../astra/world.js';
 import { initBody } from '../astra/resources-body.js';
 import { populateResources } from '../astra/resources-deal.js';
 import { newItem } from '../astra/resources-catalog.js';
@@ -72,7 +72,8 @@ test('An inactive level freezes, the active one feeds, and its killed animals st
   const old = structuredClone(b.animals);
   Object.assign(g, { depth: 1, room: 4, x: 3, y: 4 });
   const stock = a.rooms[1].stocks.find((s) => s.name === 'worms');
-  for (let i = 0; i < 30; i++) {
+  const firstMeal = a.animals[0].awakeAt;
+  for (let i = 0; i < firstMeal + 2; i++) {
     g.turn++;
     tickLife(g);
   }
@@ -144,6 +145,10 @@ test('Playing earns an otter’s trust; a fish it gives you is taken from the wa
     level = g.dungeon.levels[5],
     otter = level.animals.find((a) => a.species === 51);
   near(g, otter);
+  assert.ok(!lifeActions(g, otter).some((a) => a.label === 'play'));
+  lifeActions(g, otter)
+    .find((a) => a.label === 'wake')
+    .run();
   for (let i = 0; i < 3; i++) {
     const play = lifeActions(g, otter).find((a) => a.label === 'play');
     assert.ok(play);
@@ -215,4 +220,43 @@ test('The Lantern’s beam gives sight, then dryness, and a dose of water douses
       (l) => l.kind === 'creature' && l.x === lord.x && l.y === lord.y,
     ),
   );
+});
+
+test('an injured phoenix burns the surrounding ground, leaves ash and worms, and stays dead', () => {
+  const g = game();
+  const level = g.dungeon.levels[9];
+  const bird = level.animals.find((e) => e.species === 25);
+  const room = level.rooms[bird.room],
+    i = bird.y * 7 + bird.x;
+  near(g, bird);
+  assert.ok(!lifeActions(g, bird).some((o) => o.label.startsWith('feed ')));
+  strike(g, bird, newItem('dagger', { damage: 4 }));
+  assert.equal(bird.hp, 0);
+  assert.equal(room.fire[i], 20);
+  assert.ok(!room.features.some((f) => f.kind === 'carcass' && f.species === 25));
+  for (let t = 0; t < 321; t++) {
+    g.turn++;
+    stepEnvironment(level, g.dungeon);
+    tickLife(g);
+  }
+  assert.equal(room.tiles[i], 'ash');
+  assert.ok(
+    room.stocks.some((s) => s.x === bird.x && s.y === bird.y && s.name === 'worms' && s.capacity === 2),
+  );
+  assert.equal(bird.hp, 0);
+});
+
+test('ranged contact uses the impact already rolled, respects weapon condition, and clears no extra durability', () => {
+  const g = game(),
+    toad = g.dungeon.levels[1].animals[0];
+  near(g, toad);
+  toad.state = 'awake';
+  toad.cover = 100;
+  const blade = newItem('dagger', { damage: 5, wear: 2 });
+  const hp = toad.hp;
+  strike(g, toad, blade);
+  assert.equal(toad.hp, hp);
+  strike(g, toad, blade, { ranged: true });
+  assert.equal(toad.hp, hp - 3);
+  assert.equal(blade.wear, 2);
 });

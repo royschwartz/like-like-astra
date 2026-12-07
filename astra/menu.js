@@ -1,4 +1,5 @@
 import { CONFIG } from '../src/config.js';
+import { worthSensing } from './perception.js';
 import { TEXT } from '../src/text.js';
 import { attributes, mirrorReadings } from './resources-body.js';
 
@@ -18,8 +19,8 @@ export function hudStats(g) {
   return { bar: ['love', 'hp'], hp: g.hp, maxHp: g.maxHp, love: g.turn < g.selfUntil ? g.love : null };
 }
 
-export function senseControl(g, room) {
-  return room.sensed || g.page
+export function senseControl(g) {
+  return g.page || !worthSensing(g)
     ? null
     : { id: 'sense', label: TEXT.context.sense, color: CONFIG.abilityColors.sense };
 }
@@ -88,9 +89,8 @@ export function menuPage(g, { actions = [], row = [], sense, wait, close, back, 
     return page(g, 'options', [[TEXT.button.sys]], options);
   }
   if (id === 'abilities') {
-    const room = g.dungeon.levels[g.depth].rooms[g.room];
     const options = [];
-    if (!room.sensed) options.push(option(TEXT.context.sense, sense));
+    if (worthSensing(g)) options.push(option(TEXT.context.sense, sense));
     const placed = row.filter(Boolean);
     options.push(...placed, ...actions.filter((a) => !placed.some((o) => a.label === o.label)));
     if (throwItems && g.items.some((it) => it.slot !== 'worn'))

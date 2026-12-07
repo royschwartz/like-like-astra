@@ -3,20 +3,21 @@
 // room's ordinary ground. Links, hazards, furnishings and landings are placed here.
 export const FLOORS = [null,
 {
-  tendencies:['soft grass'], wind:[3,4,1,2], links:'01 12 14 34 45 47 58 78',
+  tendencies:['soft grass'], wind:[5,4,3], links:'01 12 14 34 45 47 58 78',
   rooms:{
-    0:['hole','gg.../g..../..gg./..g../.....'],
+    0:['dark mirror','gg.../g.~~./..~~./..g../.....'],
     1:['worm ground','PPPPP/PP..P/P...P/..PP./..P..'],
     2:['tower','...../...../...../...../.....'],
     3:['kitchen','...../...../...../...../.....'],
-    4:['soft grass','gGggg/gGGgg/GggGG/GgggG/gggGG'],
+    4:['soft grass','GGdgg/GGdgg/ddddd/gggdd/ggdGG'],
     5:['lantern room','...../...../...../...../.....'],
     7:['painful path','t..t./t..t./tt.t./...t./.t...'],
-    8:['hole','...gg/..gg./..g../...../gg...'],
+    8:['hole','...gg/..gg./..g../~..../~~...'],
   },
   gates:{'12':'golden door','78':'thorns'}, lights:'01234578',
+  lanterns:[[2,6,2]],
   fixtures:[[3,'refrigerator',1,1,{charges:5}],[3,'table',4,1],[5,'table',5,4],[7,'crystal',4,4,{size:'small'}],[0,'crystal',2,1,{size:'small'}]],
-  down:[[2,5,2,'stairs',{locked:'golden key'}],[0,2,4,'hole'],[8,4,3,'hole']],
+  down:[[2,6,3,'stairs',{opposite:[0,0,3]}],[5,3,3,'hole'],[8,4,3,'hole']],
 },
 {
   tendencies:['young river','dark mirror'], wind:[0,1,4,5,8], links:'01 12 03 14 25 34 45 36 58',

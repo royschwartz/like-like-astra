@@ -1,3 +1,4 @@
+import { playerBlow, incomingBlow, weaponFails } from './life-combat.js';
 import { chance, pick, shuffle } from '../src/rng.js';
 import { affect, incomingDamage, loadResidue, outgoingDamage, status } from './resources-body.js';
 import { takeItem, removeItem } from './resources-carry.js';
@@ -178,7 +179,8 @@ function feeding(g, l, animals, inRoom) {
     { 1: 6, 2: 10, 4: 2, 5: 3, 6: 2, 7: g.turn - (l.lastTaken ?? g.turn) >= 30 ? 2 : 6, 8: 5, 10: 3 }[l.id] ||
     6;
   if (g.turn % period) return;
-  if (canReach && l.id === 4 && !isWater(g.dungeon.levels[g.depth].rooms[g.room].tiles[g.y * 7 + g.x])) return;
+  if (canReach && l.id === 4 && !isWater(g.dungeon.levels[g.depth].rooms[g.room].tiles[g.y * 7 + g.x]))
+    return;
   if (canReach && l.id === 8 && !g.bleeding) return;
   const protector = animals.find((a) => a.friend && a.love > 0 && distance(a, g) <= 1);
   if (canReach && protector) pull(g, l, 1, protector);
@@ -209,7 +211,7 @@ function nextVisit(g, l) {
   if (l.jump || g.turn >= l.nextVisit + 300) l.nextVisit = g.turn + 300;
 }
 
-export function tickLords(g) {
+export function tickLords(g, events) {
   for (const l of g.lords) {
     if (!living(l)) continue;
     if (l.held > 0) {
@@ -273,8 +275,8 @@ export function tickLords(g) {
         if (harm >= g.hp && harm > 0) g.love = Math.max(0, g.love - 3);
         g.hp = Math.max(0, g.hp - harm);
         g.mood = Math.max(g.mood || 0, 0.85);
-        if (harm) g.logLine((l.known ? l.name : l.seenAs) + ', −' + harm + ' hp');
-      }
+        incomingBlow(g, l, harm, events);
+      } else incomingBlow(g, l, 0, events);
     }
   }
 }
@@ -285,14 +287,14 @@ export function strikeLord(g, l, weapon) {
   provoke(l);
   if (!weapon?.element || (weapon.wear ?? 0) >= 3 || weapon.condition === 'broken') {
     if (weapon?.coat?.uses && --weapon.coat.uses === 0) delete weapon.coat;
-    g.logLine('unharmed');
+    weaponFails(g, l);
     return;
   }
   // An elemental weapon's physical blow alone counts. The elemental rider never hits a lord.
   const color = weapon.color;
   const multiplier = color === l.bane ? 2 : color === l.color || color === l.kin ? 0.5 : 1;
   if (!wasHelpless && !chance(g.lordRng, 0.8)) {
-    g.logLine('miss');
+    playerBlow(g, l, 0);
     return;
   }
   const damage = Math.max(
@@ -303,7 +305,7 @@ export function strikeLord(g, l, weapon) {
   l.hp = Math.max(0, l.hp - damage);
   if (chance(g.lordRng, 0.2)) weapon.wear = Math.min(3, (weapon.wear || 0) + 1);
   if (l.hp > 0) {
-    g.logLine((l.known ? l.name : l.seenAs) + ', −' + damage + ' hp');
+    playerBlow(g, l, damage);
     if (l.depth >= 11 && !l.called) {
       l.called = true;
       for (const other of g.lords) {
@@ -327,7 +329,7 @@ export function strikeLord(g, l, weapon) {
   g.crowns[l.slot] = true;
   g.love += 12 + l.taken;
   g.mood = Math.max(g.mood || 0, 0.85);
-  g.logLine(l.name + ', dead');
+  g.logLine(l.name + ' dies', 'good');
   if (g.crowns.every(Boolean)) g.logLine('the great door opens');
   affect(g, 'triumphant', 250);
   g.dungeon.levels[l.depth].rooms[l.room].features.push({
@@ -397,7 +399,11 @@ export function lordActions(g, l) {
       });
   }
   const crossing = g.dungeon.levels[l.depth].rooms[l.room];
-  if (l.id === 11 && !helpless(g, l) && (crossing.kind === 'crossing' || crossing.features.some(f=>f.to))) {
+  if (
+    l.id === 11 &&
+    !helpless(g, l) &&
+    (crossing.kind === 'crossing' || crossing.features.some((f) => f.to))
+  ) {
     const trap = g.items.find((i) => i.name === 'jaw trap');
     if (trap)
       actions.push({
