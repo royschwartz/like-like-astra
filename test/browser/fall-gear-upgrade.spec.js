@@ -8,16 +8,18 @@ import { choose, event, level, openTile, tile, wake } from './controls.js';
 import { float, makeRng } from '../../src/rng.js';
 
 const v51 = 'e40d73d33d4f54b1199c302b2d7dab7c8e12b727';
+const v51Release = '9b34d4ab4b214426cc4558895d0ca8c6f63ca7610a2e29fea30fc15892f61e44';
 const root = fileURLToPath(new URL('../../', import.meta.url));
 const git = promisify(execFile);
 const media = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.woff2': 'font/woff2', '.png': 'image/png' };
 const journalKey = 'likelike.astra.uncommitted';
 
 async function serveV51(page) {
+  // Either a V51 checkout or the root of the published V51 package, containing index.html.
+  const directory = process.env.ASTRA_V51_DIR;
   await page.route('**/*', async route => {
     const file = decodeURIComponent(new URL(route.request().url()).pathname.slice(1)) || 'index.html';
     try {
-      const directory = process.env.ASTRA_V30_DIR;
       const body = directory ? await readFile(join(directory, file)) :
         (await git('git', ['show', v51 + ':' + file], { cwd: root, encoding: 'buffer', maxBuffer: 16 * 1024 * 1024 })).stdout;
       await route.fulfill({ body, contentType: media[extname(file)] ?? 'application/octet-stream' });
@@ -41,6 +43,9 @@ async function carryToHatch(page) {
   await serveV51(page);
   await page.clock.setFixedTime(830 * 2147483647 + 27);
   await wake(page);
+  const main = await page.locator('script[type="importmap"]').evaluate(script =>
+    JSON.parse(script.textContent).imports['./src/main.js']);
+  expect(['./src/main.js?v=51', './releases/' + v51Release + '/src/main.js?v=51']).toContain(main);
   await openTile(page, 'closet', 'closet');
   await choose(page, 'pants');
   await choose(page, 'back');
