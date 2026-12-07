@@ -1,8 +1,7 @@
 import { CONFIG } from '../src/config.js';
 import { worthSensing } from './perception.js';
 import { TEXT } from '../src/text.js';
-import { attributes, mirrorReadings, revivalCost, status } from './resources-body.js';
-import { effectiveWill } from './resources.js';
+import { attributes, baseStat, effectiveWill, mirrorReadings, revivalCost, status } from './resources-body.js';
 
 export const waitColor = CONFIG.abilityColors.wait;
 
@@ -119,10 +118,12 @@ export function menuPage(g, { actions = [], row = [], sense, wait, close, back, 
     // The first lines always cover tiredness, state of mind and immediate danger.
     const shown = overview ? words.slice(0, 6) : words;
     const stats = [
+      ...(!overview && love !== null
+        ? [TEXT.stat.str + ' ' + baseStat(g, 'strength'), TEXT.stat.will + ' ' + effectiveWill(g)]
+        : []),
       `${TEXT.stat.love} ${love ?? TEXT.stat.unknown}`,
       ...(love === null ? [] : ['waking ' + revivalCost(g)]),
       TEXT.stat.hp + ' ' + (hp === null ? TEXT.stat.unknown : hp + '/' + maxHp),
-      ...(!overview && love !== null ? [TEXT.stat.will + ' ' + effectiveWill(g)] : []),
       ...shown,
     ];
     const options = [];

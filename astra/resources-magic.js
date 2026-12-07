@@ -1,7 +1,7 @@
 import { survey, surveyReport } from './plan.js';
 import { lighting, vision } from './map.js';
 import { los } from '../src/fov.js';
-import { canWork } from './resources-conditions.js';
+import { canWork, diseaseWords } from './resources-conditions.js';
 import { chance } from '../src/rng.js';
 import {
   affect,
@@ -471,8 +471,12 @@ function usesFor(g, s) {
         }
       return choices;
     }
-    case 'dark gaze':
     case 'mirror of the self':
+      return one(() => {
+        affect(g, s, 100);
+        if (diseaseWords(g, { incubating: true }).length) g.mood = Math.min(1, g.mood + 0.1);
+      });
+    case 'dark gaze':
     case 'meaning of the letter':
       return one(lasting(g, s, 100));
     case 'aware gaze':
@@ -600,6 +604,10 @@ function casting(g, s, target) {
 }
 function badAct(g, name) {
   switch (name) {
+    case 'mirror of the self':
+      affect(g, name, 100);
+      g.effects[name].clouded = true;
+      break;
     case 'vertical gaze':
       affect(g, name, 300);
       g.magic.verticalClouded = true;
