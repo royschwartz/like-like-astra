@@ -63,7 +63,10 @@ async function originFor(old, packaged) {
 
 const square = (p, x, y) => p.locator('#map [data-cell="' + (7 * y + x) + '"]');
 const loaded = p => p.waitForFunction(() => !!window.__likelike);
-const entered = p => p.locator('script[src*="src/main.js"]').getAttribute('src');
+async function entered(page) {
+  const { imports } = JSON.parse(await page.locator('script[type="importmap"]').textContent());
+  return imports['./src/main.js'] ?? page.locator('script[src*="src/main.js"]').getAttribute('src');
+}
 const idle = p => p.waitForFunction(() => !__likelike.game.going && !__likelike.renderer.busy());
 const saved = p => p.waitForFunction(() => !sessionStorage.getItem('likelike.astra.uncommitted'));
 async function snapshot(p) {
