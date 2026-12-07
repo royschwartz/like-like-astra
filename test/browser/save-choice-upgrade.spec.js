@@ -830,3 +830,81 @@ for (const { version, revision, removed, carried } of ceilingChanges) {
     });
   }
 }
+
+test('closing V37 after throwing the honey jar keeps that impact, then a new throw breaks the same jar', async ({ page, context }) => {
+  const honey = 'jar of honey';
+  const settle = tab => tab.waitForFunction(() => {
+    const app = window.__likelike;
+    return app && !app.game.going && !app.renderer.busy();
+  });
+  const tap = async (tab, x, y) => {
+    await tab.locator('#map [data-cell="' + (y * 7 + x) + '"]').tap();
+    await settle(tab);
+  };
+  const state = tab => tab.evaluate(() => {
+    const g = window.__likelike.game;
+    const room = g.dungeon.levels[g.depth].rooms[g.room];
+    const jar = it => [it.gainKey, it.wear ?? 0, it.meals];
+    return {
+      turn: g.turn, energy: g.energy, hp: g.hp, injuries: g.injuries, at: [g.depth, g.room, g.x, g.y],
+      hand: g.items.filter(it => it.name === 'jar of honey').map(it => [it.slot, ...jar(it)]),
+      floor: room.features.filter(f => f.item?.name === 'jar of honey').map(f => [f.x, f.y, ...jar(f.item)]),
+    };
+  });
+
+  await oldClient(page, v16);
+  await page.clock.setFixedTime(830 * 2147483647 + 382);
+  await wake(page);
+  await openTile(page, 'hole', 'hole');
+  await choose(page, 'jump down');
+  await settle(page);
+  await tap(page, 6, 3);
+  await tap(page, 4, 2);
+  await choose(page, honey);
+  await choose(page, 'back');
+  await openTile(page, 'you', 'inventory');
+  await choose(page, honey);
+  await page.waitForFunction(() => !sessionStorage.getItem('likelike.astra.uncommitted'));
+  const before = await state(page);
+  expect(before.at).toEqual([1, 5, 3, 2]);
+  expect(before.hand).toEqual([['hand', expect.any(String), 0, 2]]);
+  const key = before.hand[0][1];
+
+  const holder = await context.newPage();
+  await holdDatabase(holder);
+  await choose(page, 'throw');
+  await tap(page, 2, 2);
+  const accepted = await state(page);
+  expect(accepted.turn).toBe(before.turn + 1);
+  expect(accepted.hand).toEqual([]);
+  expect(accepted.floor).toEqual([[2, 2, key, 0, 2]]);
+  const journal = await pendingJournal(page);
+  expect(journal.choiceFormat).toBe(7);
+  expect(journal.actions).toMatchObject([
+    { type: 'choose', choice: { label: 'throw' } },
+    { type: 'travel', x: 2, y: 2, aimed: true },
+  ]);
+  await page.close();
+  expect(await holder.evaluate(() => window.lastCommittedTurn)).toBe(before.turn);
+  await holder.evaluate(() => window.releaseGameStore());
+
+  const current = await context.newPage();
+  await current.goto('/');
+  await settle(current);
+  expect(await state(current)).toEqual(accepted);
+  await tap(current, 2, 2);
+  const recovered = await state(current);
+  expect(recovered.hand).toEqual([['hand', key, 0, 2]]);
+  expect(recovered.floor).toEqual([]);
+  await openTile(current, 'you', 'inventory');
+  await choose(current, honey);
+  await choose(current, 'throw');
+  await tap(current, 3, 2);
+  const newImpact = await state(current);
+  expect(newImpact.turn).toBe(recovered.turn + 1);
+  expect(newImpact.hand).toEqual([]);
+  expect(newImpact.floor).toEqual([[3, 2, key, 3, 2]]);
+  await tap(current, 3, 2);
+  await openTile(current, 'you', 'inventory');
+  await expect(event(current).getByRole('button', { name: 'jar of honey [in hand, broken]', exact: true })).toBeVisible();
+});
