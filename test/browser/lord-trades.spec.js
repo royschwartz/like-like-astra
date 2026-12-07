@@ -1,14 +1,14 @@
 import { expect, test } from '@playwright/test';
-import { choose, event } from './controls.js';
+import { choose, event, openJourneySetup } from './controls.js';
 
 // Each visit starts at a checkpoint reached from the waking screen by public
 // game inputs. The bargains and the reload below go through the phone UI.
 async function arrive(page, approach) {
-  await page.goto('/astra/game.js');
-  await page.evaluate(async (route) => {
-    const { act, newGame, view } = await import('/astra/game.js');
-    const { openSave } = await import('/astra/save.js');
-    const { expandJourney, journeyAction, journeyTokens } = await import('/test/fixtures/astra-journeys.js');
+  const recording = await openJourneySetup(page);
+  await page.evaluate(async ({ route, recording }) => {
+    const { act, newGame, view } = await import('./astra/game.js');
+    const { openSave } = await import('./astra/save.js');
+    const { expandJourney, journeyAction, journeyTokens } = await import(recording);
     const g = newGame({ seed: 27 });
     const play = (token) => act(g, journeyAction(token, token.startsWith('[') ? view(g).event : null));
     for (const token of journeyTokens(27)) {
@@ -19,7 +19,7 @@ async function arrive(page, approach) {
     const save = await openSave(indexedDB, sessionStorage);
     await save.load(false);
     await save.start(g);
-  }, approach);
+  }, { route: approach, recording });
   await page.goto('/');
   await expect(event(page)).toBeVisible();
 }

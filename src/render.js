@@ -41,6 +41,8 @@ export function createRenderer(root = document, { marks: withMarks = true, cellP
   // These pages can contain a full pack or a long list of abilities on a short phone.
   const scrollPages = new Set(['abilities', 'inventory', 'item', 'throw', 'chest', 'closet', 'putBack', 'putIn', 'hole', 'psyche', 'stats', 'options']);
   const astra = eventEl?.ownerDocument?.documentElement?.dataset?.fork === 'astra';
+  const menuPositions = new WeakMap();
+  let shownPage = null;
   const eventLines = $('event-lines');
   const eventLinks = $('event-links');
   const eventItems = $('event-items'); // esoteric: things listed under the text, not choices
@@ -153,9 +155,21 @@ export function createRenderer(root = document, { marks: withMarks = true, cellP
   blinkLoop(blinkEveryMs);
   map.addEventListener('animationend', onWaveCellEnd);
 
-  function draw(view, events = []) {
+  function draw(view, events = [], page = null) {
     if (!view) return;
     events = Array.isArray(events) ? events : [];
+    const changingPage = astra && shownPage !== page;
+    if (changingPage && shownPage && eventEl.hasAttribute('data-scroll-page')) {
+      const frame = eventEl.getBoundingClientRect();
+      const selected = eventEl.querySelector(`[data-choose="${shownPage.cursor}"]`)?.getBoundingClientRect();
+      const visible = selected && selected.height > 0 && selected.top >= frame.top && selected.bottom <= frame.bottom + 1;
+      menuPositions.set(shownPage, {
+        top: eventEl.scrollTop,
+        row: shownPage.cursor,
+        offset: visible ? (selected.top - frame.top) / frame.height : null,
+      });
+    }
+    shownPage = page;
     const before = shown;
     shown = view;
 
@@ -198,6 +212,16 @@ export function createRenderer(root = document, { marks: withMarks = true, cellP
       if (view.menu) streamPassages(); // A map menu has no opening paragraph.
     }
     drawEventLinks(view.event, view.menu);
+    if (changingPage && page && eventEl.hasAttribute('data-scroll-page')) {
+      const saved = menuPositions.get(page);
+      eventEl.scrollTop = saved?.top ?? 0;
+      // A resize while the item's page was open can change every row's height.
+      if (saved?.offset != null) {
+        const selected = eventEl.querySelector(`[data-choose="${saved.row}"]`)?.getBoundingClientRect();
+        const frame = eventEl.getBoundingClientRect();
+        if (selected?.height) eventEl.scrollTop += selected.top - frame.top - frame.height * saved.offset;
+      } else if (!saved && page.cursor > 0) revealCursor();
+    }
     drawStats(view.stats);
     // the mood, for the waves at the end of the stat row (esoteric/waves.js reads it there)
     setAttr(wavesHost, 'data-mood', Number(view.mood ?? 0).toFixed(3));

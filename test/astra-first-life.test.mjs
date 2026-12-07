@@ -1,6 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { act, newGame, view } from '../astra/game.js';
+import { act, attachLog, newGame, view } from '../astra/game.js';
+import { paintAstra } from '../astra/map.js';
+import { replayInput } from '../astra/save.js';
+import { symbolMask } from '../esoteric/symbols.js';
 import { TEXT } from '../src/text.js';
 
 const roomOf = (g) => g.dungeon.levels[g.depth].rooms[g.room];
@@ -161,6 +164,15 @@ test('the spear wins the key, the body supplies food, and the key is still avail
   assert.ok(g.log.some((l) => /you strike the toad for/.test(l.text)));
   assert.ok(g.log.some((l) => /the toad (strikes|misses) you/.test(l.text)));
   const body = room.features.find((f) => f.kind === 'carcass' && f.species === 1);
+  const cells = view(g).cells;
+  const cell = cells[body.y * 7 + body.x];
+  const sign = paintAstra(cell, body.x, body.y, { cells, size: 7 });
+  assert.equal(body.goldenKey, true);
+  assert.equal(sign.label, 'corpse');
+  assert.equal(sign.mask, symbolMask('corpse'));
+  assert.equal(sign.fg, 'var(--blood-ink)');
+  act(g, { type: 'observe', x: body.x, y: body.y });
+  assert.equal(g.log.at(-1).text, 'corpse, purplish grass');
   tap(g, body.x, body.y);
   assert.ok(page(g).options.some((o) => o.label === 'eat'));
   const food = body.meat,
@@ -174,6 +186,50 @@ test('the spear wins the key, the body supplies food, and the key is still avail
   assert.ok(g.items.some((it) => it.name === 'golden key'));
   tap(g, 6, 3);
   assert.equal(room.passages.e.closed, false);
+});
+
+test('the golden key takes one still turn; a saved V8 or V9 approach keeps its original unlock and crossing', () => {
+  const g = newGame({ seed: 382, opening: false });
+  tap(g, 3, 1);
+  choose(g, 'pants');
+  choose(g, 'back');
+  tap(g, 5, 2);
+  choose(g, 'wooden spear');
+  choose(g, 'back');
+  tap(g, 3, 4);
+  choose(g, 'jump down');
+  tap(g, 3, 0);
+  const toad = roomOf(g).animals.find(e => e.species === 1);
+  tap(g, toad.x, toad.y);
+  choose(g, 'attack the toad');
+  for (let i = 0; i < 8 && toad.hp > 0; i++) tap(g, toad.x, toad.y);
+  tap(g, toad.x, toad.y);
+  choose(g, 'take golden key');
+  tap(g, 6, 3);
+  act(g, { type: 'travel', x: 6, y: 3 });
+  assert.deepEqual([g.room, g.x, g.y, g.turn, g.energy, g.going], [1, 5, 3, 19, 2, { x: 6, y: 3 }]);
+  assert.equal(roomOf(g).passages.e.closed, true);
+
+  const { logLine, ...checkpoint } = g;
+  for (const [format, opened, crossed, energy] of [[undefined, 22, 24, 0], [1, 22, 24, 0], [2, 20, 21, 2]]) {
+    const loaded = attachLog(structuredClone(checkpoint));
+    assert.ok(replayInput(loaded, { type: 'continue' }, format));
+    assert.deepEqual([loaded.room, loaded.turn, loaded.energy], [1, opened, energy]);
+    assert.equal(roomOf(loaded).passages.e.closed, false);
+    assert.ok(replayInput(loaded, { type: 'move', dir: 'e' }, format));
+    assert.deepEqual([loaded.room, loaded.x, loaded.y, loaded.turn], [2, 1, 3, crossed]);
+    assert.equal(roomOf(loaded).passages.w.closed, false);
+    assert.deepEqual(loaded.items.map(i => [i.name, i.slot]), [
+      ['pants', 'worn'], ['wooden spear', 'hand'], ['golden key', 'pocket'],
+    ]);
+  }
+
+  act(g, { type: 'wait' });
+  act(g, { type: 'wait' });
+  assert.deepEqual([g.turn, g.energy], [21, 2]);
+  act(g, { type: 'move', dir: 'e' });
+  assert.deepEqual([g.room, g.turn, g.energy], [1, 22, 3]);
+  assert.equal(g.log.at(-1).text, TEXT.log.golddoorOpens);
 });
 
 test('from the chamber through the hole, a gathered herb changes a rabbit, its meat and the eater', () => {
@@ -214,7 +270,11 @@ test('from the chamber through the hole, a gathered herb changes a rabbit, its m
   choose(g, 'strike');
   const body = room.features.find((f) => f.kind === 'carcass' && f.name === 'rabbit');
   assert.equal(body.taint, 3);
+  assert.equal(view(g).cells[body.y * 7 + body.x].label, 'rabbit corpse');
+  act(g, { type: 'observe', x: body.x, y: body.y });
+  assert.match(g.log.at(-1).text, /^rabbit corpse, /);
   tap(g, rabbit.x, rabbit.y);
+  assert.ok(page(g).options.some((o) => o.label === 'take fortune herb'));
   choose(g, 'eat');
   assert.deepEqual(g.residue, [1.5, 1.5, 0]);
   assert.equal(g.log.at(-1).text, '[you eat the meat]');

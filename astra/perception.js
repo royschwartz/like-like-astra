@@ -2,7 +2,7 @@
 // ground here, and signs that actually carry through an adjoining passage.
 import { TEXT } from '../src/text.js';
 import { bodies, occupies } from './life-space.js';
-import { vision, squareDescription } from './map.js';
+import { corpseName, vision, squareDescription } from './map.js';
 import { brokenWord } from './resources.js';
 import { cicadaSong } from './resources-conditions.js';
 import { itemName } from './resources-carry.js';
@@ -141,7 +141,7 @@ export function observeSquare(g, x, y, f) {
     return r.line([r.who.hole, f.gear?.name ?? f.way].filter(Boolean));
   }
   if (f?.kind === 'goldenDoor') return r.who.golddoor;
-  if (f?.kind === 'carcass' || f?.kind === 'corpse') return r.line([f.name ?? 'corpse', ground]);
+  if (f?.kind === 'carcass' || f?.kind === 'corpse') return r.line([corpseName(f), ground]);
   if (!f && (terrain === 'floor' || terrain === 'tile' || terrain === 'glowing grass')) return ground;
   return squareDescription(g, x, y);
 }

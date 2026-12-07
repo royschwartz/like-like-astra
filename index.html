@@ -14,8 +14,7 @@
 <link rel="stylesheet" href="esoteric/edition.css?v=19">
 <link rel="stylesheet" href="esoteric/type.css?v=14">
 <link rel="stylesheet" href="esoteric/controls.css?v=57">
-<!-- Every file asked for fresh on each load (sw.js), so a reload always gets the newest
-     version, not one the browser kept for ten minutes (December 3). -->
+<!-- A reload checks for a complete new edition. An interrupted connection can resume the saved one. -->
 <script>
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
 </script>
@@ -28,7 +27,7 @@ if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catc
     "./src/gen.js": "./src/gen.js?v=18",
     "./src/fov.js": "./src/fov.js?v=4",
     "./src/path.js": "./src/path.js?v=4",
-    "./src/render.js": "./src/render.js?v=46",
+    "./src/render.js": "./src/render.js?v=47",
     "./src/marks.js": "./src/marks.js?v=4",
     "./src/text.js": "./src/text.js?v=53",
     "./src/input.js": "./src/input.js?v=16",
@@ -41,7 +40,7 @@ if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catc
     "./astra/chamber.js": "./astra/chamber.js?v=9",
     "./astra/crowns.js": "./astra/crowns.js?v=9",
     "./astra/game.js": "./astra/game.js?v=9",
-    "./astra/inventory.js": "./astra/inventory.js?v=9",
+    "./astra/inventory.js": "./astra/inventory.js?v=10",
     "./astra/life-animals.js": "./astra/life-animals.js?v=9",
     "./astra/life-combat.js": "./astra/life-combat.js?v=9",
     "./astra/life-domain.js": "./astra/life-domain.js?v=9",
@@ -53,27 +52,28 @@ if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catc
     "./astra/life-space.js": "./astra/life-space.js?v=9",
     "./astra/life-watch.js": "./astra/life-watch.js?v=9",
     "./astra/life.js": "./astra/life.js?v=9",
-    "./astra/map.js": "./astra/map.js?v=9",
+    "./astra/map.js": "./astra/map.js?v=10",
     "./astra/menu.js": "./astra/menu.js?v=9",
     "./astra/missiles.js": "./astra/missiles.js?v=9",
-    "./astra/perception.js": "./astra/perception.js?v=9",
+    "./astra/perception.js": "./astra/perception.js?v=10",
     "./astra/plan.js": "./astra/plan.js?v=9",
-    "./astra/resources-body.js": "./astra/resources-body.js?v=9",
-    "./astra/resources-carry.js": "./astra/resources-carry.js?v=9",
+    "./astra/resources-body.js": "./astra/resources-body.js?v=10",
+    "./astra/resources-carry.js": "./astra/resources-carry.js?v=10",
     "./astra/resources-catalog.js": "./astra/resources-catalog.js?v=9",
-    "./astra/resources-conditions.js": "./astra/resources-conditions.js?v=9",
+    "./astra/resources-conditions.js": "./astra/resources-conditions.js?v=10",
     "./astra/resources-deal.js": "./astra/resources-deal.js?v=9",
     "./astra/resources-magic.js": "./astra/resources-magic.js?v=9",
     "./astra/resources-matter.js": "./astra/resources-matter.js?v=9",
-    "./astra/resources.js": "./astra/resources.js?v=9",
-    "./astra/save.js": "./astra/save.js?v=9",
+    "./astra/resources.js": "./astra/resources.js?v=10",
+    "./astra/save.js": "./astra/save.js?v=10",
+    "./astra/save-legacy.js": "./astra/save-legacy.js?v=10",
     "./astra/save-fixtures.js": "./astra/save-fixtures.js?v=9",
     "./astra/save-guide.js": "./astra/save-guide.js?v=9",
-    "./astra/travel.js": "./astra/travel.js?v=9",
+    "./astra/travel.js": "./astra/travel.js?v=10",
     "./astra/world-environment.js": "./astra/world-environment.js?v=9",
     "./astra/world-kinds.js": "./astra/world-kinds.js?v=9",
     "./astra/world-levels.js": "./astra/world-levels.js?v=9",
-    "./astra/world.js": "./astra/world.js?v=9"
+    "./astra/world.js": "./astra/world.js?v=10"
   }
 }
 </script>
@@ -156,6 +156,6 @@ if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catc
 <script type="module" src="esoteric/icons.js?v=9"></script>
 <script type="module" src="esoteric/sea.js?v=6"></script>
 <script type="module" src="esoteric/brightness.js?v=4"></script>
-<script type="module" src="./src/main.js?v=30"></script>
+<script type="module" src="./src/main.js?v=31"></script>
 </body>
 </html>

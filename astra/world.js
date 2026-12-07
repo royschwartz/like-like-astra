@@ -2,6 +2,7 @@
 // A seed changes what happens in play. Every room and every route is placed in FLOORS.
 import { receiveLove } from './resources-body.js';
 import { newItem } from './resources-catalog.js';
+import { usesLegacyRules } from './save-legacy.js';
 import { makeRng } from '../src/rng.js';
 import { FLOORS } from './world-levels.js';
 import {
@@ -564,6 +565,7 @@ export function environmentActions(g, target) {
         other.unsealed = true;
         other.gas['dead air'] = 4;
       }
+      if (pass.kind === 'golden door' && !usesLegacyRules(g)) return { turns: 1, effort: 'wait' };
       return { turns: pass.kind === 'door' ? 1 : 3, effort: 'work' };
     });
   }

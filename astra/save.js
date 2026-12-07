@@ -8,9 +8,10 @@ import { restoreStairLanding } from './travel.js';
 import { act, attachLog, view } from './game.js';
 import { legacyFixtureChoices, legacyFixtureMoveUnsafe } from './save-fixtures.js';
 import { legacyGuideChoices, legacyMapAbility } from './save-guide.js';
+import { withLegacyRules } from './save-legacy.js';
 
 const VERSION = 1;
-const CHOICE_FORMAT = 1;
+const CHOICE_FORMAT = 2;
 const JOURNAL = 'likelike.astra.uncommitted';
 const PENDING = JOURNAL + '.';
 const headOf = (entry) => ({ revision: entry?.revision ?? 0, writer: entry?.writer ?? null });
@@ -51,10 +52,17 @@ export function journalInput(g, action, event, abilities) {
   };
 }
 
-function selectedIndex(g, choice, options) {
+function selectedIndex(g, choice, options, originalIndex) {
   if (!choice || JSON.stringify(choice.page) !== JSON.stringify(pageId(g))) return -1;
   if (choice.key) return options.findIndex(row =>
     row.kind === choice.kind && row.label === choice.label && row.itemKey === choice.key);
+  // V9 and V10 listed eligible pour destinations in inventory order with only the vessel name.
+  // Recover the old tap or keyboard cursor only if its ordinal, row and original count agree.
+  if (g.page.id === 'item' && g.page.item?.kind === 'vessel' && choice.kind === 'action' &&
+      choice.label?.startsWith('pour into ') && !choice.place && !choice.color && choice.count > 1) {
+    const old = options.flatMap((row, i) => row.kind === choice.kind && row.label === choice.label ? [i] : []);
+    return old.length === choice.count && old[choice.ordinal] === originalIndex ? originalIndex : -1;
+  }
   const matches = options.map((row, i) => rowMatches(row, choice) ? i : -1).filter(i => i >= 0);
   return matches.length === choice.count ? matches[choice.ordinal] ?? -1 : -1;
 }
@@ -76,17 +84,23 @@ function translateCursor(g) {
 // A false result ends this pending sequence at the last known action. Its next tap may have
 // been a target for a throw, a purchase confirmation, or a choice inside the missing page.
 export function replayInput(g, action, format) {
+  if (format === undefined || format === 1)
+    return withLegacyRules(g, () => replayAction(g, action, format));
+  if (format !== CHOICE_FORMAT) return false;
+  return replayAction(g, action, format);
+}
+
+function replayAction(g, action, format) {
   if (action.type === 'resume') {
     g.going = null;
     g.aiming = null;
     g.activity = null;
     return true;
   }
-  if (format !== undefined && format !== CHOICE_FORMAT) return false;
   if (format === undefined && legacyFixtureMoveUnsafe(g, action)) return false;
   if (action.type === 'travel' && (action.aimed || (format === undefined && action.paced)) && !g.aiming)
     return false;
-  if (format === CHOICE_FORMAT && Object.hasOwn(action, 'shortcut')) {
+  if (format !== undefined && Object.hasOwn(action, 'shortcut')) {
     if (g.page || (action.shortcut && !view(g).abilities.some(o => o.id === action.shortcut))) return false;
     action = { ...action, type: 'ability', id: action.shortcut };
   } else if (format === undefined && !g.page && !g.activity && action.type === 'context' && action.id !== 'sense') {
@@ -94,10 +108,11 @@ export function replayInput(g, action, format) {
     if (label === null) return false;
     action = { ...action, type: 'ability', id: label ?? null };
   }
-  if (format === CHOICE_FORMAT && Object.hasOwn(action, 'choice')) {
+  if (format !== undefined && Object.hasOwn(action, 'choice')) {
     if (!g.page) return false;
     const options = view(g).event.options;
-    const index = selectedIndex(g, action.choice, options);
+    const originalIndex = action.type === 'context' ? g.page.cursor ?? 0 : action.index;
+    const index = selectedIndex(g, action.choice, options, originalIndex);
     if (index < 0 || options[index].disabled) return false;
     act(g, { ...action, type: 'choose', index });
     return true;

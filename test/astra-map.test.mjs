@@ -19,6 +19,24 @@ function choose(g, label) {
   act(g, { type: 'choose', index });
 }
 
+test('a dead lord is named as remains and its belongings can be searched', () => {
+  const g = setup(11, 6, 3, 2);
+  const room = roomOf(g);
+  const x = 2, y = 2;
+  const item = newItem('rag');
+  room.features.push({ kind: 'lordRemains', name: 'THE IMPERSONAL GUIDE', x, y, color: 'white', items: [item] });
+  rememberRoom(g);
+  const mark = mapCells(g)[y * 7 + x].astraMark;
+  assert.equal(mark.name, 'remains of the impersonal guide');
+  assert.equal(mark.glyph, 'T');
+  act(g, { type: 'observe', x, y });
+  assert.equal(g.log.at(-1).text, mark.name);
+  act(g, { type: 'travel', x, y });
+  assert.ok(!options(g).includes('eat'));
+  choose(g, 'rag');
+  assert.ok(g.items.includes(item));
+});
+
 test('keyboard walks over a plant, a tap can inspect it, and bumping a stair descends', () => {
   const g = setup(5, 1, 2, 3);
   // The root grows at 1,3 on the only westward route around the thorn wall.
@@ -104,6 +122,44 @@ test('releasing a route draws the steps still ahead until walking stops', () => 
   }
   assert.deepEqual([g.x, g.y], [5, 5]);
   assert.ok(!events.some((e) => e.type === 'travel' && e.path.length));
+});
+
+test('stationary first-floor observations cost no breath while time, creatures and a held flame advance', () => {
+  const g = newGame({ seed: 1390635840, opening: false });
+  const walk = (x, y) => {
+    act(g, { type: 'travel', x, y });
+    while (g.going) act(g, { type: 'continue' });
+  };
+  walk(5, 2);
+  choose(g, 'torch');
+  act(g, { type: 'back' });
+  walk(5, 3);
+  act(g, { type: 'menu', id: 'act' });
+  choose(g, 'light torch');
+  const torch = g.items.find(item => item.name === 'torch');
+  assert.ok(torch.lit);
+  walk(3, 4);
+  choose(g, 'jump down');
+  assert.deepEqual([g.depth, g.room], [1, 4]);
+
+  const level = g.dungeon.levels[1];
+  const before = { turn: g.turn, awake: g.awake, energy: g.energy, life: level.lifeTurn, elapsed: level.elapsed, fuel: torch.fuel };
+  for (let i = 0; i < 9; i++) {
+    act(g, { type: 'observe', x: 6, y: 3 });
+    assert.equal(g.log.at(-1).text, 'east passage');
+    assert.ok(g.energy >= before.energy);
+  }
+  assert.deepEqual([g.x, g.y], [3, 4]);
+  assert.equal(g.turn, before.turn + 9);
+  assert.equal(g.awake, before.awake + 9);
+  assert.equal(level.lifeTurn, before.life + 9);
+  assert.equal(level.elapsed, before.elapsed + 9);
+  assert.equal(torch.fuel, before.fuel - 9);
+
+  walk(6, 3);
+  walk(3, 3);
+  choose(g, 'jump down');
+  assert.deepEqual([g.depth, g.room], [2, 5]);
 });
 
 test('dark taps explore toward the finger, dark gaze opens sight and smoke cuts it short', () => {

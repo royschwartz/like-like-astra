@@ -10,6 +10,9 @@ export const weaponInHand = (g) => {
   return held?.damage && !(held.wear >= 3) ? held : null;
 };
 export const itemName = (it) => (it.name === 'stained shirt' ? TEXT.thing.stainedShirt : it.name);
+export const itemLocation = (it) => TEXT.menu.at[it.slot] ?? (it.slot === 'strap' ? 'on a strap' : '');
+export const vesselLocation = (it) =>
+  [itemLocation(it), it.doses?.map((d) => d.color).join(' + ')].filter(Boolean).join(', ');
 const bulk = (it) => (it.size === 'tiny' ? 1 : CONFIG.carry.tinyPerPocket);
 const handBag = (items) => items.find((i) => i.slot === 'hand' && i.bag);
 export const isHolder = (it) => it?.kind === 'pack' || !!it?.holds;

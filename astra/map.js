@@ -48,7 +48,7 @@ const facilitySigns = {
 };
 const animalSigns = { 1: 'b', 4: 'u', 25: 'c', 32: 's', 45: 't', 48: 'v' };
 const groundSigns = { ice: '=', thorns: '#', brambles: '#', roots: '|', seedlings: ',', nest: 'w' };
-const characters = { drain: 'o', carcass: '%', corpse: '%', bridge: 'H' };
+const characters = { drain: 'o', bridge: 'H' };
 const solid = new Set([
   'closet',
   'chest',
@@ -98,9 +98,20 @@ export function fixtureBlocks(f) {
   return f && solid.has(f.kind);
 }
 
+export function corpseName(f) {
+  const corpse = TEXT.thing.corpse;
+  if (f.species === 1 || f.goldenKey || !f.name || f.name === 'golden toad' || f.name === corpse) return corpse;
+  return f.name + ' ' + corpse;
+}
+
 function featureMark(f, g) {
   const name = f.kind === 'ceiling' ? 'hole above' : nameOf(f),
     it = f.item;
+  if (f.kind === 'corpse' || f.kind === 'carcass') {
+    const label = corpseName(f);
+    return { name: label, base: 'corpse', color: label === TEXT.thing.corpse ? null : f.color };
+  }
+  if (f.kind === 'lordRemains') return markGlyph('remains of ' + name.toLowerCase(), name[0], f.color);
   if (f.hatch?.shut)
     return markGlyph(f.kind === 'ceiling' ? 'hatch above, shut' : 'hatch, shut', '=', 'white');
   if (f.kind === 'plant' && ['glowing grass', 'purplish grass'].includes(f.name))

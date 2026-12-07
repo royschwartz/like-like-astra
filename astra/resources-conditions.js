@@ -104,7 +104,7 @@ export function filtersAir(g) {
   if (mask?.name === 'gas mask' && (mask.filter ?? 200) > 0) return true;
   return ['cloth mask', 'gas mask'].includes(mask?.name) && g.turn % 2 === 1;
 }
-const stillEfforts = new Set(['wait', 'rest', 'read', 'study', 'eat', 'sleep', 'tend', 'speak', 'magic']);
+const stillEfforts = new Set(['wait', 'rest', 'observe', 'read', 'study', 'eat', 'sleep', 'tend', 'speak', 'magic']);
 export const keepsStill = (effort) => stillEfforts.has(effort);
 // A vented jar lets a specimen be heard wherever it is carried. A wild
 // colony sings from its own patch of grass, even before it has been found.
@@ -132,7 +132,7 @@ export function cicadaSong(g) {
 export function mustDance(g, effort, quiet = false) {
   return (
     !!g.illnesses?.dance &&
-    (quiet || keepsStill(effort) || effort === 'observe') &&
+    (quiet || keepsStill(effort)) &&
     g.hp > 0 &&
     !g.collapse &&
     !['held', 'still', 'swallowed', 'asleep'].some((name) => g.effects[name]) &&

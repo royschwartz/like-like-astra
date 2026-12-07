@@ -28,3 +28,15 @@ Run `node --test test/*.test.mjs` for the simulation and interface tests. For th
 The authored rooms and routes are in [world-levels.js](astra/world-levels.js), the animal placements in [life-population.js](astra/life-population.js), and the supplies in [resources-deal.js](astra/resources-deal.js).
 
 Astra grew from commit `dfded01` of [LIKE LIKE](https://github.com/royschwartz/like-like). The two games have their own repositories and Pages sites. The original esoteric drawings, type, opening and phone controls are shared history.
+
+## Preview the Pages release
+
+GitHub Pages serves the game built from `main`. To preview the same artifact from a local checkout, use Node, Git and tar. The output directory must be empty, and the checkout must contain commit `9052631`.
+
+```sh
+site_dir=$(mktemp -d)
+node tools/package-pages.mjs "$site_dir"
+python3 -m http.server 5173 --directory "$site_dir"
+```
+
+Open `http://localhost:5173/`. The current game loads from `releases/<sha256>/`. The original V9 asset URLs continue to serve their published bytes so an interrupted upgrade can reopen a saved game. Edit `astra/`, `src/`, `esoteric/`, `style.css` and `index.html` in the checkout. The packager generates the deployment files.

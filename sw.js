@@ -1,9 +1,10 @@
-// Fetch fresh files online. Keep the last complete game for an offline reload.
+// Check the entry page online. Keep each edition's files and its last complete offline page.
 const scope = self.registration.scope;
 const root = new URL(scope);
 const cacheName = 'like-like-astra:' + root.pathname;
 const inScope = (url) => url.origin === root.origin && url.pathname.startsWith(root.pathname);
 const shell = (url) => url.pathname === root.pathname || url.pathname === root.pathname + 'index.html';
+const dungeonArt = (url) => /\/astra\/art\/[^/]+\.png$/.test(url.pathname);
 let latestPage;
 
 self.addEventListener('install', (event) => event.waitUntil(self.skipWaiting()));
@@ -31,7 +32,9 @@ async function rememberFiles(cache, urls, online = false) {
   const checks = await Promise.allSettled(
     [...new Set(urls)].map(async (url) => {
       if (await cache.match(url).catch(() => null)) return true;
-      const response = await fetch(url, { cache: 'force-cache' });
+      // A missing published picture can have a cacheable 404. Validate it
+      // against the server until we have stored the actual image.
+      const response = await fetch(url, { cache: dungeonArt(new URL(url)) ? 'no-cache' : 'force-cache' });
       if (!response.ok) return false;
       // A full device may still open the online copy. Publishing a new
       // offline entry requires every write to have succeeded.
@@ -70,11 +73,25 @@ self.addEventListener('fetch', (event) => {
   const url = new URL(request.url);
   if (request.method !== 'GET' || request.headers.has('range') || !inScope(url)) return;
   const key = url.href;
-  const network = fetch(new Request(request, { cache: 'no-cache' }));
   if (shell(url)) {
-    event.respondWith(servePage(network));
+    event.respondWith(servePage(fetch(new Request(request, { cache: 'no-cache' }))));
     return;
   }
+  // A static host ignores query parameters when selecting files. The original
+  // paths serve the last legacy edition. New editions have their own directories.
+  const relative = url.pathname.slice(root.pathname.length);
+  if (url.searchParams.has('v') || /^releases\/[0-9a-f]{64}\//.test(relative)) {
+    event.respondWith((async () => {
+      const cache = await caches.open(cacheName).catch(() => null);
+      const found = await cache?.match(key).catch(() => null);
+      if (found) return found;
+      const response = await fetch(request, dungeonArt(url) ? { cache: 'no-cache' } : undefined);
+      if (response.ok && cache) await cache.put(key, response.clone()).catch(() => {});
+      return response;
+    })());
+    return;
+  }
+  const network = fetch(new Request(request, { cache: 'no-cache' }));
   event.waitUntil(
     network
       .then((response) => {
@@ -118,19 +135,22 @@ self.addEventListener('message', (event) => {
       const expected = requiredFiles(await page.clone().text());
       if (!expected.length || !expected.every((url) => urls.has(url))) return;
       const cache = await caches.open(cacheName);
-      // On the very first visit the browser can already play with its fallback
-      // font. A cancelled font preload must not strand the whole game offline.
-      // For an upgrade, keep the previous edition until every asset is ready.
+      // A first-time player can resume with the fallback font and without a
+      // distant lord's picture. Still warm those files, and retry missing ones
+      // on the next launch. An upgrade waits for every asset as before.
       const firstVisit = !(await cache.match(scope));
-      const fonts = firstVisit ? [...urls].filter(url => /\.woff2?$/.test(new URL(url).pathname)) : [];
-      for (const font of fonts) urls.delete(font);
-      const typefaces = rememberFiles(cache, fonts);
+      const optional = firstVisit ? [...urls].filter(address => {
+        const url = new URL(address);
+        return /\.woff2?$/.test(url.pathname) || dungeonArt(url);
+      }) : [];
+      for (const url of optional) urls.delete(url);
+      const artworkAndFonts = rememberFiles(cache, optional);
       const ready = await rememberFiles(cache, [...urls]);
       if (ready && candidate === latestPage) {
         await cache.put(scope, page);
         event.ports[0]?.postMessage('ready');
       }
-      await typefaces;
+      await artworkAndFonts;
     })().catch(() => {}),
   );
 });

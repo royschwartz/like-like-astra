@@ -1,13 +1,14 @@
 import { expect, test } from '@playwright/test';
+import { openJourneySetup } from './controls.js';
 
 // Save a naturally bitten player in the same IndexedDB the phone loads, then
 // use real input and reload between two forced footsteps.
 test('reloading the dance preserves the next square and its cure counter', async ({ page }) => {
-  await page.goto('/astra/game.js');
-  const route = await page.evaluate(async () => {
-    const { act, newGame, view } = await import('/astra/game.js');
-    const { openSave } = await import('/astra/save.js');
-    const { journeyAction, journeyTokens } = await import('/test/fixtures/astra-journeys.js');
+  const recording = await openJourneySetup(page);
+  const route = await page.evaluate(async (recording) => {
+    const { act, newGame, view } = await import('./astra/game.js');
+    const { openSave } = await import('./astra/save.js');
+    const { journeyAction, journeyTokens } = await import(recording);
     const game = newGame({ seed: 7 });
     for (const t of journeyTokens(27)) {
       act(game, journeyAction(t, t.startsWith('[') ? view(game).event : null));
@@ -25,7 +26,7 @@ test('reloading the dance preserves the next square and its cure counter', async
       expected.push(record());
     }
     return expected;
-  });
+  }, recording);
   await page.goto('/');
   const state = () =>
     page.evaluate(() => {

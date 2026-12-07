@@ -11,6 +11,8 @@ import {
   fromContainer,
   intoContainer,
   itemName,
+  itemLocation,
+  vesselLocation,
   readyActions,
 } from './resources-carry.js';
 import {
@@ -23,9 +25,8 @@ import {
   squeeze,
 } from './resources.js';
 
-const location = (it) => TEXT.menu.at[it.slot] ?? (it.slot === 'strap' ? 'on a strap' : '');
 const state = (it) =>
-  [location(it), brokenWord(it), it.kind === 'light' && it.lit ? 'lit' : ''].filter(Boolean).join(', ');
+  [itemLocation(it), brokenWord(it), it.kind === 'light' && it.lit ? 'lit' : ''].filter(Boolean).join(', ');
 export function gainedItem(g, key) {
   if (!key) return null;
   const contains = (it, matches) =>
@@ -94,7 +95,7 @@ export function inventoryPage(g, p, to, back) {
   }
   const it = p.item;
   if (!it || !g.items.includes(it)) return { title: TEXT.button.inventory, lines: [], options: [] };
-  const lines = location(it) ? [{ text: location(it), bracket: true }] : [];
+  const lines = itemLocation(it) ? [{ text: itemLocation(it), bracket: true }] : [];
   lines.push(...describeItem(g, it));
   const options = [];
   if (it.name === 'stained shirt') {
@@ -194,13 +195,7 @@ export function squeezerPage(g, p, to) {
     title: 'spout',
     lines: [itemName(input) + ' · ' + (p.gas ? 'gas' : 'liquid')],
     options: [
-      ...vessels.map((v) =>
-        entry(
-          v,
-          { run: run(v) },
-          [location(v), v.doses?.map((d) => d.color).join(' + ')].filter(Boolean).join(', '),
-        ),
-      ),
+      ...vessels.map((v) => entry(v, { run: run(v) }, vesselLocation(v))),
       { label: p.gas ? 'into the room' : 'onto the floor', run: run(null) },
     ],
   };

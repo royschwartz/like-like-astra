@@ -60,21 +60,38 @@ if (esoteric && document.fonts) await document.fonts.load('1em "Crooked Hand"').
 const page = document.documentElement;
 const fullscreenEl = () => document.fullscreenElement ?? document.webkitFullscreenElement ?? null;
 const canFullscreen = esoteric && !!(document.fullscreenEnabled || document.webkitFullscreenEnabled);
+
+// A failed download or read is different from a browser with storage disabled.
+// Stop here so a returning player is never shown a new life in place of their save.
+function showLoadError(error) {
+  const event = document.getElementById('event');
+  event.hidden = false;
+  document.getElementById('screen').dataset.screen = 'event';
+  document.getElementById('event-lines').textContent = 'your game could not be loaded';
+  document.getElementById('btn-event-sys').hidden = true;
+  const retry = document.createElement('button');
+  retry.type = 'button';
+  retry.className = 'link';
+  retry.textContent = 'try again';
+  retry.addEventListener('click', () => location.reload());
+  document.getElementById('event-links').replaceChildren(retry);
+  retry.focus({ preventScroll: true });
+  throw error;
+}
+
 // Explicit seed links start a reproducible run. Ordinary launches resume Astra.
 let saveStore = null;
 if (astra && !new URLSearchParams(location.search).has('seed')) {
   let journal, durable;
   try { journal = window.sessionStorage; } catch {}
   try { durable = window.localStorage; } catch {}
+  const { openSave } = await import('../astra/save.js').catch(showLoadError);
   try {
-    const { openSave } = await import('../astra/save.js');
     saveStore = await openSave(window.indexedDB, journal, () => location.reload(), durable);
   } catch {}
 }
 let previous = null;
-if (saveStore) {
-  try { previous = await saveStore.load(canFullscreen); } catch { saveStore = null; }
-}
+if (saveStore) previous = await saveStore.load(canFullscreen).catch(showLoadError);
 if (previous) {
   // Display settings belong to the player across runs, including older saved worlds.
   const { menuSettings } = await import('../astra/menu.js');
@@ -95,7 +112,7 @@ const pixels = esoteric ? await import('../esoteric/pixels.js') : null;
 const astraMap = astra ? await import('../astra/map.js') : null;
 const cellPainter = astraMap?.paintAstra ?? edition?.paintEsoteric;
 const renderer = createRenderer(document, { cellPainter, moreMark: more?.moreMark, dots: more?.threeDots, size, stairs: stairs?.createStairs, pixels: pixels?.pixelMask });
-renderer.draw(currentView);
+renderer.draw(currentView, [], game.page);
 const timing = renderer.timing;
 
 let stepTimer = null; // the next step of a fast move
@@ -117,7 +134,7 @@ function run(action) {
     saveStore.write(game, savedInput);
   }
   currentView = view(game);
-  renderer.draw(currentView, events);
+  renderer.draw(currentView, events, game.page);
   if (navigating) renderer.revealCursor();
   nextStep(currentView, events);
   return events;
@@ -181,7 +198,7 @@ function stop() {
   const events = act(game, action) || [];
   saveStore?.write(game, action);
   currentView = view(game);
-  renderer.draw(currentView, events);
+  renderer.draw(currentView, events, game.page);
 }
 
 // Can (x, y) be looked at? Its look event (with the way there), or null. Looking is free

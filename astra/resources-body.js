@@ -12,6 +12,7 @@ import {
 import { visibleHostile } from './perception.js';
 import { here, resettle } from './resources-carry.js';
 import { normalizeItem } from './resources-catalog.js';
+import { usesLegacyRules } from './save-legacy.js';
 
 export function initBody(g) {
   g.items = (g.items ?? []).map(normalizeItem);
@@ -339,7 +340,8 @@ export function tickPhysiology(g, effort = 'wait') {
   conditionsTurn(g, effort);
   const weak = weakness(g),
     cap = Math.max(0, Math.floor((8 - weak) / (status(g, 'dependent') ? 2 : 1)));
-  const still = !g.illnesses.dance && keepsStill(effort);
+  const still = !g.illnesses.dance && keepsStill(effort) &&
+    !(effort === 'observe' && usesLegacyRules(g));
   let spent = 0;
   if ((effort === 'move' || effort === 'hardStep' || effort === 'attack') && status(g, 'dead face')) {
     delete g.effects['dead face'];

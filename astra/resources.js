@@ -15,6 +15,7 @@ import {
   removeItem,
   resettle,
   takeItem,
+  vesselLocation,
   wornOrTake,
   weaponInHand,
 } from './resources-carry.js';
@@ -690,7 +691,7 @@ function vesselActions(g, it) {
             return 1;
           }),
         );
-      for (const v of g.items.filter(
+      const destinations = g.items.filter(
         (i) =>
           i !== it &&
           i.kind === 'vessel' &&
@@ -699,13 +700,18 @@ function vesselActions(g, it) {
           !i.specimen &&
           !i.gas &&
           i.doses.length < i.capacity,
-      ))
-        a.push(
-          action('pour into ' + v.name, () => {
+      );
+      for (const v of destinations) {
+        a.push({
+          label: 'pour into ' + v.name,
+          ...(v.gainKey && { itemKey: v.gainKey }),
+          ...(destinations.some((other) => other !== v && other.name === v.name) && { place: vesselLocation(v) }),
+          run() {
             addDose(v, it.doses.shift());
             return 1;
-          }),
-        );
+          },
+        });
+      }
       for (const e of nearby)
         a.push(
           action('pour on ' + e.name, () => {

@@ -1,8 +1,18 @@
 import { expect } from '@playwright/test';
+import { readFile } from 'node:fs/promises';
 
 const map = page => page.locator('#map');
 export const event = page => page.locator('#event');
 export const tile = (page, label) => map(page).locator('[data-cell]').and(page.getByLabel(label, { exact: true })).first();
+
+// Use the running edition's import map even when older assets are still available
+// at their original URLs. Supply the test-only recording from the test checkout.
+export async function openJourneySetup(page) {
+  await page.goto('./?seed=27');
+  await page.waitForFunction(() => !!window.__likelike);
+  const recording = await readFile(new URL('../fixtures/astra-journeys.js', import.meta.url));
+  return 'data:text/javascript;base64,' + recording.toString('base64');
+}
 
 export async function choose(page, label) {
   const choice = event(page).getByRole('button', { name: new RegExp('^' + RegExp.escape(label) + '(?: \\[.*\\])?$') });

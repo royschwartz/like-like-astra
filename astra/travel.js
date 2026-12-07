@@ -9,19 +9,25 @@ import { affect } from './resources-body.js';
 import { takeItem, wound, status } from './resources.js';
 import { openBlastHole, environmentAt, hasGoldenKey } from './world.js';
 import { soundAt } from './world-environment.js';
+import { usesLegacyRules } from './save-legacy.js';
 
 export const roomOf = (g) => g.dungeon.levels[g.depth].rooms[g.room];
 export const at = (p, q) => p && q && p.x === q.x && p.y === q.y;
 export const near = (p, q) => Math.max(Math.abs(p.x - q.x), Math.abs(p.y - q.y)) <= 1;
 export function featureAt(room, p) {
   const here = room.features.filter((f) => at(f, p));
+  let surface = here.find((f) => f.kind !== 'ceiling');
+  if (surface?.kind === 'plant' || surface?.kind === 'fungus') {
+    const body = here.find((f) => ['carcass', 'corpse', 'lordRemains'].includes(f.kind));
+    if (body) surface = body;
+  }
   return (
     here.find(fixtureBlocks) ??
     here.find((f) => f.kind === 'bridge') ??
     here.find((f) => f.kind === 'hole') ??
     here.find((f) => f.kind === 'stairsUp' || f.kind === 'stairsDown') ??
     here.find((f) => f.kind === 'item') ??
-    here.find((f) => f.kind !== 'ceiling') ??
+    surface ??
     here[0]
   );
 }
@@ -111,7 +117,8 @@ function takeFixedGear(g, gear, detach) {
     effort: 'work',
     effortTurns: ladder ? 2 : 1,
     complete() {
-      if (takeItem(g, gear)) detach();
+      const pullUp = gear.kind === 'rope' && !usesLegacyRules(g);
+      if (takeItem(g, gear, pullUp ? () => TEXT.log.pullUp : TEXT.log.take)) detach();
       else g.logLine(TEXT.log.handsFull);
     },
   };
@@ -483,6 +490,8 @@ export function travelActions(g, target) {
                 g.items.splice(g.items.indexOf(gear), 1);
                 delete gear.slot;
                 f.gear = other.gear = gear;
+                // An extra entry in older pending runs would shift later item links.
+                if (below && gear.kind === 'rope' && !usesLegacyRules(g)) g.logLine(TEXT.log.tiedAtHole);
               },
             };
           },

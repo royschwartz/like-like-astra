@@ -75,6 +75,19 @@ async function square(page, x, y) {
   await page.locator('#map [data-cell="' + (y * 7 + x) + '"]').tap();
   await settle(page);
 }
+async function followTrail(page, x, y) {
+  const before = await position(page);
+  await square(page, x, y);
+  const after = await position(page);
+  if (after.page || after.turn !== before.turn || !after.log.at(-1)?.endsWith(' blocks the way')) return;
+  // A tap beyond a creature stops at it without advancing the clock. Startle
+  // a sleeper or a shy animal, then give it a turn to leave the passage.
+  await page.locator('#btn-act').tap();
+  await settle(page);
+  if (await choose(page, 'shout')) return;
+  await choose(page, 'back');
+  await page.locator('#btn-wait').tap();
+}
 function button(page, label) {
   const name = new RegExp('^' + RegExp.escape(label) + '(?: \\[.*\\])?$');
   return page.locator('#event').getByRole('button', { name });
@@ -125,7 +138,7 @@ async function reachRoom(page, depth, goal) {
     if (depth !== 11) await rest(page);
     const next = nextPassage(depth, st.room, goal, skipped);
     expect(next, 'route from ' + st.room + ' to ' + goal).toBeTruthy();
-    await square(page, ...next.point);
+    await followTrail(page, ...next.point);
     const after = await position(page),
       key = [after.room, after.x, after.y].join();
     stopped = key === standing ? stopped + 1 : 0;
@@ -153,7 +166,7 @@ async function descend(page, depth, x, y, choice) {
       if ((await position(page)).page) await choose(page, 'back');
     }
     if (depth !== 11) await rest(page, choice?.includes('wheel') ? 3 : 2);
-    await square(page, x, y);
+    await followTrail(page, x, y);
   }
   throw Error('could not descend · ' + JSON.stringify(await position(page)));
 }

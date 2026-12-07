@@ -3,6 +3,7 @@ import test from 'node:test';
 import { act, newGame, view } from '../astra/game.js';
 import { newItem } from '../astra/resources-catalog.js';
 import { journalInput, replayInput } from '../astra/save.js';
+import { TEXT } from '../src/text.js';
 
 function kit(name, props = {}, supplies = []) {
   const g = newGame({ seed: 21, opening: false });
@@ -13,6 +14,44 @@ function kit(name, props = {}, supplies = []) {
   return { g, held };
 }
 const oil = () => newItem('lamp oil', { slot: 'pocket', uses: 1 });
+
+test('a queued rope tie preserves the keys of later pickups in the original client', () => {
+  const feature = (x, y) => ['feature', 0, 0, x, y, null, null, null, null, null, null];
+  const inv = ['inventory', 0, 0, null, null, null, null, null, null, null, null];
+  const choose = (index, page, label, kind, details = {}) => ({
+    type: 'choose', index, paced: true, choice: { page, label, kind, ordinal: 0, count: 1, ...details },
+  });
+  // Recorded from V9: tie the rope, walk to the chest, take its dagger, then select that exact item.
+  const journal = [
+    choose(0, feature(3, 4), 'secure the rope and let it down', 'action', { color: 'deep-blue' }),
+    choose(3, feature(3, 4), 'back', 'back'),
+    { type: 'travel', x: 5, y: 2 }, { type: 'continue' },
+    choose(0, feature(5, 2), 'dagger', 'item'),
+    choose(3, feature(5, 2), 'back', 'back'),
+    { type: 'travel', x: 4, y: 2 },
+    choose(0, inv, 'dagger', 'item', { place: 'in hand', key: 'item-2' }),
+  ];
+  for (const format of [undefined, 1, 2]) {
+    const g = newGame({ seed: 382, opening: false });
+    act(g, { type: 'travel', x: 3, y: 1 });
+    while (g.going) act(g, { type: 'continue' });
+    const rope = view(g).event.options.findIndex(row => row.label === 'rope');
+    act(g, { type: 'choose', index: rope });
+    act(g, { type: 'back' });
+    act(g, { type: 'travel', x: 3, y: 4 });
+    while (g.going) act(g, { type: 'continue' });
+    for (const { choice, ...input } of journal) {
+      const event = g.page && view(g).event;
+      const recorded = format === undefined || !choice ? input :
+        format === 1 ? { ...input, choice } : journalInput(g, input, event);
+      assert.ok(replayInput(g, recorded, format));
+    }
+    const dagger = g.items.find(item => item.name === 'dagger');
+    assert.equal(g.page.item, dagger);
+    assert.equal(dagger.gainKey, format === 2 ? 'item-3' : 'item-2');
+    assert.equal(g.log.some(line => line.text === TEXT.log.tiedAtHole), format === 2);
+  }
+});
 
 test('V8 throw, drop and Back keep their meaning across the four possible new light menus', () => {
   for (const [name, props, supplies, old] of [
@@ -129,3 +168,69 @@ test('two loose vials without item keys can be distinguished by their visible do
   assert.ok(replayInput(g, selection, 1));
   assert.equal(g.page.item, white);
 });
+
+function twoJarKit() {
+  const light = { color: 'light green', weight: 1, source: 'glowing grass' };
+  const pocket = newItem('jar', { slot: 'pocket', gainKey: 'first-jar', doses: [{ ...light }] });
+  const pack = newItem('jar', { slot: 'pack', gainKey: 'second-jar', doses: [] });
+  const { g, held } = kit('bottle', { gainKey: 'bottle', doses: [{ ...light }] }, [pocket, pack]);
+  return { g, held, pocket, pack };
+}
+const pourRows = g => view(g).event.options.filter(row => row.label === 'pour into jar');
+
+test('pour choices identify the destination by place and contents, and follow that jar after reordering', () => {
+  const { g, held, pocket, pack } = twoJarKit();
+  assert.deepEqual(pourRows(g).map(row => row.place), ['in pocket, light green', 'in pack']);
+  const event = view(g).event;
+  const index = event.options.findIndex(row => row.itemKey === pack.gainKey);
+  const choice = journalInput(g, { type: 'choose', index }, event);
+  assert.equal(choice.choice.key, pack.gainKey);
+  g.items.reverse();
+  assert.ok(replayInput(g, choice, 2));
+  assert.equal(held.doses.length, 0);
+  assert.equal(pack.doses.length, 1);
+  assert.equal(pocket.doses.length, 1);
+});
+
+test('a single eligible pour destination keeps the original words and still guards its identity', () => {
+  const { g, held, pocket, pack } = twoJarKit();
+  pocket.doses.push({ ...pocket.doses[0] });
+  assert.equal(pourRows(g).length, 1);
+  assert.equal(pourRows(g)[0].place, undefined);
+  const event = view(g).event;
+  const index = event.options.findIndex(row => row.itemKey === pack.gainKey);
+  const choice = journalInput(g, { type: 'choose', index }, event);
+  g.items.splice(g.items.indexOf(pack), 1, newItem('jar', { slot: 'pack', gainKey: 'replacement' }));
+  assert.equal(replayInput(g, choice, 2), false);
+  assert.equal(held.doses.length, 1);
+});
+
+for (const [version, format] of [['V9', 1], ['V10', 2]]) {
+  test(version + ' unnamed pour targets replay only with the same original rows and ordinal', () => {
+    for (const action of ['context', 'choose']) {
+      for (const change of ['none', 'one jar filled', 'row moved']) {
+        const { g, held, pocket, pack } = twoJarKit();
+        const event = view(g).event;
+        const index = event.options.findIndex(row => row.itemKey === pack.gainKey);
+        // These versions rendered both jar choices as plain actions, without an item key or brackets.
+        for (const row of event.options.filter(row => row.label === 'pour into jar')) {
+          delete row.place;
+          delete row.itemKey;
+        }
+        g.page.cursor = index;
+        const input = action === 'context' ? { type: 'context' } : { type: 'choose', index };
+        const pending = journalInput(g, input, event);
+        assert.equal(pending.choice.count, 2);
+        assert.equal(pending.choice.ordinal, 1);
+        if (change === 'one jar filled') pocket.doses.push({ ...pocket.doses[0] });
+        if (change === 'row moved') {
+          g.items.splice(g.items.indexOf(pack), 0, newItem('flask', { slot: 'pack' }));
+        }
+        const accepted = change === 'none';
+        assert.equal(replayInput(g, pending, format), accepted, action + ' ' + change);
+        assert.equal(pack.doses.length, Number(accepted));
+        assert.equal(held.doses.length, Number(!accepted));
+      }
+    }
+  });
+}

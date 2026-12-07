@@ -6,6 +6,7 @@ import { mapCells, obstacles, paintAstra, rememberRoom } from '../astra/map.js';
 import { featureAt, restoreStairLanding, roomOf, travelActions } from '../astra/travel.js';
 import { newItem } from '../astra/resources-catalog.js';
 import { storeCarried } from '../astra/resources-carry.js';
+import { TEXT } from '../src/text.js';
 import {
   holeMask,
   ropeHoleMask,
@@ -69,13 +70,17 @@ test('carrying the rope down leaves it in hand, securing it permits the return c
   assert.equal(carried.depth, 1);
   assert.equal(carried.hp, 10);
   assert.equal(carried.items.find((i) => i.kind === 'rope').uses, 7);
+  assert.ok(!carried.log.some(line => line.text === TEXT.log.tiedAtHole));
   assert.ok(!travelActions(carried).some((a) => a.label === 'climb up'));
 
   const g = start();
   getRope(g);
+  const rope = g.items.find(item => item.kind === 'rope');
   tap(g, entry);
   choose(g, 'secure the rope and let it down');
   assert.equal(g.page?.id, 'feature');
+  assert.equal(g.log.at(-1).text, TEXT.log.tiedAtHole);
+  assert.ok(!g.log.at(-1).item);
   const tied = view(g).event.options;
   assert.equal(tied[0].label, 'rope');
   assert.equal(tied[0].kind, 'item');
@@ -97,6 +102,12 @@ test('carrying the rope down leaves it in hand, securing it permits the return c
   assert.equal(g.page?.id, 'feature');
   assert.equal(g.items.find((i) => i.kind === 'rope').uses, 6);
   assert.ok(view(g).event.options.some((o) => o.label === 'secure the rope and let it down'));
+  const recovered = view(g).log.at(-1);
+  assert.equal(recovered.text, TEXT.log.pullUp);
+  assert.deepEqual(recovered.link, { key: rope.gainKey, name: 'rope', held: true });
+  act(g, { type: 'back' });
+  act(g, { type: 'gained', key: recovered.link.key });
+  assert.equal(g.page.item, rope);
 });
 
 test('an open hole, a ladder across it and a chest over it use different maps for movement and sight', () => {
@@ -214,7 +225,7 @@ test('with full hands a rope or ladder stays fixed, with a refusal before any ti
     const before = [g.turn, g.energy];
     choose(g, setup === 'bridge' ? 'take up ladder' : gear.name);
     assert.deepEqual([g.turn, g.energy], before);
-    assert.match(g.log.at(-1).text, /your hands are full/);
+    assert.equal(g.log.at(-1).text, TEXT.log.handsFull);
     if (setup === 'bridge') assert.ok(upper.features.some((f) => f.kind === 'bridge' && f.gear === gear));
     else {
       assert.equal(hole.gear, gear);
@@ -222,6 +233,14 @@ test('with full hands a rope or ladder stays fixed, with a refusal before any ti
       assert.equal(g.page.id, 'feature');
       assert.ok(view(g).event.options.some((o) => o.label === 'climb down'));
     }
+    act(g, { type: 'back' });
+    act(g, { type: 'menu', id: 'inv' });
+    choose(g, 'wooden spear');
+    choose(g, 'drop');
+    tap(g, { x: 3, y: 3 });
+    choose(g, setup === 'bridge' ? 'take up ladder' : gear.name);
+    assert.equal(g.log.at(-1).text, setup === 'rope' ? TEXT.log.pullUp : TEXT.log.take(gear.name));
+    assert.ok(g.items.includes(gear));
   }
 });
 
