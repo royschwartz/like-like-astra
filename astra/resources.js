@@ -182,8 +182,16 @@ function getItemActions(g, at, it, remove, position) {
     choice.ground = { x: at.x, y: at.y, key: actionItemKey(g, it), label: choice.label };
   return choices;
 }
+function helpingFrom(stock) {
+  return {
+    ...materials[stock.name],
+    meals: stock.meals,
+    weight: stock.weight,
+    ...(stock.edible === false && { edible: false }),
+  };
+}
 function materialAt(g, s) {
-  const m = { ...materials[s.name], meals: s.meals, weight: s.weight };
+  const m = helpingFrom(s);
   if (!takeItem(g, m)) {
     g.logLine?.('hands full');
     return 0;
@@ -193,7 +201,7 @@ function materialAt(g, s) {
 }
 function sweepNet(g, net, stock) {
   if (chance(g.bodyRng, 0.6)) {
-    const caught = { ...materials[stock.name], meals: stock.meals, weight: stock.weight };
+    const caught = helpingFrom(stock);
     if (stock.count === stock.capacity && stock.regrow) stock.growAt = (here(g).localTurn ?? 0) + stock.regrow;
     stock.count--;
     stock.found = true;

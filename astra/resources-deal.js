@@ -1,6 +1,8 @@
 import { goods, newItem, normalizeItem, wasPocketSupply } from './resources-catalog.js';
 import { materials } from './resources-matter.js';
-import { usesPreFormat15Rules } from './save-legacy.js';
+import { DEEP_FORAGE_SITES } from './forage-deep.js';
+import { EARLY_FORAGE_SITES } from './forage-sites.js';
+import { usesPreFormat15Rules, usesPreFormat18Rules } from './save-legacy.js';
 import { book } from './resources-magic.js';
 
 // Supplies lie on particular routes. The lockers by water, the workbenches and the beds are
@@ -266,9 +268,14 @@ export function populateResources(g, rulesFrom = g) {
   }
   for (const [d, id, x, y, name] of WEAPONS)
     g.dungeon.levels[d].rooms[id].features.push({ kind: 'item', name, x, y, item: newItem(name) });
-  for (const [d, id, x, y, name, count] of STOCKS) {
+  // A settled run retains every depleted patch. Only a fresh dungeon gets this deal.
+  const olderDeal = usesPreFormat18Rules(rulesFrom);
+  const sites = olderDeal ? STOCKS : [...STOCKS, ...EARLY_FORAGE_SITES, ...DEEP_FORAGE_SITES];
+  for (const [d, id, x, y, material, count, ground] of sites) {
+    const name = !olderDeal && d === 12 && material === 'tree worms' ? 'lovers' : material;
     const room = g.dungeon.levels[d].rooms[id],
       m = materials[name];
+    if (ground) room.tiles[y * 7 + x] = ground;
     const stock = {
       ...m,
       x,
@@ -279,6 +286,10 @@ export function populateResources(g, rulesFrom = g) {
       regrow: m.kind === 'stone' ? 0 : d > 7 ? 600 : 150,
       growAt: 150,
     };
+    if (d >= 11 && !olderDeal) {
+      stock.meals = 0;
+      stock.edible = false;
+    }
     if (d > 7 && m.kind !== 'stone') stock.weight = Math.max(5, stock.weight);
     if (d === 1 && id === 1 && name === 'worms') Object.assign(stock, { regrow: 60, growAt: 60 });
     room.stocks.push(stock);
