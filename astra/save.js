@@ -11,7 +11,7 @@ import { legacyGuideChoices, legacyMapAbility } from './save-guide.js';
 import { withLegacyRules } from './save-legacy.js';
 
 const VERSION = 1;
-const CHOICE_FORMAT = 4;
+const CHOICE_FORMAT = 5;
 const JOURNAL = 'likelike.astra.uncommitted';
 const PENDING = JOURNAL + '.';
 const headOf = (entry) => ({ revision: entry?.revision ?? 0, writer: entry?.writer ?? null });
@@ -33,11 +33,18 @@ function pageId(g) {
 const rowMatches = (a, b) =>
   a.label === b.label && a.kind === b.kind && a.place === b.place && a.color === b.color;
 
+const sameShaft = (a, b) => !!a && a.x === b.x && a.y === b.y && a.kind === b.kind && a.label === b.label;
+
 // Capture the option the player saw, before its callback moves the item or closes its page.
 export function journalInput(g, action, event, abilities) {
   if (action.type === 'travel' && g.aiming) return { ...action, aimed: true };
-  if (!g.page && !g.activity && action.type === 'context' && action.id !== 'sense')
-    return { ...action, shortcut: (abilities ?? view(g).abilities).find(a => a.place === 0)?.id ?? null };
+  if (!g.page && !g.activity && ['context', 'ability'].includes(action.type) && action.id !== 'sense') {
+    const context = action.type === 'context';
+    const row = (abilities ?? view(g).abilities).find(a => context ? a.place === 0 : a.id === action.id);
+    if (row?.shaft)
+      return { ...action, shortcut: row.id, shaft: { ...row.shaft, depth: g.depth, room: g.room } };
+    if (context) return { ...action, shortcut: row?.id ?? null };
+  }
   if (!event && action.type === 'choose') return { ...action, choice: null };
   if (!event || !['context', 'choose'].includes(action.type)) return action;
   const options = event.options;
@@ -48,12 +55,14 @@ export function journalInput(g, action, event, abilities) {
   return {
     ...action,
     choice: { page: pageId(g), label: row.label, kind: row.kind, place: row.place, color: row.color, key: row.itemKey,
+      ...(row.shaft && { shaft: row.shaft }),
       ordinal: peers.indexOf(row), count: peers.length },
   };
 }
 
 function selectedIndex(g, choice, options, originalIndex) {
   if (!choice || JSON.stringify(choice.page) !== JSON.stringify(pageId(g))) return -1;
+  if (choice.shaft) return options.findIndex(row => sameShaft(row.shaft, choice.shaft));
   if (choice.key) return options.findIndex(row =>
     row.kind === choice.kind && row.label === choice.label && row.itemKey === choice.key);
   // V9 and V10 listed eligible pour destinations in inventory order with only the vessel name.
@@ -84,7 +93,7 @@ function translateCursor(g) {
 // Climbing choices have moved as equipment rules changed. Preserve an existing
 // selection by its action, or select Back when the choice is gone.
 function moveClimbingCursors(g, from, to) {
-  if ((from < 3) === (to < 3) && (from < 4) === (to < 4)) return;
+  if (![3, 4, 5].some(format => (from < format) !== (to < format))) return;
   const active = g.page;
   try {
     for (const page of [...g.stack, active]) {
@@ -95,7 +104,7 @@ function moveClimbingCursors(g, from, to) {
       const { choice } = journalInput(g, { type: 'choose', index }, old);
       const { options } = withLegacyRules(g, to, () => view(g).event);
       const next = selectedIndex(g, choice, options, index);
-      page.cursor = next >= 0 ? next : Math.max(0, options.findIndex(o => o.kind === 'back'));
+      page.cursor = next >= 0 && !options[next].disabled ? next : Math.max(0, options.findIndex(o => o.kind === 'back'));
     }
   } finally {
     g.page = active;
@@ -122,8 +131,11 @@ function replayAction(g, action, format) {
   if (action.type === 'travel' && (action.aimed || (format === undefined && action.paced)) && !g.aiming)
     return false;
   if (format !== undefined && Object.hasOwn(action, 'shortcut')) {
-    if (g.page || (action.shortcut && !view(g).abilities.some(o => o.id === action.shortcut))) return false;
-    action = { ...action, type: 'ability', id: action.shortcut };
+    if (g.page) return false;
+    if (action.shaft && (action.shaft.depth !== g.depth || action.shaft.room !== g.room)) return false;
+    const shortcut = view(g).abilities.find(o => action.shaft ? sameShaft(o.shaft, action.shaft) : o.id === action.shortcut);
+    if (action.shortcut && !shortcut) return false;
+    action = { ...action, type: 'ability', id: shortcut?.id ?? null };
   } else if (format === undefined && !g.page && !g.activity && action.type === 'context' && action.id !== 'sense') {
     const label = legacyMapAbility(g);
     if (label === null) return false;

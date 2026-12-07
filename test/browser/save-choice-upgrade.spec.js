@@ -12,6 +12,8 @@ const firstRelease = 'd87cb2583bc9f6283bf599ef40e042b69120f1e3';
 const v8 = 'f44e6ee5be46e1b583eea7c8f1e498fe758727a9';
 const v10 = '942d8c8e7e66fff0e3c0ae431bbb6d4387c46823';
 const v11 = '2626d157290530597fa1bfb2e2e1a1ff6eba0bca';
+const v12 = '5ecf5c6786fb29d351ec9e79ada0e33dea3354bf';
+const v13 = '378adb000a54d58db64f2a6edcf3afe0f65117c5';
 const types = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.woff2': 'font/woff2', '.png': 'image/png' };
 
 async function oldFile(file, revision) {
@@ -20,10 +22,123 @@ async function oldFile(file, revision) {
     [v8]: process.env.ASTRA_V8_DIR,
     [v10]: process.env.ASTRA_V10_DIR,
     [v11]: process.env.ASTRA_V11_DIR,
+    [v12]: process.env.ASTRA_V12_DIR,
+    [v13]: process.env.ASTRA_V13_DIR,
   }[revision];
   if (directory) return readFile(resolve(directory, file));
   const result = await git('git', ['show', revision + ':' + file], { cwd: root, encoding: 'buffer', maxBuffer: 16 * 1024 * 1024 });
   return result.stdout;
+}
+
+// Two original shafts meet in reach of the D2 workshop. V12 and V13 both
+// showed a single setup in the star and on the HUD, aimed at the ceiling.
+// On the open hatch's own page the same words aimed at the lower shaft.
+async function oldWorkshop(page, revision, surface) {
+  await oldClient(page, revision);
+  await page.goto('/?seed=27');
+  await page.waitForFunction(() => !!window.__likelike);
+  await page.evaluate(async surface => {
+    const { newGame, act, view } = await import('./astra/game.js');
+    const { enter } = await import('./astra/travel.js');
+    const { takeItem, loose } = await import('./astra/resources-carry.js');
+    const { openSave } = await import('./astra/save.js');
+    const g = newGame({ seed: 27, opening: false });
+    const chest = g.dungeon.levels[1].rooms[5].features.find(f => f.kind === 'chest');
+    const index = chest.items.findIndex(it => it.name === 'wooden ladder');
+    if (index < 0) throw Error('Missing the authored ladder');
+    const ladder = chest.items.splice(index, 1)[0];
+    const duplicate = surface === 'second star';
+    enter(g, { depth: 2, room: 5, x: duplicate ? 1 : 2, y: 3 }, false);
+    if (duplicate) loose(g, ladder, 2, 3);
+    else if (!takeItem(g, ladder)) throw Error('Could not take the ladder');
+    const select = label => view(g).event.options.findIndex(o => o.label === label);
+    act(g, { type: 'travel', x: 2, y: 4 });
+    act(g, { type: 'choose', index: select('open hatch') });
+    if (g.page) act(g, { type: 'back' });
+    // Taking the ladder after "jump down" and "shut hatch" filled the HUD
+    // leaves its two identically named setup choices unpinned in the old star.
+    if (duplicate) act(g, { type: 'travel', x: 2, y: 3 });
+    if (surface === 'star' || duplicate) act(g, { type: 'menu', id: 'act' });
+    if (surface === 'hatch') act(g, { type: 'travel', x: 2, y: 4 });
+    if (g.page) {
+      g.page.cursor = select('set up ladder');
+      if (g.page.cursor < 0) throw Error('The old page lacks a ladder setup');
+    }
+    await (await openSave(indexedDB, sessionStorage)).start(g);
+  }, surface);
+  await page.goto('/');
+  await expect(page.getByRole('button', { name: 'set up ladder', exact: true }).first()).toBeVisible();
+}
+
+function workshopLadder(page) {
+  return page.evaluate(() => {
+    const g = window.__likelike.game;
+    const fixtures = g.dungeon.levels[2].rooms[5].features;
+    function shaft(kind) {
+      const f = fixtures.find(f => f.kind === kind);
+      if (!f.gear) return null;
+      const other = g.dungeon.levels[f.to.depth].rooms[f.to.room].features.find(p =>
+        p.x === f.to.x && p.y === f.to.y && p.to?.depth === 2 && p.to.room === 5);
+      return [f.gear.gainKey, f.gear.name, other?.gear === f.gear];
+    }
+    return {
+      at: [g.depth, g.room, g.x, g.y], turn: g.turn, energy: g.energy,
+      hand: g.items.find(i => i.slot === 'hand')?.gainKey ?? null,
+      above: shaft('ceiling'), below: shaft('hole'),
+    };
+  });
+}
+
+for (const [version, revision, surface] of [
+  ['V12', v12, 'HUD'], ['V13', v13, 'star'], ['V13', v13, 'hatch'],
+]) {
+  test(version + ' pending workshop setup through the ' + surface + ' installs the same ladder on the same shaft', async ({ page, context }) => {
+    await oldWorkshop(page, revision, surface);
+    const before = await workshopLadder(page);
+    const holder = await context.newPage();
+    await holdDatabase(holder);
+    await page.getByRole('button', { name: 'set up ladder', exact: true }).tap();
+    const accepted = await workshopLadder(page);
+    const target = surface === 'hatch' ? 'below' : 'above';
+    expect(accepted[target]).toEqual([before.hand, 'wooden ladder', true]);
+    expect(accepted[target === 'above' ? 'below' : 'above']).toBeNull();
+    expect(accepted.hand).toBeNull();
+    expect(accepted.turn).toBeGreaterThan(before.turn);
+    const pending = await pendingJournal(page);
+    expect(pending.choiceFormat).toBe(4);
+    const input = pending.actions.at(-1);
+    expect(input.choice?.label ?? input.id ?? input.shortcut).toBe('set up ladder');
+    await page.close();
+    await holder.evaluate(() => window.releaseGameStore());
+    const resumed = await context.newPage();
+    await resumed.goto('/');
+    await resumed.waitForFunction(() => !!window.__likelike);
+    expect(await workshopLadder(resumed)).toEqual(accepted);
+  });
+}
+
+for (const direction of ['above', 'below']) {
+  test('a V13 workshop star cursor restores its original shaft ' + direction, async ({ page, context }) => {
+    await oldWorkshop(page, v13, direction === 'above' ? 'star' : 'second star');
+    const before = await workshopLadder(page);
+    if (direction === 'below') {
+      await expect(event(page).getByRole('button', { name: 'set up ladder', exact: true })).toHaveCount(2);
+      await page.keyboard.press('ArrowDown');
+    }
+    await page.close();
+    const resumed = await context.newPage();
+    await resumed.goto('/');
+    await expect(event(resumed).getByRole('button', { name: 'set up ladder · below', exact: true })).toBeVisible();
+    const selected = await resumed.evaluate(() => {
+      const { game, view } = window.__likelike;
+      return view(game).event.options[game.page.cursor].label;
+    });
+    expect(selected).toBe('set up ladder · ' + direction);
+    await resumed.keyboard.press('Enter');
+    const after = await workshopLadder(resumed);
+    expect(after[direction]).toEqual([before.hand, 'wooden ladder', true]);
+    expect(after[direction === 'above' ? 'below' : 'above']).toBeNull();
+  });
 }
 
 async function oldClient(page, revision) {

@@ -3,6 +3,7 @@ import test from 'node:test';
 import { act, newGame, view } from '../astra/game.js';
 import { newItem } from '../astra/resources-catalog.js';
 import { journalInput, replayInput } from '../astra/save.js';
+import { enter, roomOf } from '../astra/travel.js';
 import { TEXT } from '../src/text.js';
 
 function kit(name, props = {}, supplies = []) {
@@ -13,6 +14,35 @@ function kit(name, props = {}, supplies = []) {
   replayInput(g, { type: 'choose', index: 0 });
   return { g, held };
 }
+
+test('a new pending ladder setup follows its original shaft when the displayed words change', () => {
+  for (const source of ['star', 'shortcut', 'keyboard shortcut']) {
+    for (const available of [true, false]) {
+      const g = newGame({ seed: 27, opening: false });
+      enter(g, { depth: 2, room: 5, x: 2, y: 3 }, false);
+      const room = roomOf(g);
+      const ceiling = room.features.find(f => f.kind === 'ceiling');
+      const hatch = room.features.find(f => f.kind === 'hole');
+      hatch.hatch.shut = false;
+      const ladder = newItem('wooden ladder', { slot: 'hand', gainKey: 'test ladder' });
+      g.items.push(ladder);
+      if (source === 'star') act(g, { type: 'menu', id: 'act' });
+      const showing = view(g);
+      const label = 'set up ladder · above';
+      const input = source === 'star'
+        ? { type: 'choose', index: showing.event.options.findIndex(o => o.label === label) }
+        : source === 'shortcut' ? { type: 'ability', id: label } : { type: 'context' };
+      const record = journalInput(g, input, showing.event, showing.abilities);
+      assert.equal((record.choice ?? record).shaft.kind, 'ceiling', source);
+      // Only one shaft is now in reach, so its setup no longer has a suffix.
+      Object.assign(g, available ? { x: 4, y: 2 } : { x: 1, y: 4 });
+      assert.equal(replayInput(g, record, 5), available, source);
+      assert.equal(ceiling.gear ?? null, available ? ladder : null);
+      assert.equal(hatch.gear ?? null, null);
+      assert.equal(g.items.includes(ladder), !available);
+    }
+  }
+});
 const oil = () => newItem('lamp oil', { slot: 'pocket', uses: 1 });
 
 test('a queued rope tie preserves the keys of later pickups in the original client', () => {
