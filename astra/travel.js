@@ -9,7 +9,7 @@ import { affect } from './resources-body.js';
 import { climbingWear, isRopeLadder, takeItem, wound, status } from './resources.js';
 import { openBlastHole, environmentAt, hasGoldenKey } from './world.js';
 import { soundAt } from './world-environment.js';
-import { usesLegacyRules, usesOldClimbingRules, usesOldHookRules } from './save-legacy.js';
+import { usesLegacyRules, usesOldClimbingRules, usesOldHookRules, usesOldShaftChoices } from './save-legacy.js';
 
 export const roomOf = (g) => g.dungeon.levels[g.depth].rooms[g.room];
 export const at = (p, q) => p && q && p.x === q.x && p.y === q.y;
@@ -303,11 +303,53 @@ function lookDown(g, f) {
   return { report: { title: 'below', lines: lines.length ? lines : ['dark'] } };
 }
 
+function shaftDirection(g, f) {
+  const vertical = f.y < g.y ? 'north' : f.y > g.y ? 'south' : '';
+  const horizontal = f.x < g.x ? 'west' : f.x > g.x ? 'east' : '';
+  return vertical + horizontal || 'here';
+}
+
+function distinguishShafts(g, options) {
+  const groups = new Map();
+  for (const option of options) {
+    const group = groups.get(option.label);
+    if (group) group.push(option);
+    else groups.set(option.label, [option]);
+  }
+  for (const group of groups.values()) {
+    if (group.length < 2) continue;
+    const sides = group.map(o => o.at.to.depth > g.depth ? 'below' : 'above');
+    const mixed = sides.includes('above') && sides.includes('below');
+    const directions = group.map(o => shaftDirection(g, o.at));
+    const distances = group.map(({ at: f }) => (f.x - g.x) ** 2 + (f.y - g.y) ** 2);
+    const nearest = distances.indexOf(Math.min(...distances));
+    group.forEach((option, i) => {
+      const side = sides[i];
+      const sameSide = sides.filter(s => s === side).length;
+      let place = side;
+      if (sameSide > 1) {
+        let bearing = directions[i];
+        // Two squares of a wide abyss can lie on the same bearing.
+        if (directions.some((d, j) => j !== i && d === bearing && sides[j] === side)) {
+          const steps = Math.max(Math.abs(option.at.x - g.x), Math.abs(option.at.y - g.y));
+          bearing = steps + ' ' + bearing;
+        }
+        place = mixed ? side + ', ' + bearing : bearing;
+      }
+      option.label += ' · ' + place;
+      // Preserve room for another verb in the two HUD places. Every reachable
+      // opening still has its own action in the star.
+      if (i !== nearest) option.starOnly = true;
+    });
+  }
+  return options;
+}
+
 export function travelActions(g, target) {
   const room = roomOf(g);
   const options = [];
   const nearestOpening =
-    !target && room.kind === 'abyss'
+    !target && room.kind === 'abyss' && usesOldShaftChoices(g)
       ? room.features
           .filter((f) => f.abyss && f.kind === 'hole' && near(g, f))
           .sort((a, b) => (a.x - g.x) ** 2 + (a.y - g.y) ** 2 - ((b.x - g.x) ** 2 + (b.y - g.y) ** 2))[0]
@@ -322,7 +364,9 @@ export function travelActions(g, target) {
       continue;
     const below = f.to.depth > g.depth;
     const other = partner(g, f);
-    const add = (label, run, meta = {}) => options.push({ label, at: f, color: 'deep-blue', run, ...meta });
+    const add = (label, run, meta = {}) => options.push({
+      label, at: f, shaft: { x: f.x, y: f.y, kind: f.kind, label }, color: 'deep-blue', run, ...meta,
+    });
     const firstOption = options.length;
     if (f.locked) {
       if (hasGoldenKey(g.items))
@@ -587,7 +631,7 @@ export function travelActions(g, target) {
     }
     offerLook();
   }
-  return options;
+  return target || usesOldShaftChoices(g) ? options : distinguishShafts(g, options);
 }
 
 const bridgeGround = new Set([
