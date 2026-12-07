@@ -1,3 +1,4 @@
+import { survey, surveyReport } from './plan.js';
 import { los } from '../src/fov.js';
 import { canWork } from './resources-conditions.js';
 import { chance } from '../src/rng.js';
@@ -182,7 +183,10 @@ function usesFor(g, s) {
         delete g.effects.cold;
         delete g.effects.wet;
         g.belly = Math.max(0, g.belly - 0.1);
-        for (const item of g.items) delete item.wetUntil;
+        for (const item of g.items) {
+          delete item.wetUntil;
+          delete item.dampUntil;
+        }
       });
     case 'vital force':
       return one(() => {
@@ -406,10 +410,13 @@ function usesFor(g, s) {
     case 'plan of the ground':
       return one(() => {
         affect(g, s, s === 'sense of the living' ? 100 : 300);
-        const report = planFor(g, s);
-        if (s === 'vertical gaze') g.magic.vertical = report;
+        if (s === 'vertical gaze') {
+          g.magic.verticalClouded = false;
+          g.magic.verticalPlan = survey(g, s);
+        } else if (s === 'sense of the living') g.magic.livingClouded = false;
+        else delete g.magic.falseRoom;
         g.magic.planMode = s;
-        g.logLine?.(report[0] ?? s);
+        g.logLine?.(s);
       });
     case 'result of the union': {
       const filled = g.items.filter((i) => i.doses?.length);
@@ -437,32 +444,6 @@ function usesFor(g, s) {
       return one(() => affect(g, s, 50, 3));
   }
   return [];
-}
-function planFor(g, name) {
-  const lines = [];
-  for (const depth of name === 'vertical gaze' ? [g.depth - 1, g.depth + 1] : [g.depth]) {
-    const level = g.dungeon.levels[depth];
-    if (!level) continue;
-    for (const room of Object.values(level.rooms)) {
-      const pos = depth + '·' + (room.id + 1) + ' ';
-      if (name === 'plan of the ground') {
-        const signs = room.features
-          .filter((f) => f.to || ['bed', 'healingMachine', 'squeezer', 'refrigerator'].includes(f.kind))
-          .map((f) => f.name ?? f.kind);
-        lines.push(pos + [room.kind, Object.keys(room.exits).join(' '), ...new Set(signs)].join(' · '));
-      } else
-        for (const e of bodies(g, depth, room.id))
-          lines.push(
-            pos +
-              [
-                e.bane && !e.known ? e.seenAs : e.name,
-                e.state,
-                e.friend ? 'friendly' : e.hostile ? 'hostile' : 'neutral',
-              ].join(' · '),
-          );
-    }
-  }
-  return lines.length ? lines : ['empty'];
 }
 const lengths = [1, 10, 30, 100],
   risks = ['sure', 'slight', 'plain', 'heavy', 'grave'];
@@ -563,6 +544,21 @@ function casting(g, s) {
 }
 function badAct(g, name) {
   switch (name) {
+    case 'vertical gaze':
+      affect(g, name, 300);
+      g.magic.verticalClouded = true;
+      g.magic.verticalPlan = survey(g, name);
+      break;
+    case 'sense of the living':
+      affect(g, name, 100);
+      g.magic.livingClouded = true;
+      break;
+    case 'plan of the ground': {
+      affect(g, name, 300);
+      const rooms = Object.values(g.dungeon.levels[g.depth].rooms);
+      g.magic.falseRoom = rooms[g.turn % rooms.length].id;
+      break;
+    }
     case 'vital force':
       g.energy = 0;
       break;
@@ -780,10 +776,7 @@ export function spellActions(g) {
       list.push({
         label: 'plan · the ' + name,
         run: () => ({
-          report: {
-            title: 'the ' + name,
-            lines: name === 'vertical gaze' ? g.magic.vertical : planFor(g, name),
-          },
+          report: surveyReport(g, name),
         }),
       });
     }

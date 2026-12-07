@@ -2,6 +2,8 @@
 // here come from the actual stocks and items in the rooms.
 import { distance, isWater, living } from './life-space.js';
 import { affect, status } from './resources-body.js';
+import { los } from '../src/fov.js';
+import { lighting, obscured, vision } from './map.js';
 
 function carryToDen(g, e, level, room, go, growing) {
   if (e.carried) {
@@ -53,7 +55,8 @@ function drink(g, e, level, room) {
   if (i < 0 || e.cleansedUntil > level.lifeTurn) return false;
   const p = { x: i % 7, y: Math.floor(i / 7) };
   if (distance(e, p) > 1) return false;
-  for (let n = 0; n < room.tiles.length; n++) if (room.tiles[n] === 'foul water') room.tiles[n] = 'deep water';
+  for (let n = 0; n < room.tiles.length; n++)
+    if (room.tiles[n] === 'foul water') room.tiles[n] = 'deep water';
   e.cleansedUntil = level.lifeTurn + 250;
   e.state = 'cleansing';
   return true;
@@ -124,17 +127,25 @@ export function specialTurn(g, e, level, room, go) {
     e.species === 40 &&
     playerHere &&
     !e.met &&
+    !g.seenDarkDogs?.[e.depth + '/' + e.id] &&
     distance(g, e) <= 3 &&
     !status(g, 'unnoticed') &&
     !status(g, 'mute')
   ) {
-    affect(g, 'mute', 50);
-    e.met = true;
-    e.state = 'watching';
-    return true;
+    const light = lighting(g);
+    const seen = vision(g, light)[e.y * 7 + e.x];
+    if (seen) (g.seenDarkDogs ??= {})[e.depth + '/' + e.id] = true;
+    if (!seen && (!obscured(room) || distance(g, e) <= 1) && los(light.terrain, e.x, e.y, g.x, g.y)) {
+      affect(g, 'mute', 50);
+      e.met = true;
+      e.state = 'watching';
+      return true;
+    }
   }
   if (e.species === 44 && e.hostile && !e.sawReflection) {
-    const shine = room.features.find((f) => f.kind === 'item' && (/shield|lid/.test(f.name) || f.item?.blade));
+    const shine = room.features.find(
+      (f) => f.kind === 'item' && (/shield|lid/.test(f.name) || f.item?.blade),
+    );
     if ((shine && distance(e, shine) <= 1) || isWater(room.tiles[e.y * 7 + e.x])) {
       e.sawReflection = true;
       e.disabled = 10;

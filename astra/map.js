@@ -2,6 +2,7 @@ import { frame, light, litFov } from '../src/fov.js';
 import { CONFIG } from '../src/config.js';
 import { TEXT } from '../src/text.js';
 import { paintEsoteric } from '../esoteric/edition.js';
+import { animalName, recognizeNearby } from './life-watch.js';
 import { entitiesAt } from './life.js';
 import { brokenWord, playerLight, status } from './resources.js';
 import { featureAt, roomOf } from './travel.js';
@@ -56,7 +57,8 @@ const solid = new Set([
   'squeezer',
   'healingMachine',
 ]);
-const hiddenName = (e) => (e.kind === 'lord' && !e.known ? e.seenAs : e.name);
+const hiddenName = (g, e) =>
+  e.kind === 'animal' ? animalName(g, e) : e.kind === 'lord' && !e.known ? e.seenAs : e.name;
 const nameOf = (f) => f.name ?? f.item?.name ?? f.kind.replace(/([A-Z])/g, ' $1').toLowerCase();
 const markArt = (name, art, color) => ({ name, art, color });
 const markGlyph = (name, glyph, color) => ({ name, glyph, color });
@@ -82,6 +84,19 @@ export function fixtureBlocks(f) {
 function featureMark(f, g) {
   const name = f.kind === 'ceiling' ? 'hole above' : nameOf(f),
     it = f.item;
+  if (f.hatch?.shut)
+    return markGlyph(f.kind === 'ceiling' ? 'hatch above, shut' : 'hatch, shut', '=', 'white');
+  if (f.kind === 'plant' && ['glowing grass', 'purplish grass'].includes(f.name))
+    return { name: f.name, base: 'grass', grass: f.name === 'purplish grass' ? 'purple' : 'plain' };
+  if (f.abyss && !f.gear)
+    return {
+      name: f.kind === 'ceiling' ? 'abyss above' : 'abyss',
+      base: f.kind === 'ceiling' ? 'holeAbove' : 'hole',
+    };
+  if (f.abyss && f.kind === 'hole') return { name: 'abyss', base: 'hole' };
+  if (f.way === 'slope') return markGlyph('rubble slope', '/', 'white');
+  if (f.way === 'chimney') return markGlyph('rock chimney', '|', 'white');
+  if (f.way === 'root' && f.kind === 'hole') return { name: 'root, hole', base: 'hole', color: 'deep green' };
   if (f.kind === 'crystal') return markGlyph(f.size + ' crystal', f.size === 'great' ? '✧' : '*', 'white');
   if (f.kind === 'goldenDoor')
     return f.locked
@@ -91,6 +106,7 @@ function featureMark(f, g) {
     return hasCrowns(g)
       ? { name: 'great door, open', base: 'door', color: 'light yellow' }
       : markGlyph('great door, shut', '≡', 'white');
+  if (f.kind === 'ceiling' && f.gear?.kind === 'ladder') return markGlyph(f.gear.name, 'H', 'white');
   if (f.kind === 'ceiling' && (f.gear || f.way === 'root'))
     return { name: f.gear?.name ?? 'root', base: 'rope', color: f.way === 'root' ? 'deep green' : null };
   if (f.way === 'wheel') return { name: 'wheel', glyph: '0', color: 'white' };
@@ -135,10 +151,18 @@ function passageMark(g, room, dir) {
     if (p.kind === 'rubble') return { name: 'rubble, choked', glyph: ',', color: 'white' };
     return markGlyph('door, shut', '+', 'white');
   }
+  const other = g.dungeon.levels[g.depth].rooms[room.exits[dir]];
+  const conditions = [];
+  if (p.flood === 0) conditions.push('drained');
+  else if (p.kind !== 'open') conditions.push(p.kind);
+  if (other?.kind === 'narrow room' && p.kind !== 'narrow') conditions.push('narrow');
+  const submerged =
+    p.kind === 'flooded' || (p.flood !== 0 && (room.kind === 'throat' || other?.kind === 'throat'));
+  if (submerged && p.kind !== 'flooded') conditions.push('under water');
   return {
-    name: p.kind === 'open' ? name : name + ', ' + p.kind,
+    name: [name, ...conditions].join(', '),
     base: 'door',
-    color: p.kind === 'flooded' ? 'deep blue' : p.kind === 'thorns' ? 'deep green' : null,
+    color: submerged ? 'deep blue' : p.kind === 'thorns' ? 'deep green' : null,
   };
 }
 function groundMark(g, room, x, y, terrain) {
@@ -200,15 +224,15 @@ function groundMark(g, room, x, y, terrain) {
     color: terrain === 'sand' ? 'light yellow' : terrain === 'ash' ? 'black' : null,
   };
 }
-function livingMark(e, x, y) {
-  const name = hiddenName(e);
+function livingMark(g, e, x, y) {
+  const name = hiddenName(g, e);
   if (typeof e.icon === 'string' && e.icon.startsWith('lord:')) {
     const part = e.width * e.height > 1 ? '-' + (x - e.x) + '-' + (y - e.y) : '';
     return { ...markArt(name, 'lord-' + e.icon.slice(5) + part, e.color), dim: e.dim || e.jump };
   }
-  if (e.icon === 'toad') return { name, base: 'toad' };
-  if (Number.isInteger(e.icon)) return markGlyph(name, animalSigns[e.icon] ?? name[0], e.color);
-  return { name, glyph: e.icon || name[0], color: e.color };
+  if (e.icon === 'toad') return { name, base: 'toad', color: e.mealTaint?.color };
+  if (Number.isInteger(e.icon)) return markGlyph(name, animalSigns[e.icon] ?? e.name[0], e.color);
+  return { name, glyph: e.icon || e.name[0], color: e.color };
 }
 export function obstacles(room) {
   const t = room.tiles.slice();
@@ -218,10 +242,9 @@ export function obstacles(room) {
     if (fixtureBlocks(f)) t[f.y * 7 + f.x] = ['bed', 'chest', 'closet'].includes(f.kind) ? f.kind : 'chest';
   return t;
 }
-export function vision(g) {
+function localLighting(g, player) {
   const room = roomOf(g),
     t = obstacles(room);
-  if (status(g, 'blind')) return t.map((_, i) => i === g.y * 7 + g.x);
   const sources = (room.lights ?? []).filter((p) => p.radius > 0).map((p) => ({ ...p, reach: p.radius }));
   for (const [i, terrain] of room.tiles.entries()) {
     const x = i % 7,
@@ -241,14 +264,43 @@ export function vision(g) {
   }
   for (const f of room.features)
     if (f.item?.lit && (f.item.fuel ?? 1) > 0) sources.push({ x: f.x, y: f.y, reach: f.item.radius ?? 2.5 });
-  const reach = playerLight(g);
+  const reach = player ? playerLight(g) : 0;
   if (reach > 0) sources.push({ x: g.x, y: g.y, reach });
-  const horizon = status(g, 'dark gaze') ? 7 : status(g, 'night-eyed') ? 5 : 1;
-  const visible = frame(t, litFov(t, g.x, g.y, light(t, sources), horizon));
-  const obscured = Object.entries(room.gas ?? {}).some(
+  return { terrain: t, lit: light(t, sources) };
+}
+// Only the square directly under an illuminated mouth receives light from
+// above. Looking down carries the observer's real torch to the rim, never to
+// the lower room. Nine ceiling cuts share a single reading of the upper room.
+export function lighting(g, { player = true, observer = null } = {}) {
+  const lights = localLighting(g, player),
+    room = roomOf(g),
+    overhead = new Map();
+  for (const f of room.features) {
+    if (f.kind !== 'ceiling' || !f.to || f.hatch?.shut) continue;
+    const upper = g.dungeon.levels[f.to.depth]?.rooms[f.to.room];
+    if (!upper || upper.features.some((p) => atPoint(p, f.to) && ['chest', 'closet'].includes(p.kind)))
+      continue;
+    if (!overhead.has(upper)) {
+      const playerAbove = observer?.depth === f.to.depth && observer.room === f.to.room;
+      overhead.set(upper, localLighting(playerAbove ? observer : { ...g, ...f.to }, playerAbove).lit);
+    }
+    if (overhead.get(upper)[f.to.y * 7 + f.to.x]) lights.lit[f.y * 7 + f.x] = true;
+  }
+  return lights;
+}
+const atPoint = (p, q) => p.x === q.x && p.y === q.y;
+
+export const obscured = (room) =>
+  Object.entries(room.gas ?? {}).some(
     ([air, n]) => n >= 4 && ['smoke', 'steam', 'dust', 'fume'].includes(air),
   );
-  if (!obscured) return visible;
+export function vision(g, illumination) {
+  const room = roomOf(g);
+  if (status(g, 'blind')) return room.tiles.map((_, i) => i === g.y * 7 + g.x);
+  const { terrain: t, lit } = illumination ?? lighting(g);
+  const horizon = status(g, 'dark gaze') ? 7 : status(g, 'night-eyed') ? 5 : 1;
+  const visible = frame(t, litFov(t, g.x, g.y, lit, horizon));
+  if (!obscured(room)) return visible;
   return visible.map(
     (v, i) => v && Math.max(Math.abs(g.x - (i % 7)), Math.abs(g.y - Math.floor(i / 7))) <= 1,
   );
@@ -266,7 +318,10 @@ export function rememberRoom(g) {
   const room = roomOf(g);
   room.seen ??= Array(49).fill(false);
   room.memory ??= Array(49).fill(null);
-  vision(g).forEach((v, i) => {
+  const illumination = lighting(g);
+  const visible = vision(g, illumination);
+  if (!status(g, 'blind')) recognizeNearby(g, room, visible, illumination.lit);
+  visible.forEach((v, i) => {
     if (v) {
       room.seen[i] = true;
       room.memory[i] = roomMark(g, room, i % 7, Math.floor(i / 7));
@@ -295,11 +350,22 @@ function airOver(room, i, elapsed) {
     colors[gas] ?? room.essenceGas?.color,
   );
 }
+export function landingDescription(g, x, y) {
+  const room = roomOf(g),
+    ground = groundMark(g, room, x, y, room.tiles[y * 7 + x]).name;
+  const occupant = entitiesAt(g, x, y)[0];
+  if (occupant) return hiddenName(g, occupant) + ' · ' + ground;
+  const fixture = room.features.find((f) => f.x === x && f.y === y && f.kind !== 'ceiling' && !f.depleted);
+  return fixture ? featureMark(fixture, g).name + ' · ' + ground : ground;
+}
 export function squareDescription(g, x, y) {
   const room = roomOf(g),
     i = y * 7 + x;
   const feature = featureAt(room, { x, y });
   const words = [roomMark(g, room, x, y).name];
+  const gap = room.passages[gateSide(x, y)];
+  if (gap?.kind === 'secret' && gap.closed && Math.max(Math.abs(g.x - x), Math.abs(g.y - y)) <= 1)
+    words.push('a draught through the stone');
   if (feature?.kind === 'item') {
     if (feature.item.lit && (feature.item.fuel ?? 1) > 0) words.push('lit');
     words.push(groundMark(g, room, x, y, room.tiles[i]).name);
@@ -328,7 +394,7 @@ export function mapCells(g) {
     const mark = player
       ? { base: 'player', name: 'you' }
       : e
-        ? livingMark(e, x, y)
+        ? livingMark(g, e, x, y)
         : background && !featureAt(room, { x, y }) && m.base === 'floor'
           ? background
           : m;

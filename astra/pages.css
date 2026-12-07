@@ -10,3 +10,47 @@
   min-height: 0;
 }
 #event[data-scroll-page] button.link { touch-action: pan-y; }
+
+#event .crown-slots {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: .6em;
+}
+#event .crown-slots .ev-line {
+  margin-top: 0;
+  text-align: center;
+  font-size: .85em;
+  overflow-wrap: anywhere;
+}
+.crown-sign {
+  display: block;
+  width: 2em;
+  height: 2em;
+  margin: 0 auto .8em;
+  background-color: var(--tint, white);
+  -webkit-mask: var(--crown) center / contain no-repeat;
+  mask: var(--crown) center / contain no-repeat;
+  image-rendering: pixelated;
+}
+.crown-sign[data-filled] {
+  width: 4em;
+  -webkit-mask-size: 100% 200%;
+  mask-size: 100% 200%;
+  -webkit-mask-position: top;
+  mask-position: top;
+}
+
+#event .part-links.room-plan {
+  display: grid;
+  grid-template: repeat(3, 2.5em) / repeat(3, 2.5em);
+  margin: .25em 0 1em;
+}
+#event .room-plan .link {
+  width: 100%;
+  height: 100%;
+  justify-content: center;
+  text-align: center;
+  border: 1px solid #555;
+}
+#event .room-plan .link::before { content: none; }
+#event .room-plan .link[data-here] { color: white; border-color: currentColor; }

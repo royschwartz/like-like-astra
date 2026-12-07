@@ -175,3 +175,46 @@ test('the spear wins the key, the body supplies food, and the key is still avail
   tap(g, 6, 3);
   assert.equal(room.passages.e.closed, false);
 });
+
+test('from the chamber through the hole, a gathered herb changes a rabbit, its meat and the eater', () => {
+  const g = newGame({ seed: 27, opening: false });
+  const step = (dir, count = 1) => {
+    for (let i = 0; i < count; i++) act(g, { type: 'move', dir });
+  };
+  step('e');
+  tap(g, 3, 1);
+  for (const name of ['pants', 'belt + holster', 'rope']) choose(g, name);
+  choose(g, 'back');
+  for (let i = 0; i < 3; i++) act(g, { type: 'wait' });
+  step('s');
+  tap(g, 3, 4);
+  choose(g, 'climb down');
+  tap(g, 4, 3);
+  step('e', 2);
+  tap(g, 2, 4);
+  tap(g, 3, 5);
+  step('s', 2);
+  tap(g, 4, 3);
+  choose(g, 'climb down');
+  assert.deepEqual([g.depth, g.room], [2, 8]);
+  const room = roomOf(g),
+    rabbit = room.animals.find((a) => a.x === 3 && a.y === 4);
+  star(g, 'take fortune herb');
+  tap(g, rabbit.x, rabbit.y);
+  choose(g, 'feed fortune herb');
+  while (g.page) act(g, { type: 'back' });
+  act(g, { type: 'observe', x: rabbit.x, y: rabbit.y });
+  assert.ok(g.log.at(-1).text.startsWith('polluted rabbit, '));
+  assert.equal(rabbit.color, 'deep yellow');
+  tap(g, rabbit.x, rabbit.y);
+  choose(g, 'strike');
+  assert.equal(rabbit.state, 'knocked out');
+  tap(g, rabbit.x, rabbit.y);
+  choose(g, 'strike');
+  const body = room.features.find((f) => f.kind === 'carcass' && f.name === 'rabbit');
+  assert.equal(body.taint, 3);
+  tap(g, rabbit.x, rabbit.y);
+  choose(g, 'eat');
+  assert.deepEqual(g.residue, [1.5, 1.5, 0]);
+  assert.equal(g.log.at(-1).text, '[you eat the meat]');
+});

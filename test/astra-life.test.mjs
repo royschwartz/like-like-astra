@@ -4,7 +4,8 @@ import { makeDungeon, stepEnvironment } from '../astra/world.js';
 import { initBody } from '../astra/resources-body.js';
 import { populateResources } from '../astra/resources-deal.js';
 import { newItem } from '../astra/resources-catalog.js';
-import { entitiesAt, lifeActions, populateLife, strike, tickLife } from '../astra/life.js';
+import { recognizeNearby } from '../astra/life-watch.js';
+import { entitiesAt, lifeActions, observeEntity, populateLife, strike, tickLife } from '../astra/life.js';
 
 function game(seed = 27) {
   const g = {
@@ -259,4 +260,120 @@ test('ranged contact uses the impact already rolled, respects weapon condition, 
   strike(g, toad, blade, { ranged: true });
   assert.equal(toad.hp, hp - 3);
   assert.equal(blade.wear, 2);
+});
+
+test('watching cycles the gravest visible conditions without changing the animal and remembers its name', () => {
+  const g = game(),
+    level = g.dungeon.levels[5];
+  const otter = level.animals.find((e) => e.species === 51);
+  near(g, otter);
+  otter.hp--;
+  otter.vigour = -1;
+  const creature = structuredClone(otter);
+  const ground = level.rooms[otter.room].tiles[otter.y * 7 + otter.x];
+  assert.equal(observeEntity(g, otter), 'wounded animal, sleeping, ' + ground);
+  assert.equal(observeEntity(g, otter), 'weakened animal, sleeping, ' + ground);
+  assert.deepEqual(otter, creature);
+  observeEntity(g, otter, { opened: true });
+  assert.match(observeEntity(g, otter), /otter, sleeping, /);
+  assert.deepEqual(otter, creature);
+
+  const bird = level.animals.find((e) => e.species === 16),
+    i = bird.y * 7 + bird.x;
+  near(g, bird);
+  const seen = Array(49).fill(false),
+    lit = Array(49).fill(false);
+  seen[i] = true;
+  recognizeNearby(g, level.rooms[bird.room], seen, lit);
+  assert.match(observeEntity(g, bird), /^bird, /);
+  lit[i] = true;
+  recognizeNearby(g, level.rooms[bird.room], seen, lit);
+  assert.match(observeEntity(g, bird), /^bird of the branch, /);
+});
+
+test('a little king needs an awake clear gaze on lit ground; its poison cannot travel back from a throw', () => {
+  const g = game(),
+    level = g.dungeon.levels[12];
+  const king = level.animals.find((e) => e.species === 65),
+    room = level.rooms[king.room];
+  near(g, king);
+  room.tiles = room.tiles.map((_, i) => (i % 7 === 0 || i % 7 === 6 || i < 7 || i >= 42 ? 'wall' : 'dirt'));
+  room.lights = [{ x: 5, y: 1, radius: 1 }];
+  const step = () => {
+    g.turn++;
+    tickLife(g);
+  };
+  const hp = g.hp;
+  step();
+  assert.equal(g.hp, hp, 'asleep');
+  king.awakeAt = 0;
+  king.state = 'awake';
+  step();
+  assert.equal(g.hp, hp, 'a lamp across the room leaves you in darkness');
+  Object.assign(king, { x: 3, y: 4 });
+  room.lights[0] = { x: g.x, y: g.y, radius: 1 };
+  step();
+  assert.equal(g.hp, hp - 3);
+  assert.equal(king.state, 'looking');
+  room.tiles[king.y * 7 + king.x] = 'water';
+  step();
+  assert.equal(king.state, 'confused');
+  assert.equal(g.hp, hp - 3);
+  const blade = newItem('dagger', { damage: 1 });
+  strike(g, king, blade, { ranged: true });
+  assert.ok(!g.effects.poisoned);
+  strike(g, king, blade);
+  assert.equal(g.effects.poisoned.power, 2);
+});
+
+test('a spared animal wakes with one hp, avoids its attacker, and its carried object can be taken once', () => {
+  const g = game(),
+    level = g.dungeon.levels[1];
+  const urchin = level.animals.find((e) => e.species === 3);
+  near(g, urchin);
+  urchin.carried = newItem('crackers');
+  strike(g, urchin, newItem('club', { damage: 6 }));
+  assert.equal(urchin.state, 'knocked out');
+  const take = lifeActions(g, urchin).find((o) => o.label === 'take crackers');
+  assert.equal(take.run(), 1);
+  assert.equal(take.run(), 0);
+  const tile = [urchin.x, urchin.y],
+    oldLove = g.love;
+  for (let i = 0; i < 49; i++) {
+    g.turn++;
+    tickLife(g);
+  }
+  assert.equal(urchin.state, 'knocked out');
+  g.turn++;
+  tickLife(g);
+  assert.equal(urchin.hp, 1);
+  assert.equal(urchin.state, 'awake');
+  assert.equal(urchin.hostile, false);
+  assert.equal(urchin.cowedUntil, level.lifeTurn + 250);
+  g.turn++;
+  tickLife(g);
+  assert.notDeepEqual([urchin.x, urchin.y], tile);
+  assert.equal(g.love, oldLove);
+});
+
+test('the dark dog takes the voice only if it first sees a player who has not seen it', () => {
+  const encounter = (sawItFirst) => {
+    const g = game(),
+      level = g.dungeon.levels[7];
+    const dog = level.animals.find((e) => e.species === 40),
+      room = level.rooms[dog.room];
+    Object.assign(g, { depth: dog.depth, room: dog.room, x: 4, y: 2 });
+    room.tiles = room.tiles.map((_, i) => (i % 7 === 0 || i % 7 === 6 || i < 7 || i >= 42 ? 'wall' : 'dirt'));
+    room.lights = [];
+    const visible = Array(49).fill(false);
+    if (sawItFirst) visible[dog.y * 7 + dog.x] = true;
+    recognizeNearby(g, room, visible, visible);
+    dog.awakeAt = 0;
+    dog.state = 'awake';
+    g.turn++;
+    tickLife(g);
+    return g;
+  };
+  assert.equal(encounter(false).effects.mute.left, 50);
+  assert.ok(!encounter(true).effects.mute);
 });

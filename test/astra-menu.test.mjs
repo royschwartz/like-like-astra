@@ -68,6 +68,23 @@ test('the star offers the same sense and wait as the map, and attributes reveal 
   act(g, { type: 'observe', x: g.x, y: g.y });
   open(g, 'psy');
   assert.ok(view(g).event.lines.some((l) => l.text === 'love ' + g.love));
+  assert.ok(view(g).event.lines.some((l) => l.text === 'waking 1'));
+  choose(g, 'more');
+  assert.ok(view(g).event.lines.some((l) => /^will \d+$/.test(l.text)));
+});
+
+test('the attributes overview leads to all conditions during a difficult run', () => {
+  const g = start();
+  for (const name of ['wet', 'dry', 'resolute', 'afraid', 'aware', 'warded', 'healing']) affect(g, name, 100);
+  open(g, 'psy');
+  const shown = view(g).event.lines.map(l => l.text);
+  assert.equal(shown.includes('waking 1'), false);
+  choose(g, 'more');
+  const full = view(g).event.lines.map(l => l.text);
+  assert.ok(full.length > shown.length);
+  assert.ok(full.includes('healing'));
+  choose(g, 'back');
+  assert.equal(view(g).event.id, 'psyche');
 });
 
 test('the mirror adds a more link to the body’s exact readings only while the spell lasts', () => {

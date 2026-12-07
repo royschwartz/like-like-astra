@@ -3,6 +3,7 @@ import { TEXT } from '../src/text.js';
 import { CONFIG } from '../src/config.js';
 import { entitiesAt, strike } from './life.js';
 import { removeItem, itemName, layDown } from './resources-carry.js';
+import { newItem } from './resources-catalog.js';
 import { roomOf } from './travel.js';
 import { fixtureBlocks } from './map.js';
 import { balks, splashVessel } from './resources.js';
@@ -79,13 +80,14 @@ function landingAt(g, path, to) {
   }
   return { x: g.x, y: g.y };
 }
-export function release(g, to) {
+export function release(g, to, events = []) {
   const { weapon, missile, shot } = g.aiming;
   g.aiming = null;
   if ((to.x === g.x && to.y === g.y) || !g.items.includes(weapon) || !g.items.includes(missile)) return 0;
   const path = flight(g, to);
   const end = landingAt(g, path, to);
   const body = entitiesAt(g, end.x, end.y)[0];
+  const health = body?.hp;
   if (balks(g, end, body)) return { turns: 1, effort: 'wait' };
   const name = itemName(missile);
   const glass =
@@ -93,7 +95,7 @@ export function release(g, to) {
   let projectile = missile;
   if (shot && missile.name === 'arrows') {
     if (--missile.count <= 0) removeItem(g, missile);
-    projectile = { name: 'arrow', kind: 'ammo', size: 'tiny', wear: 0 };
+    projectile = newItem('arrow');
   } else if (!glass) removeItem(g, missile);
   const room = roomOf(g);
   const onSquare = room.features.filter((f) => f.x === end.x && f.y === end.y);
@@ -112,7 +114,8 @@ export function release(g, to) {
     missile.doses = [];
     missile.wear = 3;
   }
-  if (body && (!shot || chance(g.rng, weapon.name.endsWith('bow') ? 0.75 : 0.7))) {
+  const onTarget = body && (!shot || chance(g.rng, weapon.name.endsWith('bow') ? 0.75 : 0.7));
+  if (onTarget) {
     if (weapon.damage > 0) strike(g, body, weapon, { ranged: true });
     else if (body.kind === 'animal') {
       body.hostile = true;
@@ -122,16 +125,21 @@ export function release(g, to) {
       g.logLine('the ' + name + ' hits the ' + body.name);
     }
   }
+  if (body) {
+    const dmg = Math.max(0, health - body.hp);
+    events.push({ type: 'attack', by: 'player', x: end.x, y: end.y, hit: !!onTarget, dmg });
+    if (health > 0 && body.hp <= 0) events.push({ type: 'kill', x: end.x, y: end.y });
+  }
   const before = glass ? 0 : (projectile.wear ?? 0);
   if (projectile.kind === 'battery' && projectile.charges > 0 && chance(g.rng, 0.25)) projectile.charges--;
-  if (!shot && (projectile.kind === 'weapon' || projectile.name === 'torch')) {
+  if (!shot && projectile.damage && projectile.kind !== 'ammo') {
     const wear = CONFIG.wears;
     const group = projectile.name === 'wooden spear' ? 'spear' : projectile.name;
     const risk = (wear.thrown[group] ?? 0.12) * (down ? wear.downHole : 1);
     const roll = float(g.rng);
     projectile.wear = Math.min(3, before + (roll < risk * wear.hard ? 2 : Number(roll < risk)));
   }
-  if (projectile.name === 'arrow' && chance(g.rng, 0.3)) projectile.wear = 3;
+  if (shot && projectile.name === 'arrow' && chance(g.rng, 0.3)) projectile.wear = 3;
   const landing = down ? hole.to : end;
   const landingRoom = down ? g.dungeon.levels[landing.depth].rooms[landing.room] : room;
   const position = layDown(landingRoom, projectile, landing.x, landing.y);
@@ -155,5 +163,7 @@ export function release(g, to) {
       );
     }
   }
+  const where = down ? end : position;
+  events.push({ type: 'throw', x: where.x, y: where.y });
   return { turns: 1, effort: 'attack' };
 }

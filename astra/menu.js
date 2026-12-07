@@ -1,7 +1,8 @@
 import { CONFIG } from '../src/config.js';
 import { worthSensing } from './perception.js';
 import { TEXT } from '../src/text.js';
-import { attributes, mirrorReadings } from './resources-body.js';
+import { attributes, mirrorReadings, revivalCost } from './resources-body.js';
+import { effectiveWill } from './resources.js';
 
 export const waitColor = CONFIG.abilityColors.wait;
 
@@ -107,14 +108,20 @@ export function menuPage(g, { actions = [], row = [], sense, wait, close, back, 
     const { love, hp, maxHp } = hudStats(g);
     const words = attributes(g, false);
     const detail = mirrorReadings(g);
+    const overview = id === 'attributes';
+    // Leave room for the more link and back on the short phone screen.
+    // The first lines always cover tiredness, state of mind and immediate danger.
+    const shown = overview ? words.slice(0, 6) : words;
     const stats = [
       `${TEXT.stat.love} ${love ?? TEXT.stat.unknown}`,
+      ...(love === null ? [] : ['waking ' + revivalCost(g)]),
       `${TEXT.stat.hp} ${hp}/${maxHp}`,
-      ...words,
+      ...(!overview && love !== null ? [TEXT.stat.will + ' ' + effectiveWill(g)] : []),
+      ...shown,
     ];
     const options = [];
-    if (id === 'attributes' && detail.length)
-      options.push(option(TEXT.menu.more, () => open({ id: 'stats' })));
+    if (overview && (shown.length < words.length || detail.length || love !== null))
+      options.push(option(TEXT.menu.more, () => open({ id: 'stats' }), { part: 1 }));
     return page(
       g,
       id === 'attributes' ? 'psyche' : 'stats',

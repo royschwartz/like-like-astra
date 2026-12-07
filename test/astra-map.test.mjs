@@ -26,9 +26,9 @@ test('keyboard walks over a plant, a tap can inspect it, and bumping a stair des
   act(g, { type: 'move', dir: 'e' });
   act(g, { type: 'travel', x: 1, y: 3 });
   assert.equal(g.page.id, 'feature');
-  const e = setup(3, 2, 2, 2);
-  act(e, { type: 'move', dir: 'w' });
-  assert.deepEqual([e.depth, e.room, e.x, e.y, e.page], [4, 2, 1, 2, null]);
+  const e = setup(3, 2, 5, 3);
+  act(e, { type: 'move', dir: 'e' });
+  assert.deepEqual([e.depth, e.room, e.x, e.y, e.page], [4, 0, 1, 3, null]);
 });
 
 test('dark taps explore toward the finger, dark gaze opens sight and smoke cuts it short', () => {
@@ -63,11 +63,13 @@ test('unseen and remembered cells never disclose a moving animal', () => {
   assert.equal(mapCells(g)[8].thing, null);
   affect(g, 'dark gaze', 100);
   rememberRoom(g);
-  assert.equal(mapCells(g)[8].astraMark.name, animal.name);
+  // Dark gaze reveals this distant animal's figure. Its species is still unknown.
+  assert.equal(mapCells(g)[8].astraMark.name, 'animal');
+  assert.equal(mapCells(g)[8].thing.kind, 'animal');
   delete g.effects['dark gaze'];
   const memory = mapCells(g)[8];
   assert.equal(memory.state, 'remembered');
-  assert.notEqual(memory.astraMark.name, animal.name);
+  assert.notEqual(memory.astraMark.name, 'animal');
   assert.equal(memory.thing, null);
 });
 

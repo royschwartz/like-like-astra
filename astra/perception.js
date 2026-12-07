@@ -5,6 +5,7 @@ import { bodies, occupies } from './life-space.js';
 import { vision, squareDescription } from './map.js';
 import { brokenWord } from './resources.js';
 import { itemName } from './resources-carry.js';
+import { shaftObservation, shaftSound } from './travel.js';
 
 export function visibleCreatures(g) {
   if (!g.depth) return [];
@@ -19,7 +20,7 @@ export const visibleHostile = g => visibleCreatures(g).some(e => e.hostile);
 const S = TEXT.sense;
 const water = (tile) => tile.includes('water');
 const fire = (room) => Object.keys(room.fire ?? {}).length > 0;
-const openHole = (room) => room.features.some(f => f.kind === 'hole' &&
+const openHole = (room) => room.features.some(f => f.kind === 'hole' && !f.hatch?.shut &&
   !room.features.some(other => ['bridge', 'chest', 'closet'].includes(other.kind) && other.x === f.x && other.y === f.y));
 const runningFridge = (room) => room.features.some(f => f.kind === 'refrigerator' && f.charges > 0);
 const lit = (room) => room.lights?.some(light => light.radius > 0);
@@ -63,9 +64,12 @@ export function sensedRoom(g) {
   let breeze;
   for (const [dir, id] of Object.entries(room.exits)) {
     const pass = room.passages[dir], next = level.rooms[id], side = S.side[dir];
+    if (pass.kind === 'secret' && pass.closed) {
+      breeze = 'a draught stirs against the ' + side + ' wall';
+    }
     if (pass.closed || pass.kind === 'flooded') continue;
     const heard = soundFrom(next, side);
-    if (heard) sound.push(heard);
+    if (heard) sound.push(first && dir === 'w' && runningFridge(next) ? S.rumble(side) : heard);
     if (next.kind === 'lantern room' && lit(next)) light.push('light spills in from the ' + side);
     if (level.draught?.some(([from, to]) => from === id && to === room.id)) {
       breeze = S.breeze(side);
@@ -77,7 +81,12 @@ export function sensedRoom(g) {
     room.wall === 'straight' ? 'the walls are straight and close' :
     room.tiles.includes('glowing grass') ? 'the grass gives off a green light' :
     room.tiles.includes('ice') ? 'light catches in the ice' : S.rock(room.kind === 'narrow room' ? 'passage' : 'room');
-  if (openHole(room)) sound.unshift('a loose stone drops through the floor. you hear it land below');
+  if (openHole(room)) {
+    const shafts = room.features.filter(f => f.kind === 'hole' && !room.features.some(other =>
+      ['bridge', 'chest', 'closet'].includes(other.kind) && other.x === f.x && other.y === f.y));
+    const audible = shafts.map(f => shaftSound(g, f)).filter(Boolean);
+    if (audible.length) sound.unshift(...new Set(audible));
+  }
   else if (runningFridge(room)) sound.unshift('the motor is humming');
   else if (room.kind === 'young river' && isWet) sound.unshift('the water runs over stone');
   const smell = gas === 'smoke' ? 'the air smells of smoke' : gas === 'fume' ? 'the air has a sharp yellow smell' :
@@ -112,6 +121,8 @@ export function observeSquare(g, x, y, f) {
     return r.line([name, ground]);
   }
   if (f?.kind === 'hole' || f?.kind === 'ceiling') {
+    const shaft = shaftObservation(f);
+    if (shaft) return shaft;
     if (f.kind === 'ceiling' && f.gear) return f.gear.name;
     return r.line([r.who.hole, f.gear?.name ?? f.way].filter(Boolean));
   }

@@ -3,7 +3,15 @@ import assert from 'node:assert/strict';
 import { TEXT } from '../src/text.js';
 import { act, newGame, view } from '../astra/game.js';
 import { aimActions, release } from '../astra/missiles.js';
-import { dropAction, collectGround, takeItem, loose, readyActions } from '../astra/resources-carry.js';
+import {
+  intoContainer,
+  fromContainer,
+  dropAction,
+  collectGround,
+  takeItem,
+  loose,
+  readyActions,
+} from '../astra/resources-carry.js';
 import { newItem } from '../astra/resources-catalog.js';
 
 function start() {
@@ -153,7 +161,11 @@ test('throw targets through the map from a pocket, cancels freely, and keeps the
   act(g, { type: 'menu', id: 'inv' });
   choose(g, 'bread');
   choose(g, 'throw');
-  act(g, { type: 'travel', x: hole.x, y: hole.y });
+  const events = act(g, { type: 'travel', x: hole.x, y: hole.y });
+  assert.deepEqual(
+    events.find((e) => e.type === 'throw'),
+    { type: 'throw', x: hole.x, y: hole.y },
+  );
   assert.equal(g.turn, turn + 1);
   const landing = g.dungeon.levels[hole.to.depth].rooms[hole.to.room];
   assert.ok(landing.features.some((f) => f.item === food));
@@ -333,4 +345,104 @@ test('upgrading an existing run adds the new supplies once and preserves an open
   box.items.splice(box.items.indexOf(shoes), 1);
   restoreCarrying(g);
   assert.ok(!box.items.some((it) => it.name === 'sneakers'));
+});
+
+test('a shirt comes off into the sack in your full hand, bringing its loose pocket items along', () => {
+  const g = start(),
+    sack = newItem('sack'),
+    shirt = newItem('shirt', { pockets: 1 }),
+    key = newItem('golden key');
+  for (const i of [shirt, sack, key]) assert.ok(takeItem(g, i));
+  act(g, { type: 'menu', id: 'inv' });
+  choose(g, 'shirt');
+  choose(g, 'take off');
+  assert.equal(event(g).id, 'inventory');
+  assert.equal(sack.slot, 'hand');
+  assert.deepEqual(
+    sack.contents.map((e) => e.item),
+    [shirt, key],
+  );
+  assert.equal(g.items.length, 1);
+  choose(g, 'sack');
+  choose(g, 'shirt');
+  assert.ok(g.items.includes(shirt));
+  assert.equal(shirt.slot, 'worn');
+  choose(g, 'golden key');
+  assert.equal(key.slot, 'pocket');
+});
+
+test('taking out one arrow stack from a worn pack uses the free pocket while the rope stays in hand', () => {
+  const g = start(),
+    pack = newItem('backpack'),
+    pants = newItem('pants', { pockets: 2 }),
+    first = newItem('arrows', { count: 2 }),
+    second = newItem('arrows', { count: 5 }),
+    rope = newItem('rope');
+  for (const i of [pants, pack, rope, first, second]) assert.ok(takeItem(g, i));
+  act(g, { type: 'menu', id: 'inv' });
+  choose(g, 'backpack');
+  for (let n = 0; n < 2; n++) {
+    choose(g, 'put a thing in');
+    choose(g, 'arrows');
+  }
+  const rows = event(g)
+    .options.map((o, i) => (o.label === 'arrows' ? i : -1))
+    .filter((i) => i >= 0);
+  assert.equal(rows.length, 2);
+  act(g, { type: 'choose', index: rows[1] });
+  assert.ok(event(g).lines.some((l) => l.text.includes('5 shafts')));
+  const turn = g.turn;
+  choose(g, 'take out');
+  assert.equal(g.turn, turn + 1);
+  assert.equal(first.slot, 'pack');
+  assert.equal(second.slot, 'pocket');
+  assert.equal(second.count, 5);
+  assert.equal(rope.slot, 'hand');
+  assert.ok(g.items.includes(first) && g.items.includes(second));
+});
+
+test('an aimed killing blow emits the native impact, kill and landing at the struck square', () => {
+  const g = start(),
+    animal = g.dungeon.levels[1].animals.find((e) => e.name === 'hare'),
+    dagger = newItem('dagger');
+  Object.assign(g, { depth: 1, room: animal.room, x: animal.x - 1, y: animal.y });
+  animal.hp = 1;
+  takeItem(g, dagger);
+  act(g, { type: 'menu', id: 'inv' });
+  choose(g, 'dagger');
+  choose(g, 'throw');
+  const at = { x: animal.x, y: animal.y };
+  const events = act(g, { type: 'travel', ...at });
+  assert.ok(events.some((e) => e.type === 'attack' && e.by === 'player' && e.hit && e.dmg > 0));
+  assert.ok(events.some((e) => e.type === 'kill' && e.x === at.x && e.y === at.y));
+  assert.ok(events.some((e) => e.type === 'throw' && e.x === at.x && e.y === at.y));
+  assert.ok(room(g).features.some((f) => f.item === dagger));
+});
+
+test('a closed holder extinguishes a light, while setting the same lantern down leaves it lit', () => {
+  const g = start(),
+    box = room(g).features.find((f) => f.kind === 'chest'),
+    lamp = newItem('lantern', { fuel: 228, lit: true, slot: 'hand' });
+  g.items.push(lamp);
+  intoContainer(g, box, lamp);
+  assert.equal(lamp.lit, false);
+  fromContainer(g, box, lamp);
+  lamp.lit = true;
+  dropAction(g, lamp).run();
+  assert.equal(lamp.lit, true);
+  assert.ok(room(g).features.some((f) => f.item === lamp));
+});
+
+test('light supplies are added once to a run that already had the portable-storage upgrade', async () => {
+  const { restoreCarrying } = await import('../astra/resources-deal.js');
+  const g = start(),
+    c = g.dungeon.levels[6].rooms[1].features.find((f) => f.kind === 'chest');
+  c.items = c.items.filter((i) => !['safety lamp', 'lamp oil'].includes(i.name));
+  g.carryRevision = 1;
+  restoreCarrying(g);
+  assert.equal(c.items.filter((i) => i.name === 'safety lamp').length, 1);
+  const oil = c.items.find((i) => i.name === 'lamp oil');
+  c.items.splice(c.items.indexOf(oil), 1);
+  restoreCarrying(g);
+  assert.ok(!c.items.some((i) => i.name === 'lamp oil'));
 });

@@ -38,7 +38,8 @@ function flood(dungeon, depth, start, crowns) {
       if (terrain === 'passage') {
         const walker = player(dungeon, depth, p.room, p.x, p.y);
         walker.items.push({ name: 'golden key' });
-        for (const a of environmentActions(walker, { x, y })) a.run();
+        for (const a of environmentActions(walker, { x, y }))
+          if (/^(open|unlock|raise|clear) /.test(a.label)) a.run();
         const dst = passageDestination(dungeon, { depth, ...p }, dir, crowns);
         if (dst) queue.push(dst);
       } else queue.push({ room: p.room, x, y });
@@ -172,6 +173,16 @@ test('the sluice above the workshop empties the falls basin into it; the drain e
     .run();
   for (let i = 0; i < 20; i++) stepEnvironment(level);
   assert.equal(count(workshop), below);
+  assert.equal(workshop.passages.w.kind, 'open');
+  assert.equal(level.rooms[4].passages.e.flood, 0);
+  environmentActions(player(d, 2, 5, drain.x, drain.y), drain)
+    .find((a) => a.label === 'shut drain')
+    .run();
+  environmentActions(player(d, 2, 2, sluice.x, sluice.y), sluice)
+    .find((a) => a.label === 'open sluice')
+    .run();
+  for (let i = 0; i < 10; i++) stepEnvironment(level);
+  assert.equal(workshop.passages.w.kind, 'flooded');
   assert.equal(d.levels[3].elapsed, 0);
 });
 

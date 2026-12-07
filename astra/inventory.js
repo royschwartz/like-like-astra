@@ -113,6 +113,10 @@ export function inventoryPage(g, p, to, back) {
       run: () => {
         const before = it.slot;
         const result = action.run();
+        if (!g.items.includes(it)) {
+          back();
+          return result;
+        }
         if (it.slot === before) p.feedback = TEXT.log.handsFull;
         else delete p.feedback;
         return result;

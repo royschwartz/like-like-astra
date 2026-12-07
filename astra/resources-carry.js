@@ -78,6 +78,7 @@ function canFit(others, it, slot) {
         pack &&
         it.kind !== 'pack' &&
         !it.bag &&
+        it.size !== 'extra large' &&
         (it.size !== 'large' || foldable(it)) &&
         used.reduce((n, i) => n + bulk(i), 0) + bulk(it) <= pack.capacity * 6
       );
@@ -87,6 +88,7 @@ function canFit(others, it, slot) {
         it.kind !== 'pack' &&
         !it.bag &&
         it.size === 'large' &&
+        !foldable(it) &&
         !(it.kind === 'ladder' && it.material !== 'rope') &&
         used.length < pack.straps
       );
@@ -176,6 +178,10 @@ export function removeItem(g, it) {
   if (it.name === 'torch') it.lit = false;
   return true;
 }
+function stowItem(g, it) {
+  removeItem(g, it);
+  if (it.lit) it.lit = false;
+}
 function clothes(it) {
   return it.kind === 'clothing';
 }
@@ -244,7 +250,7 @@ export function resettle(g) {
       destinations(it).filter((s) => s !== 'worn'),
     );
     if (to === 'bag') {
-      removeItem(g, it);
+      stowItem(g, it);
       (handBag(g.items).contents ??= []).push({ item: it });
     } else if (to) setSlot(it, to);
     else if (removeItem(g, it)) {
@@ -279,13 +285,17 @@ export function wornOrTake(g, it, worn) {
 function changeDress(g, it) {
   if (!g.items.includes(it)) return 0;
   if (it.slot === 'worn') {
-    const to = firstFit(g, it, ['hand', 'pack', 'strap']);
+    const to = takeOffTo(g, it);
     if (!to) {
       g.logLine?.(TEXT.log.handsFull);
       return 0;
     }
     closePack(g, it);
-    setSlot(it, to);
+    if (to === 'bag') {
+      const bag = handBag(g.items);
+      stowItem(g, it);
+      (bag.contents ??= []).push({ item: it });
+    } else setSlot(it, to);
     g.logLine?.(TEXT.log.takeOff(itemName(it)));
   } else {
     const old = g.items.find((i) => i !== it && i.slot === 'worn' && i.place === it.place);
@@ -299,6 +309,13 @@ function changeDress(g, it) {
   }
   resettle(g);
   return { turns: it.dressTurns ?? 0, effort: 'work' };
+}
+function takeOffTo(g, it) {
+  return firstFit(
+    g,
+    it,
+    destinations(it).filter((slot) => slot !== 'worn'),
+  );
 }
 function stow(g, it, free) {
   return firstFit(
@@ -316,7 +333,7 @@ function equip(g, it) {
     if (!to) return 0;
     if (to === 'bag') {
       const holder = handBag(g.items);
-      removeItem(g, it);
+      stowItem(g, it);
       (holder.contents ??= []).push({ item: it });
     } else setSlot(it, to);
     g.logLine?.(TEXT.log.putAway(itemName(it)));
@@ -338,18 +355,37 @@ function equip(g, it) {
 export function readyActions(g, it) {
   const options = [];
   if (it.place) {
-    if (it.slot !== 'worn' || firstFit(g, it, ['hand', 'pack', 'strap']))
+    if (it.slot !== 'worn' || takeOffTo(g, it))
       options.push({
         label: it.slot === 'worn' ? TEXT.item.takeOff : TEXT.item.putOn,
         keepPage: true,
         run: () => changeDress(g, it),
       });
-  } else if (it.bag || ['weapon', 'light', 'dynamite', 'book', 'ladder'].includes(it.kind)) {
+  } else if (it.damage || it.bag || ['light', 'dynamite', 'book', 'ladder'].includes(it.kind)) {
     if (it.slot !== 'hand' || stow(g, it))
       options.push({
         label: it.slot === 'hand' ? TEXT.item.unequip : TEXT.item.equip,
         keepPage: true,
         run: () => equip(g, it),
+      });
+  }
+  // A small stack need not displace the thing in your hands. Without this
+  // transfer, once in a worn pack it could only be used, thrown or dropped.
+  if (it.slot === 'pack') {
+    const to = firstFit(
+      g,
+      it,
+      destinations(it).filter((s) => ['pocket', 'holster', 'hand'].includes(s)),
+    );
+    if (to && (to !== 'hand' || !options.some((o) => o.label === TEXT.item.equip)))
+      options.push({
+        label: 'take out',
+        keepPage: true,
+        run: () => {
+          setSlot(it, to);
+          gained(g, it, TEXT.log.take);
+          return 1;
+        },
       });
   }
   return options;
@@ -358,9 +394,16 @@ export const dropAction = (g, it) => ({ label: TEXT.item.drop, run: () => drop(g
 export function carryActions(g, it) {
   return [...readyActions(g, it), dropAction(g, it)];
 }
-export function fromContainer(g, container, it) {
+export function fromContainer(g, container, it, wear = false) {
   const index = container.items.indexOf(it);
   if (index < 0) return 0;
+  if (wear) {
+    if (wornOrTake(g, it, true)) {
+      container.items.splice(index, 1);
+      return it.dressTurns ?? 0;
+    }
+    return 0;
+  }
   if (firstFit(g, it, destinations(it))) {
     container.items.splice(index, 1);
   } else {
@@ -369,7 +412,7 @@ export function fromContainer(g, container, it) {
       g.logLine?.(TEXT.log.handsFull);
       return 0;
     }
-    removeItem(g, held);
+    stowItem(g, held);
     container.items.splice(index, 1, held);
     g.logLine?.(TEXT.log.putIn(itemName(held), container.kind));
   }
@@ -383,7 +426,7 @@ export function intoContainer(g, container, it) {
   if (!g.items.includes(it) || !canPutBack(g, container)) return 0;
   const worn = it.slot === 'worn';
   closePack(g, it);
-  removeItem(g, it);
+  stowItem(g, it);
   container.items.push(it);
   g.logLine?.(TEXT.log.putIn(itemName(it), container.kind));
   if (worn) resettle(g);
@@ -405,7 +448,7 @@ export function storeCarried(g, holder, it) {
   if (!canStore(g, holder, it)) return 0;
   if (holder.kind === 'pack' && holder.slot === 'worn') setSlot(it, firstFit(g, it, ['pack', 'strap']));
   else {
-    removeItem(g, it);
+    stowItem(g, it);
     (holder.contents ??= []).push({ item: it, slot: 'pack' });
   }
   g.logLine?.(TEXT.log.putIn(itemName(it), itemName(holder)));

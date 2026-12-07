@@ -12,6 +12,7 @@ import {
   here,
   loose,
   removeItem,
+  resettle,
   takeItem,
   wornOrTake,
   weaponInHand,
@@ -28,19 +29,50 @@ export { takeItem, weaponInHand };
 export {
   initBody,
   attributes,
+  effectiveWill,
   revivalCost,
   stepTime,
+  tread,
   wound,
   status,
   playerLight,
+  reportBreath,
   incomingDamage,
   outgoingDamage,
 } from './resources-body.js';
 export { applyDose };
+export { filtersAir } from './resources-conditions.js';
 const action = (label, run, at) => ({ label, run, at });
 const duration = (turns, effort, complete) => ({ turns, effort, complete });
 const quietDuration = (turns, effort, complete) => ({ ...duration(turns, effort, complete), quiet: true });
 const same = (p, q) => p.x === q.x && p.y === q.y;
+function washActions(g, foul, at, useWater) {
+  if (visibleHostile(g)) return [];
+  return g.injuries
+    .filter((w) => !w.washed && (w.festering || /cut|scratch|torn|burn|singed|charred|bleeding/.test(w.name)))
+    .map((w) =>
+      action(
+        'wash ' + w.name,
+        () =>
+          quietDuration(5, 'tend', () => {
+            useWater?.();
+            if (foul) {
+              w.festering = true;
+              infect(g, 'wound-fever');
+              g.logLine?.(w.name + ' [festering]', 'bad');
+              return;
+            }
+            w.washed = true;
+            w.festering = false;
+            w.remaining /= 2;
+            if (g.illnesses['wound-fever'] && !g.injuries.some((other) => other.festering))
+              g.illnesses['wound-fever'].washed = 1;
+            g.logLine?.(w.name + ' [washed]', 'good');
+          }),
+        at,
+      ),
+    );
+}
 function finishUse(g, it) {
   if (it.uses != null && --it.uses <= 0) removeItem(g, it);
 }
@@ -114,11 +146,20 @@ function machineActions(g, f) {
           () => {
             b.charges -= 3;
             f.charges = b.charges;
+            if (g.bleeding) {
+              g.bleeding = 0;
+              g.logLine?.('[the bleeding stops]', 'good');
+            }
             return duration(50, 'tend', () => {
               g.hp = g.maxHp;
               g.bleeding = 0;
               g.blood = Math.max(0, g.blood - 1);
-              if (w) g.injuries = g.injuries.filter((x) => x !== w);
+              if (w) {
+                g.injuries = g.injuries.filter((x) => x !== w);
+                if (w.festering && !g.injuries.some((other) => other.festering))
+                  delete g.illnesses['wound-fever'];
+              }
+              g.logLine?.(w ? TEXT.affliction.heals(w.name) : '[the treatment ends]', 'good');
             });
           },
           f,
@@ -182,7 +223,7 @@ function containerActions(g, f) {
   const out = [];
   for (const it of f.items) {
     out.push(action('take ' + it.name, () => fromContainer(g, f, it), f));
-    if (canWear(g, it)) out.push(action('wear ' + it.name, () => fromContainer(g, f, it), f));
+    if (canWear(g, it)) out.push(action('wear ' + it.name, () => fromContainer(g, f, it, true), f));
   }
   if (canPutBack(g, f))
     for (const it of g.items) out.push(action('put in ' + it.name, () => intoContainer(g, f, it), f));
@@ -253,19 +294,34 @@ function lightChoice(g) {
     [
       ...(room.lanterns ?? []),
       ...(room.lights ?? []).filter((l) => ['lantern', 'fire'].includes(l.kind)),
-    ].some((l) => distance(g, l) <= 1) ||
-    room.tiles.some((tile, k) => tile === 'fire' && distance(g, { x: k % 7, y: Math.floor(k / 7) }) <= 1) ||
-    room.features.some((f) => f.item?.lit && distance(g, f) <= 1);
-  const match = g.items.find((i) => i.name === 'matches' && i.uses > 0);
+    ].some((l) => l.radius !== 0 && distance(g, l) <= 1) ||
+    room.tiles.some(
+      (tile, k) =>
+        ['embers', 'fire', 'burning water'].includes(tile) &&
+        distance(g, { x: k % 7, y: Math.floor(k / 7) }) <= 1,
+    ) ||
+    room.features.some((f) => f.item?.lit && f.item.name !== 'safety lamp' && distance(g, f) <= 1);
+  const match = g.items.find((i) => i.name === 'matches' && i.uses > 0 && !(i.dampUntil > g.turn));
   if (!flame && !match) return null;
   return {
     ...action('light ' + it.name, () => {
       if (!flame) finishUse(g, match);
       it.lit = true;
+      g.logLine?.('[you light the ' + it.name + ']');
       return 1;
     }),
     color: 'light-yellow',
   };
+}
+function soakLights(g, room) {
+  const hereTile = room.tiles[g.y * 7 + g.x];
+  if (!['under water', 'deep water', 'cold water', 'foul water'].includes(hereTile)) return;
+  if (status(g, 'solid water') || room.features.some((f) => f.kind === 'bridge' && same(f, g))) return;
+  for (const it of g.items.filter((i) => i.kind === 'light')) {
+    if (it.lit) g.logLine?.('[the ' + it.name + ' goes out]');
+    it.lit = false;
+    it.dampUntil = g.turn + 60;
+  }
 }
 export function resourceActions(g, target, { includeStorage = true } = {}) {
   const r = here(g),
@@ -416,29 +472,13 @@ export function resourceActions(g, target, { includeStorage = true } = {}) {
           'fill pot',
           () => {
             pot.water = true;
+            pot.foul = /foul|black/.test(terrain);
             return 1;
           },
           g,
         ),
       );
-    for (const w of g.injuries.filter((w) => !w.washed && w.grade < 4))
-      a.push(
-        action(
-          'wash ' + w.name,
-          () =>
-            duration(5, 'tend', () => {
-              if (terrain.includes('foul') || terrain.includes('black')) {
-                w.festering = true;
-                infect(g, 'wound-fever');
-              } else {
-                w.washed = true;
-                w.festering = false;
-                if (g.illnesses['wound-fever']) g.illnesses['wound-fever'].washed = 1;
-              }
-            }),
-          g,
-        ),
-      );
+    a.push(...washActions(g, /foul|black/.test(terrain), g));
     if (!g.effects.drinking)
       a.push(
         action(
@@ -460,6 +500,13 @@ export function resourceActions(g, target, { includeStorage = true } = {}) {
 }
 function vesselActions(g, it) {
   const a = [];
+  if (it.water)
+    a.push(
+      ...washActions(g, it.foul, null, () => {
+        it.water = false;
+        delete it.foul;
+      }),
+    );
   if (it.doses.length) {
     const color = it.doses.map((d) => d.color).join(' + ');
     if (it.gas)
@@ -531,23 +578,58 @@ function vesselActions(g, it) {
 }
 function toolActions(g, it) {
   const a = [];
-  if (['bandage', 'rag', 'tape'].includes(it.name) && !visibleHostile(g)) {
-    for (const w of g.injuries.filter((i) => !i.tended && i.grade < 4)) {
-      const broken = w.name.includes('broken');
-      if (broken && !g.items.some((i) => ['staff', 'club', 'torch'].includes(i.name))) continue;
-      if (!broken && it.name === 'tape') continue;
-      const method = broken ? 'set' : 'bandage';
+  if (it.name === 'lamp oil')
+    for (const lamp of g.items.filter(
+      (i) => ['lantern', 'safety lamp'].includes(i.name) && i.fuel < goods[i.name].fuel && !(i.wear >= 3),
+    ))
       a.push(
-        action(method + ' ' + w.name, () =>
-          quietDuration(5, 'tend', () => {
-            w.tended = broken ? 'set' : 'bandaged';
-            w.remaining /= 2;
-            g.bleeding = 0;
+        action('fill ' + lamp.name, () =>
+          duration(2, 'tend', () => {
+            lamp.fuel = goods[lamp.name].fuel;
             finishUse(g, it);
+            g.logLine?.('[you fill the ' + lamp.name + ']');
           }),
         ),
       );
+  if (['bandage', 'rag', 'tape'].includes(it.name) && !visibleHostile(g)) {
+    const sticks = g.items.filter(
+      (i) => ['staff', 'club', 'torch', 'spear', 'wooden spear'].includes(i.name) && !(i.wear >= 3),
+    );
+    let canDress = false;
+    for (const w of g.injuries.filter((i) => !i.tended && i.grade < 4)) {
+      const broken = /broken (arm|leg|bone)/.test(w.name);
+      if (broken && !sticks.length) continue;
+      if (!broken && it.name === 'tape') continue;
+      if (!broken && !/cut|torn|scratch|bleeding/.test(w.name)) continue;
+      if (!broken) canDress = true;
+      const method = broken ? 'set' : 'bandage';
+      for (const stick of broken ? sticks : [null])
+        a.push(
+          action(method + ' ' + w.name + (broken && sticks.length > 1 ? ' · ' + stick.name : ''), () =>
+            quietDuration(5, 'tend', () => {
+              w.tended = broken ? 'set' : 'bandaged';
+              w.remaining /= 2;
+              if (broken) removeItem(g, stick);
+              else {
+                g.bleeding = 0;
+                w.ragged = it.name === 'rag';
+              }
+              finishUse(g, it);
+              g.logLine?.(w.name + ' [' + w.tended + ']', 'good');
+            }),
+          ),
+        );
     }
+    if (g.bleeding && !canDress && it.name !== 'tape')
+      a.push(
+        action('stop the bleeding', () =>
+          quietDuration(5, 'tend', () => {
+            g.bleeding = 0;
+            finishUse(g, it);
+            g.logLine?.('[the bleeding stops]', 'good');
+          }),
+        ),
+      );
   }
   if (it.name === 'pills' && g.injuries.length)
     a.push(
@@ -626,6 +708,23 @@ export function inventoryActions(g, it, includeCarry = true) {
     a.push(
       action('put out ' + it.name, () => {
         it.lit = false;
+        return 1;
+      }),
+    );
+  if (
+    ['shirt', 'stained shirt', 'pants'].includes(it.name) &&
+    !(it.wear >= 3) &&
+    g.items.some((i) => i.blade && i.wear < 3)
+  )
+    a.push(
+      action('cut into rags', () => {
+        it.wear = 3;
+        resettle(g);
+        for (let i = 0; i < 2; i++) {
+          const rag = newItem('rag');
+          if (!takeItem(g, rag)) loose(g, rag);
+        }
+        g.logLine?.('[you cut two rags from the ' + it.name + ']');
         return 1;
       }),
     );
@@ -784,6 +883,8 @@ function age(g, item, carried = false) {
     if (--item.fuel <= 0) {
       item.lit = false;
       item.fuel = 0;
+      if (carried && item.slot === 'hand')
+        g.logLine?.(item.name === 'torch' ? TEXT.log.torchOut : '[the ' + item.name + ' goes out]');
     }
   }
   if (item.keeps > 0 || item.kind === 'small') item.age = (item.age ?? 0) + 1;
@@ -818,6 +919,7 @@ function age(g, item, carried = false) {
 }
 export function tickBody(g, effort) {
   tickPhysiology(g, effort);
+  soakLights(g, here(g));
   for (const scheduled of g.delayedDoses ?? []) if (scheduled.on === g.turn) applyDose(g, scheduled.dose);
   if (g.delayedDoses) g.delayedDoses = g.delayedDoses.filter((s) => s.on > g.turn);
   for (const i of [...g.items]) age(g, i, true);
@@ -892,18 +994,20 @@ export function describeItem(g, it) {
     lines.push(TEXT.slot.torch + (burn ? '. ' + burn : ''));
   } else if (it.description) {
     const counts = {
-      arrows: [it.count, 'shafts'],
-      matches: [it.uses, 'matches'],
-      pills: [it.uses, 'pills'],
-      salt: [it.uses, 'handfuls'],
+      arrows: [it.count, 'shaft', 'shafts'],
+      matches: [it.uses, 'match', 'matches'],
+      'lamp oil': [it.uses, 'fill', 'fills'],
+      pills: [it.uses, 'pill', 'pills'],
+      salt: [it.uses, 'handful', 'handfuls'],
     };
     const count = counts[it.name];
     const description =
       count && count[0] != null
-        ? it.description.replace(new RegExp('\\d+ ' + count[1]), count[0] + ' ' + count[1])
+        ? it.description.replace(new RegExp('\\d+ ' + count[2]), count[0] + ' ' + (count[0] === 1 ? count[1] : count[2]))
         : it.description;
     lines.push(description);
   }
+  if (it.kind === 'light' && it.dampUntil > g.turn) lines.push('wet');
   if (it.name === 'rope') lines.push(TEXT.slot.rope(it.yards));
   if (it.name === 'shirt' || it.name === 'pants') {
     const size = TEXT.slot.pocketSize[it.pocketSize];
@@ -939,7 +1043,9 @@ export function describeItem(g, it) {
     );
   if (it.specimen) lines.push(it.specimen.name + ' · ' + (it.specimen.dead ? 'dead' : 'living'));
   if (it.name === 'jar' && it.vented) lines.push('lid with holes');
-  if (it.name === 'pot' && it.water) lines.push('water');
+  if (it.name === 'pot' && it.water) lines.push(it.foul ? 'foul water' : 'water');
+  if (it.name === 'gas mask' && (it.filter ?? 200) < 200)
+    lines.push(it.filter <= 0 ? 'spent filter' : it.filter < 50 ? 'filter nearly spent' : 'used filter');
   if (it.coat) lines.push(it.coat.color + ' · coated');
   if (it.stone) lines.push(it.stone.name);
   if (it.meals > 0 || it.keeps) {
@@ -958,7 +1064,16 @@ export function describeItem(g, it) {
             ? 'stale'
             : 'fresh';
     lines.push(it.dead ? 'dead' : state);
+    if (it.cooked) lines.push('cooked');
+    if (it.salted) lines.push('salted');
+    if (it.preserved) lines.push('preserved');
+    if (it.meals > 0 && it.meals < (goods[it.name]?.meals ?? materials[it.name]?.meals ?? 0))
+      lines.push('partly eaten');
+    if (it.meals > 0 && g.belly >= 1.999) lines.push('[you are full]');
+    else if (it.meals > 0 && visibleHostile(g)) lines.push('[you cannot eat with a foe in sight]');
   }
+  if (['bandage', 'rag', 'tape'].includes(it.name) && (g.bleeding || g.injuries.length) && visibleHostile(g))
+    lines.push('[you need a quiet moment to tend the wound]');
   if (it.element && it.knownPower) lines.push(it.element);
   return lines;
 }

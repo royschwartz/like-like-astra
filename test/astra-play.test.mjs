@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { act, attachLog, newGame, view } from '../astra/game.js';
+import { TEXT } from '../src/text.js';
 
 const fresh = () => newGame({ seed: 23, opening: false });
 function walk(g, x, y) {
@@ -103,4 +104,31 @@ test('revival consumes love once, leaves hunger and injury, and the next death a
   choose(g, 'restart');
   assert.equal(g.page.id, 'waking');
   assert.equal(g.love, 10);
+});
+
+test('bumping the bedroom bed uses the original rest interaction', () => {
+  const g = fresh();
+  walk(g, 1, 1);
+  assert.equal(g.page, null);
+  assert.equal(g.turn, 0);
+  assert.equal(g.log.at(-1).text, TEXT.log.notTired);
+  g.awake = 300;
+  walk(g, 1, 1);
+  assert.equal(g.page, null);
+  assert.equal(g.awake, 0);
+  assert.equal(g.turn, 100);
+  assert.deepEqual(g.bed, { depth: 0, room: 0, x: 1, y: 2 });
+});
+
+test('waking avoids furniture pushed onto the last sleeping place', () => {
+  const g = fresh();
+  const room = g.dungeon.levels[0].rooms[0];
+  const chest = room.features.find(f => f.kind === 'chest');
+  Object.assign(chest, { x: g.bed.x, y: g.bed.y });
+  Object.assign(g, { depth: 1, room: 4, x: 3, y: 4, hp: 1, turn: 29, bleeding: 1 });
+  act(g, { type: 'wait' });
+  assert.equal(g.depth, 0);
+  assert.equal(g.hp, 3);
+  assert.ok(!room.features.some(f => f.x === g.x && f.y === g.y));
+  assert.equal(room.tiles[g.y * 7 + g.x], 'floor');
 });

@@ -1,8 +1,13 @@
 import { chamberLedge } from './chamber.js';
+import { fixtureBlocks, landingDescription, lighting } from './map.js';
+import { bodies, occupies } from './life-space.js';
 import { collectGround, loose } from './resources-carry.js';
 import { chance } from '../src/rng.js';
+import { CONFIG } from '../src/config.js';
+import { affect } from './resources-body.js';
 import { takeItem, wound, status } from './resources.js';
 import { openBlastHole, environmentAt } from './world.js';
+import { soundAt } from './world-environment.js';
 
 export const roomOf = (g) => g.dungeon.levels[g.depth].rooms[g.room];
 export const at = (p, q) => p && q && p.x === q.x && p.y === q.y;
@@ -12,10 +17,56 @@ export function featureAt(room, p) {
   return (
     here.find((f) => f.kind === 'closet' || f.kind === 'chest') ??
     here.find((f) => f.kind === 'bridge') ??
-    here.find((f) => f.kind === 'hole' || f.kind === 'ceiling') ??
+    here.find((f) => f.kind === 'hole') ??
     here.find((f) => f.kind === 'item') ??
+    here.find((f) => f.kind !== 'ceiling') ??
     here[0]
   );
+}
+
+export function shaftObservation(f) {
+  if (f?.abyss) return f.kind === 'ceiling' ? 'the abyss above' : 'abyss · six-yard drop';
+  if (f?.hatch?.shut) return f.kind === 'ceiling' ? 'hatch above, shut' : 'hatch, shut';
+  return null;
+}
+export function shaftSound(g, f) {
+  if (!f?.to || f.kind !== 'hole' || f.hatch?.shut || f.to.depth <= g.depth) return null;
+  const upper = roomOf(g);
+  if (upper.features.some((p) => at(p, f) && ['chest', 'closet'].includes(p.kind))) return null;
+  const room = g.dungeon.levels[f.to.depth].rooms[f.to.room];
+  if (room.variable === 'stream' || room.kind === 'falls') return 'running water sounds below';
+  if (Object.keys(room.fire).length) return 'fire crackles below';
+  if (room.features.some((p) => p.kind === 'refrigerator' && (p.battery?.charges ?? p.charges) > 0))
+    return 'a motor hums below';
+  if (
+    bodies(g, f.to.depth, f.to.room).some(
+      (e) => e.hp > 0 && e.kind === 'animal' && e.state !== 'sleeping' && near(e, f.to),
+    )
+  )
+    return 'something moves below';
+  return f.abyss
+    ? 'a stone strikes far below'
+    : 'a loose stone drops through the floor. you hear it land below';
+}
+function rims(room, f) {
+  const ledges = [];
+  for (let y = 1; y <= 5; y++)
+    for (let x = 1; x <= 5; x++) {
+      if (x !== 1 && x !== 5 && y !== 1 && y !== 5) continue;
+      if (
+        room.tiles[y * 7 + x] === 'wall' ||
+        room.features.some((o) => o.x === x && o.y === y && (o.kind === 'hole' || fixtureBlocks(o)))
+      )
+        continue;
+      const reach = f.x === 3 && f.y === 3 ? 2 : 1;
+      if (Math.max(Math.abs(x - f.x), Math.abs(y - f.y)) <= reach) ledges.push({ x, y });
+    }
+  return ledges;
+}
+export function abyssRim(g, target) {
+  const room = roomOf(g),
+    f = featureAt(room, target);
+  return f?.kind === 'hole' && f.abyss ? rims(room, f) : null;
 }
 
 export function enter(g, place, collect = true) {
@@ -56,13 +107,64 @@ function useClimb(g, gear, fixture, other) {
   }
   return !parted;
 }
+function openLanding(g, place, choices) {
+  const r = g.dungeon.levels[place.depth].rooms[place.room],
+    residents = bodies(g, place.depth, place.room);
+  const empty = (p) =>
+    !residents.some((e) => occupies(e, p.x, p.y)) &&
+    r.tiles[p.y * 7 + p.x] !== 'wall' &&
+    !r.features.some((f) => at(f, p) && (fixtureBlocks(f) || f.kind === 'hole'));
+  if (!choices && empty(place)) return place;
+  const points =
+    choices ?? Array.from({ length: 25 }, (_, i) => ({ x: (i % 5) + 1, y: Math.floor(i / 5) + 1 }));
+  // A body already occupies the landing: take the ground nearest the expected
+  // footfall. A temple resident keeps every square of its original footprint.
+  const candidates = points
+    .filter(empty)
+    .sort(
+      (a, b) => (a.x - place.x) ** 2 + (a.y - place.y) ** 2 - ((b.x - place.x) ** 2 + (b.y - place.y) ** 2),
+    );
+  return candidates.length ? { ...place, ...candidates[0] } : null;
+}
+function landingSurface(g, place = g) {
+  const r = g.dungeon.levels[place.depth].rooms[place.room],
+    h = environmentAt(r, place.x, place.y);
+  if (h.water >= 2) return 'deep water';
+  if (
+    ['villi', 'glowing villi', 'sand', 'ash', 'mud', 'straw', 'nest'].includes(h.terrain) ||
+    r.features.some((f) => at(f, place) && f.item?.kind === 'clothing')
+  )
+    return 'soft';
+  if (['rubble', 'bones', 'shards', 'ice'].includes(h.terrain)) return 'hard';
+  return 'ordinary';
+}
+
 function land(g) {
   if (status(g, 'open earth')) {
     delete g.effects['open earth'];
     return;
   }
   if (status(g, 'light')) return;
-  const roll = chance(g.rng, 0.1) ? 'broken' : chance(g.rng, 1 / 3) ? 'sprained' : null;
+  const ground=environmentAt(roomOf(g),g.x,g.y);
+  if(ground.fire&&!status(g,'fireproof')){
+    g.hp--;
+    g.logLine('the fire burns you');
+  }
+  if(ground.terrain==='shards'&&!g.items.some(it=>it.slot==='worn'&&it.place==='feet')) {
+    wound(g,'bleeding feet',1);g.logLine('the shards cut your feet');
+  }
+  const surface = landingSurface(g);
+  if (surface === 'deep water') {
+    affect(g, 'wet', 60);
+    g.logLine('you land in deep water');
+    return;
+  }
+  const impact = surface === 'soft' ? 0.5 : surface === 'hard' ? 1.5 : 1;
+  const roll = chance(g.rng, CONFIG.fall.broken * impact)
+    ? 'broken'
+    : chance(g.rng, CONFIG.fall.sprain * impact)
+      ? 'sprained'
+      : null;
   if (roll) {
     wound(g, roll === 'broken' ? 'broken leg' : 'sprained ankle', roll === 'broken' ? 3 : 2);
     g.logLine(roll);
@@ -75,17 +177,82 @@ function jumpDown(g, hole) {
     effort: 'climb',
     effortTurns: 0,
     complete() {
-      enter(g, hole.to);
+      const landing = openLanding(g, hole.to);
+      if (!landing) {
+        g.logLine('the landing is occupied');
+        return;
+      }
+      enter(g, landing);
       land(g);
     },
   };
 }
 
+// A satchel fits between the walls. Equipment tied outside a pack still
+// occupies space, even though it has left the player's hand.
+const isLarge = (it) => ['large', 'extra large'].includes(it.size);
+const outsideGear = (it) => ['hand', 'strap', 'holster'].includes(it.slot) && isLarge(it);
+export function narrowLoad(g) {
+  return g.items.some(
+    (it) => outsideGear(it) || (it.kind === 'pack' && it.slot === 'worn' && it.name !== 'satchel'),
+  );
+}
+function climbCost(stairs, way, gear, below) {
+  if (stairs) return [1, below ? 0 : 1];
+  if (way === 'chimney') return [8, below ? 1 : 4];
+  if (way === 'wheel') return [10, 2];
+  if (way === 'slope') return [6, below ? 0 : 1];
+  if (way === 'root') return [4, below ? 0 : 2];
+  if (gear?.kind === 'ladder') return [2, below ? 0 : 1];
+  return below ? [3, 1] : [4, 2];
+}
+function lookDown(g, f) {
+  const below = { ...g, ...f.to };
+  const { lit } = lighting(below, { player: false, observer: g });
+  const lines = [];
+  if (!status(g, 'blind')) {
+    for (const [dx, dy, position] of [
+      [0, 0, 'below'],
+      [0, -1, 'north'],
+      [1, -1, 'northeast'],
+      [1, 0, 'east'],
+      [1, 1, 'southeast'],
+      [0, 1, 'south'],
+      [-1, 1, 'southwest'],
+      [-1, 0, 'west'],
+      [-1, -1, 'northwest'],
+    ]) {
+      const x = f.to.x + dx,
+        y = f.to.y + dy;
+      if (x < 0 || y < 0 || x > 6 || y > 6 || !lit[y * 7 + x]) continue;
+      // Looking at the landing shows the ground; its opening is overhead.
+      let mark = landingDescription(below, x, y);
+      if (!dx && !dy) {
+        const surface = landingSurface(g, f.to);
+        if (surface === 'soft') mark += ' · soft landing';
+        if (surface === 'hard') mark += ' · hard landing';
+      }
+      lines.push(position + ' · ' + mark);
+    }
+  }
+  return { report: { title: 'below', lines: lines.length ? lines : ['dark'] } };
+}
+
 export function travelActions(g, target) {
   const room = roomOf(g);
   const options = [];
+  const nearestOpening =
+    !target && room.kind === 'abyss'
+      ? room.features
+          .filter((f) => f.abyss && f.kind === 'hole' && near(g, f))
+          .sort((a, b) => (a.x - g.x) ** 2 + (a.y - g.y) ** 2 - ((b.x - g.x) ** 2 + (b.y - g.y) ** 2))[0]
+      : null;
   for (const f of room.features) {
-    if (!f.to || !near(g, f) || (target && !at(f, target))) continue;
+    if (!f.to || (target && !at(f, target))) continue;
+    if (f.abyss && f.kind === 'hole') {
+      if (nearestOpening && f !== nearestOpening) continue;
+      if (!rims(room, f).some((p) => at(p, g))) continue;
+    } else if (!near(g, f)) continue;
     if (room.features.some((p) => p !== f && at(p, f) && ['chest', 'closet', 'bridge'].includes(p.kind)))
       continue;
     const below = f.to.depth > g.depth;
@@ -101,6 +268,24 @@ export function travelActions(g, target) {
         });
       continue;
     }
+    if (f.hatch?.shut) {
+      add(
+        'open hatch',
+        () => ({
+          turns: 2,
+          effort: 'work',
+          effortTurns: 1,
+          complete() {
+            soundAt(g.dungeon.levels[g.depth], g.room);
+            f.hatch.shut = false;
+            if (other?.hatch) other.hatch.shut = false;
+            g.logLine('the hatch opens');
+          },
+        }),
+        { keepPage: true },
+      );
+      continue;
+    }
     const stairs = f.kind.startsWith('stairs');
     const destinationRoom = g.dungeon.levels[f.to.depth].rooms[f.to.room];
     if (
@@ -109,11 +294,16 @@ export function travelActions(g, target) {
     )
       continue;
     const chamberReturn = !below && f.to.depth === 0 && other?.kind === 'hole';
-    const ledge = chamberReturn ? chamberLedge(destinationRoom, other) : null;
+    const ledge = chamberReturn
+      ? chamberLedge(destinationRoom, other)
+      : !below && other?.abyss
+        ? openLanding(g, f.to, rims(destinationRoom, other))
+        : null;
+    if (!below && other?.abyss && !ledge) continue;
     if (chamberReturn && !ledge) continue;
     const yards = (below ? room : destinationRoom).kind === 'abyss' ? 6 : 3;
     const carried = g.items.find((i) => i.kind === 'rope' && i.uses > 0 && (i.yards ?? 6) >= yards);
-    const ladder = g.items.find((i) => i.kind === 'ladder');
+    const ladder = g.items.find((i) => i.kind === 'ladder' && i.wear !== 3);
     const hook = g.items.some((i) => i.name === 'hook');
     const rig = f.gear;
     const climb = rig || (below && carried);
@@ -127,29 +317,92 @@ export function travelActions(g, target) {
       let label = stairs ? (below ? 'descend' : 'ascend') : below ? 'climb down' : 'climb up';
       if (f.way) label += ' · ' + f.way;
       add(label, () => {
-        const cost = stairs ? (below ? 0 : 1) : below ? 1 : 2;
+        const [turns, cost] = climbCost(stairs, f.way, climb, below);
+        if (f.way === 'chimney' && narrowLoad(g)) {
+          g.logLine('too wide to pass');
+          return 0;
+        }
+        if (f.way === 'wheel' && g.items.filter(outsideGear).length > 1) {
+          g.logLine('one large thing fits in the bucket');
+          return 0;
+        }
         if (!bedroomShaft && g.energy < cost) {
           g.logLine('spent');
           return 0;
         }
         return {
-          turns: stairs ? 1 : below ? 3 : 4,
+          turns,
           effort: 'climb',
           effortTurns: cost,
           complete() {
-            const parted = climb && !stairs && !f.way && !useClimb(g, climb, f, other);
-            // A rope parting on the ascent drops you back to its foot.
-            if (!parted || below) {
-              const landing = stairs ? stairLanding(f.to) : { ...f.to, ...ledge };
-              enter(g, landing);
+            const parted = climb?.kind === 'rope' && !stairs && !f.way && !useClimb(g, climb, f, other);
+            const slide = f.way === 'slope' && g.items.some(outsideGear) && chance(g.rng, 0.05);
+            if (f.way === 'wheel' || f.way === 'slope') soundAt(g.dungeon.levels[g.depth], g.room, slide);
+            if (slide) {
+              delete f.way;
+              if (other) delete other.way;
+              g.logLine('the slope gives way');
             }
-            if (parted) land(g);
+            // A rope parting on the ascent drops you back to its foot.
+            if ((!parted && !slide) || below) {
+              const landing = stairs ? stairLanding(f.to) : { ...f.to, ...ledge };
+              const clear = f.abyss || below ? openLanding(g, landing) : landing;
+              if (!clear) {
+                g.logLine('the landing is occupied');
+                return;
+              }
+              enter(g, clear);
+            }
+            if (parted || slide) land(g);
           },
         };
       });
     }
     const travelCount = options.length - firstOption;
-    if (stairs || f.way || !other) continue;
+    if (f.hatch && !rig) {
+      add(
+        'shut hatch',
+        () => ({
+          turns: 2,
+          effort: 'work',
+          effortTurns: 1,
+          complete() {
+            soundAt(g.dungeon.levels[g.depth], g.room);
+            f.hatch.shut = true;
+            if (other?.hatch) other.hatch.shut = true;
+            g.logLine('the hatch shuts');
+          },
+        }),
+        { keepPage: true },
+      );
+    }
+    if (f.way === 'root') {
+      const tool = g.items.find((it) => it.slot === 'hand');
+      if (tool && tool.wear !== 3 && (tool.blade || tool.lit)) {
+        add(
+          tool.lit ? 'burn root' : 'cut root',
+          () => ({
+            turns: tool.lit ? 10 : 4,
+            effort: 'work',
+            effortTurns: 2,
+            complete() {
+              delete f.way;
+              if (other) delete other.way;
+              g.logLine('the root falls');
+            },
+          }),
+          { keepPage: true },
+        );
+      }
+    }
+    // A look belongs to the hole page, never to the two short HUD places.
+    const offerLook = () => {
+      if (target && below && !stairs) add('look down', () => lookDown(g, f));
+    };
+    if (stairs || f.way || !other) {
+      offerLook();
+      continue;
+    }
     if (!rig) {
       for (const [gear, label] of [
         [below || hook ? carried : null, below ? 'secure the rope and let it down' : 'hook the rope'],
@@ -202,6 +455,7 @@ export function travelActions(g, target) {
     if (target && travelCount && options.length > firstOption + travelCount) {
       options.push(...options.splice(firstOption, travelCount));
     }
+    offerLook();
   }
   return options;
 }

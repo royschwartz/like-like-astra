@@ -1,8 +1,11 @@
 import { playerBlow, incomingBlow, weaponFails } from './life-combat.js';
 import { chance, pick, shuffle } from '../src/rng.js';
-import { affect, incomingDamage, loadResidue, outgoingDamage, status } from './resources-body.js';
+import { CONFIG } from '../src/config.js';
+import { affect, loadResidue, outgoingDamage, status } from './resources-body.js';
 import { takeItem, removeItem } from './resources-carry.js';
 import { newItem } from './resources-catalog.js';
+export { lordPageLines } from './life-lord-words.js';
+import { lordWants, roomAddress, sleepClue } from './life-lord-words.js';
 import { templeLords } from './life-lords.js';
 import { approach, distance, free, isWater, living, openSpot, updateHealth } from './life-space.js';
 
@@ -83,6 +86,10 @@ function teleport(g, l, depth, room, home = false) {
   if (!pos) return false;
   l.jump = { depth, room: room.id, ...pos, home, left: 3 };
   l.force -= cost;
+  if (depth === g.depth && g.effects?.['vertical gaze']?.left > 0 && !g.magic?.verticalClouded) {
+    g.mood = Math.min(1, (g.mood ?? 0) + 0.25);
+    g.logLine('a sign gathers on this level', 'warning');
+  }
   return true;
 }
 
@@ -270,18 +277,17 @@ export function tickLords(g, events) {
         continue;
       }
       if (chance(g.lordRng, (l.hit + (g.depth >= 11 ? 10 : 0)) / 100)) {
-        const harm = incomingDamage(g, l.blow);
+        const harm = incomingBlow(g, l, l.blow, events);
         if (harm && l.id === 9) pull(g, l, 1);
         if (harm >= g.hp && harm > 0) g.love = Math.max(0, g.love - 3);
         g.hp = Math.max(0, g.hp - harm);
         g.mood = Math.max(g.mood || 0, 0.85);
-        incomingBlow(g, l, harm, events);
       } else incomingBlow(g, l, 0, events);
     }
   }
 }
 
-export function strikeLord(g, l, weapon) {
+export function strikeLord(g, l, weapon, ranged) {
   const wasHelpless = helpless(g, l);
   l.met = true;
   provoke(l);
@@ -293,13 +299,14 @@ export function strikeLord(g, l, weapon) {
   // An elemental weapon's physical blow alone counts. The elemental rider never hits a lord.
   const color = weapon.color;
   const multiplier = color === l.bane ? 2 : color === l.color || color === l.kin ? 0.5 : 1;
-  if (!wasHelpless && !chance(g.lordRng, 0.8)) {
+  if (!ranged && !wasHelpless && !chance(g.lordRng, 0.8)) {
     playerBlow(g, l, 0);
     return;
   }
+  const physical = Math.max(1, Math.round(weapon.damage * (CONFIG.wears.damage[weapon.wear ?? 0] ?? 1)));
   const damage = Math.max(
     1,
-    Math.floor(outgoingDamage(g, weapon.damage + Number(l.markedUntil > g.turn)) * multiplier),
+    Math.floor(outgoingDamage(g, physical + Number(l.markedUntil > g.turn)) * multiplier),
   );
   if (weapon.coat?.uses && --weapon.coat.uses === 0) delete weapon.coat;
   l.hp = Math.max(0, l.hp - damage);
@@ -324,12 +331,14 @@ export function strikeLord(g, l, weapon) {
     return;
   }
   l.state = 'dead';
+  l.known = true;
   l.hostile = false;
   l.jump = null;
   g.crowns[l.slot] = true;
   g.love += 12 + l.taken;
   g.mood = Math.max(g.mood || 0, 0.85);
   g.logLine(l.name + ' dies', 'good');
+  g.logLine('a crown fills the ' + ['first','second','third'][l.slot] + ' slot of the great door', 'good');
   if (g.crowns.every(Boolean)) g.logLine('the great door opens');
   affect(g, 'triumphant', 250);
   g.dungeon.levels[l.depth].rooms[l.room].features.push({
@@ -356,6 +365,7 @@ function deathGoods(l) {
   if (l.id === 11)
     return [
       ...l.goods.splice(0),
+      ...(l.bought ?? []).splice(0),
       newItem('marrow', {
         kind: 'food',
         size: 'small',
@@ -429,10 +439,11 @@ export function lordActions(g, l) {
     });
     return actions;
   }
-  function offer(key, label, price, answer, once = true) {
+  function offer(key, label, price, answer, once = true, keepPage = false) {
     if (!l.asked[key] && g.love >= price)
       actions.push({
         label,
+        keepPage,
         run: () => {
           if (l.asked[key] || g.love < price || answer() === false) return 0;
           if (once) l.asked[key] = true;
@@ -450,8 +461,22 @@ export function lordActions(g, l) {
       }
     });
   }
+  function answer(key, label, price, lines) {
+    offer(key, label, price, () => {
+      l.known = true;
+      l.answer = typeof lines === 'function' ? lines() : lines;
+      g.logLine(l.answer[0]);
+    }, true, true);
+  }
+  answer('want', 'ask what it wants', 1, [lordWants[l.id]]);
+  answer('stock', 'ask what it has', 1, () => {
+    if (l.id === 11) return l.goods.length ? l.goods.map(it => it.name) : ['its pack is empty'];
+    if (l.id === 7) return ['a cold flame', 'a map of this level'];
+    return ['fruit', 'a branch', 'a ladder of living wood', 'sap for a wound'];
+  });
   offer('name', 'ask its name', 1, () => {
     l.known = true;
+    l.answer = [l.name];
     g.logLine(l.name);
   });
   for (const other of g.lords) {
@@ -462,7 +487,9 @@ export function lordActions(g, l) {
       l.id === 11 ? 4 : l.bane === other.color ? 1 : 2,
       () => {
         other.known = true;
-        g.logLine(other.name + ', ' + other.weakness + ', ' + other.bane);
+        l.known = true;
+        l.answer = [other.name + ', ' + other.weakness + ', ' + other.bane];
+        g.logLine(l.answer[0]);
       },
     );
   }
@@ -479,26 +506,65 @@ export function lordActions(g, l) {
     }
     offer('lords', 'ask who rules here · 2 love', 2, () => {
       for (const other of g.lords) other.known = true;
-      g.logLine(g.lords.map((other) => other.name).join(', '));
+      l.answer = g.lords.map(other => other.name);
+      g.logLine(l.answer.join(', '));
     });
+    for (const other of g.lords.filter(other => other !== l && living(other))) {
+      answer('sleep' + other.id, 'ask how ' + (other.known ? other.name : other.seenAs) + ' sleeps · 2 love', 2,
+        [sleepClue[other.id]]);
+    }
+    const held = g.items.find(item => item.slot === 'hand');
+    if (held && held.name !== 'golden key' && !held.contents?.length && !held.specimen && !held.stone) {
+      const price = held.wear >= 3 ? 1 : held.element || ['large','extra large'].includes(held.size) ? 3 : 2;
+      actions.push({label:'sell ' + held.name + ' · ' + price + ' love', run:() => {
+        if (held.slot !== 'hand' || !removeItem(g,held)) return 0;
+        (l.bought ??= []).push(held);
+        g.love += price;
+        g.logLine('love +' + price, 'good');
+        return 1;
+      }});
+    }
+    const identify = g.items.find(it => it.slot === 'hand' && it.element && !it.knownPower);
+    if (identify) offer('read ' + identify.name, 'ask about ' + identify.name + ' · 2 love', 2, () => {
+      identify.knownPower = true;
+      l.known = true;
+      l.answer = [identify.name + ' · ' + identify.element];
+      g.logLine(l.answer[0]);
+    }, true, true);
     const ways = g.dungeon.levels[g.depth];
     if (Object.values(ways.rooms).some((r) => r.features.some((f) => f.to?.depth > g.depth)))
       offer('ways' + g.depth, 'ask the ways down · 1 love', 1, () => {
         const cells = Object.values(ways.rooms).filter((r) => r.features.some((f) => f.to?.depth > g.depth));
-        g.logLine(cells.map((r) => r.kind).join(', '));
+        l.answer = cells.map(roomAddress);
+        g.logLine(l.answer.join(', '));
       });
     offer(
       'touch',
       'accept its touch · 3 love',
       3,
       () => {
-        if (status(g, 'unnoticed')) affect(g, 'poisoned', 100);
-        else affect(g, 'unnoticed', 100);
+        const face = status(g, 'unnoticed') ? 'poisoned' : 'unnoticed';
+        affect(g, face, 100);
+        g.logLine(face, face === 'unnoticed' ? 'good' : 'bad');
       },
       false,
     );
   }
-  if (l.id === 7) sell('cold flame', 3, { kind: 'light', size: 'small', fuel: 500, lit: true, radius: 3 });
+  if (l.id === 7) {
+    sell('cold flame', 3, { kind: 'light', size: 'small', fuel: 500, lit: true, radius: 3 });
+    const key = 'map' + g.depth;
+    answer(key, 'ask for a map · 4 love', 4, () => {
+      const floor = g.dungeon.levels[g.depth];
+      const known = Object.values(floor.rooms).map(roomAddress);
+      (g.lordMaps ??= {})[g.depth] = known;
+      return known;
+    });
+    if (g.lordMaps?.[g.depth] && g.page?.id === 'entity')
+      actions.push({label:'read the map',keepPage:true,run:() => {
+        l.answer = [...g.lordMaps[g.depth]];
+        return 0;
+      }});
+  }
   if (l.id === 9) {
     if (l.fruitReady <= g.turn && g.belly < 2)
       offer(
@@ -508,9 +574,11 @@ export function lordActions(g, l) {
         () => {
           l.fruitReady = g.turn + 50;
           g.belly = Math.min(2, g.belly + 1);
-          loadResidue(g, 'deep green', 3);
-          if (status(g, 'fed')) affect(g, 'swallowed', 100);
-          else affect(g, 'fed', 200);
+          loadResidue(g, 'deep green', 5);
+          l.passUntil = g.turn + 200;
+          const face = status(g, 'fed') ? 'swallowed' : 'fed';
+          affect(g, face, face === 'fed' ? 200 : 100);
+          g.logLine(face, face === 'fed' ? 'good' : 'bad');
         },
         false,
       );
@@ -530,4 +598,23 @@ export function lordActions(g, l) {
       },
     });
   return actions;
+}
+
+export function treeAtPassage(g, dir) {
+  if (g.depth !== 12 || g.room !== 8 || dir !== 'w') return null;
+  const tree = g.lords.find(lord => lord.id === 9 && living(lord) && !lord.inTransit && sameRoom(g, lord));
+  if (!tree) return null;
+  const passUntil = tree.passUntil ?? (tree.fruitReady > 0 ? tree.fruitReady + 150 : 0);
+  return passUntil > g.turn ? null : tree;
+}
+
+export function rootTollPage(g, tree) {
+  const lines = ['roots stretch across the passage'];
+  const fruit = lordActions(g, tree).find(a => a.label === 'eat its fruit');
+  if (fruit) lines.push('a branch holds out its fruit');
+  else if (tree.hostile) lines.push('the roots hold fast');
+  else if (tree.fruitReady > g.turn) lines.push('the branch is bare');
+  else if (g.belly >= 2) lines.push('you are too full to eat');
+  else lines.push('the branch stays out of reach');
+  return { title: 'roots', lines, options: fruit ? [fruit] : [] };
 }

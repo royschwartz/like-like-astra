@@ -63,7 +63,12 @@ const canFullscreen = esoteric && !!(document.fullscreenEnabled || document.webk
 // Explicit seed links start a reproducible run. Ordinary launches resume Astra.
 let saveStore = null;
 if (astra && !new URLSearchParams(location.search).has('seed')) {
-  try { saveStore = await (await import('../astra/save.js')).openSave(window.indexedDB); } catch {}
+  let journal;
+  try { journal = window.sessionStorage; } catch {}
+  try {
+    const { openSave } = await import('../astra/save.js');
+    saveStore = await openSave(window.indexedDB, journal, () => location.reload());
+  } catch {}
 }
 const previous = saveStore ? await saveStore.load(canFullscreen).catch(() => null) : null;
 if (previous) {
@@ -71,9 +76,12 @@ if (previous) {
   const { menuSettings } = await import('../astra/menu.js');
   Object.assign(previous, menuSettings(readLook(previous.look), readOutlines() ?? previous.outlines));
 }
-const game = previous ?? newGame({ seed: readSeed(), look: readLook(), outlines: readOutlines(), edition: document.documentElement.dataset.edition, opening: esoteric, fullscreen: canFullscreen });
-const opening = view(game);
-const size = opening.room.size ?? Math.sqrt(opening.cells.length);
+let game = previous ?? newGame({ seed: readSeed(), look: readLook(), outlines: readOutlines(), edition: document.documentElement.dataset.edition, opening: esoteric, fullscreen: canFullscreen });
+if (!previous && saveStore) {
+  try { game = await saveStore.start(game); } catch {}
+}
+let currentView = view(game);
+const size = currentView.room.size ?? Math.sqrt(currentView.cells.length);
 // the square that means more, a new version of it each time one is made (esoteric)
 const more = esoteric ? await import('../esoteric/more.js') : null;
 // going up and down stairs: the treads fold away and the screen rolls over (decision 346)
@@ -82,7 +90,7 @@ const stairs = esoteric ? await import('../esoteric/stairs.js') : null;
 const pixels = esoteric ? await import('../esoteric/pixels.js') : null;
 const cellPainter = astra ? (await import('../astra/map.js')).paintAstra : edition?.paintEsoteric;
 const renderer = createRenderer(document, { cellPainter, moreMark: more?.moreMark, dots: more?.threeDots, size, stairs: stairs?.createStairs, pixels: pixels?.pixelMask });
-renderer.draw(opening);
+renderer.draw(currentView);
 const timing = renderer.timing;
 
 let stepTimer = null; // the next step of a fast move
@@ -98,11 +106,11 @@ function run(action) {
     if (e && e.type === 'fullscreen') setFullscreen(e.on);
   }
   if (saveStore) {
-    try { saveStore.write(game); } catch { /* The current run is still playable. */ }
+    saveStore.write(game, action);
   }
-  const v = view(game);
-  renderer.draw(v, events);
-  nextStep(v, events);
+  currentView = view(game);
+  renderer.draw(currentView, events);
+  nextStep(currentView, events);
   return events;
 }
 
@@ -155,8 +163,11 @@ function nextStep(v, events) {
 function stop() {
   clearTimeout(stepTimer);
   stepTimer = null;
-  const events = act(game, { type: 'stop' }) || [];
-  renderer.draw(view(game), events);
+  const action = { type: 'stop' };
+  const events = act(game, action) || [];
+  saveStore?.write(game, action);
+  currentView = view(game);
+  renderer.draw(currentView, events);
 }
 
 // Can (x, y) be looked at? Its look event (with the way there), or null. Looking is free
@@ -168,12 +179,12 @@ function lookAt(x, y) {
 
 // Have you ever seen (x, y)? A dark cell can be gone to but not observed.
 const known = (x, y) => {
-  const c = view(game).cells?.[y * size + x];
+  const c = currentView.cells?.[y * size + x];
   return !!c && c.state !== 'unknown';
 };
 
 const isPlayer = (x, y) => {
-  const p = view(game).player;
+  const p = currentView.player;
   return !!p && p.x === x && p.y === y;
 };
 
@@ -181,7 +192,7 @@ const isPlayer = (x, y) => {
 // has nothing on it, is nothing to drag to: letting go there goes nowhere (decision 262).
 function obstruction(at) {
   if (!esoteric || !at) return false;
-  const c = view(game).cells?.[at.y * size + at.x];
+  const c = currentView.cells?.[at.y * size + at.x];
   return !!c && c.state !== 'unknown' && !c.thing && (c.t === 'wall' || c.t === 'void');
 }
 
@@ -225,7 +236,7 @@ function dispatch(action) {
       renderer.clearAim();
       return;
   }
-  if (stepTimer || view(game).going) {
+  if (stepTimer || currentView.going) {
     stop();
     return false;
   }
@@ -260,9 +271,9 @@ function dispatch(action) {
 // until something is said, an event opens, or you die or change floors. Then the finger
 // has to be lifted and put back down to wait on.
 function waited(action) {
-  const before = view(game).fresh;
+  const before = currentView.fresh;
   const events = run(action);
-  const v = view(game);
+  const v = currentView;
   const over = events.some((e) => e && ['death', 'restart', 'descend', 'ascend', 'event'].includes(e.type));
   return !over && !v.event && !v.menu && !v.inv && v.fresh === before;
 }
@@ -277,7 +288,7 @@ function waited(action) {
 // under it doesn't hold the press back (December 5: "I got stuck on corpse page", the list
 // emptied and nothing to press). Only the settings' menu, which opens over a page, does.
 function turn(repeated, target = null) {
-  const { event, menu } = view(game);
+  const { event, menu } = currentView;
   if (!event || menu?.id === 'sys') return false;
   if (event.out) {
     if (target?.closest?.('[data-memory], [data-item]')) return false;
@@ -294,7 +305,7 @@ bindInput(document.getElementById('screen'), dispatch, { graceMs: timing.graceMs
 // Hidden, nothing goes on by itself: no fast move. (input.js drops a gesture under way.)
 document.addEventListener('visibilitychange', () => {
   if (!document.hidden) return;
-  if (stepTimer || view(game).going) stop();
+  if (stepTimer || currentView.going) stop();
 });
 
 window.__likelike = { game, act, view, renderer };

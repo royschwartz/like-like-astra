@@ -138,7 +138,8 @@ for (const [name, material] of [
 ])
   define(name, 'ladder', 'large', { material, uses: material === 'rope' ? 16 : null });
 define('hook', 'tool', 'small', {});
-define('arrows', 'ammo', 'small', { count: 6 });
+define('arrows', 'ammo', 'small', { count: 6, damage: 1, pointed: true, wear: 0 });
+define('arrow', 'ammo', 'tiny', { damage: 1, pointed: true, wear: 0 });
 define('flute', 'tool', 'small', {});
 define('dynamite', 'dynamite', 'small', {});
 define('battery', 'battery', 'medium', { charges: 8 });
@@ -171,22 +172,28 @@ for (const [name, size, uses] of [
   ['sewing kit', 'tiny', 4],
   ['tape', 'small', 4],
   ['matches', 'tiny', 10],
+  ['lamp oil', 'small', 2],
   ['salt', 'small', 6],
   ['fishing line', 'tiny', 1],
-  ['sickle', 'medium', 0],
-  ['shovel', 'large', 0],
-  ['pickaxe', 'large', 0],
-  ['crowbar', 'medium', 0],
   ['ball', 'small', 0],
   ['snare', 'small', 0],
   ['jaw trap', 'medium', 0],
 ])
   define(name, 'tool', size, { uses });
+for (const [name, size, damage, edge] of [
+  ['sickle', 'medium', 2, 'blade'],
+  ['shovel', 'large', 2, 'blunt'],
+  ['pickaxe', 'large', 3, 'pointed'],
+  ['crowbar', 'medium', 2, 'blunt'],
+]) {
+  define(name, 'tool', size, { damage, wear: 0, [edge]: true });
+}
 define('golden key', 'key', 'tiny', {});
 for (const [name, fuel, radius, size] of [
   ['torch', 400, 2.5, 'medium'],
   ['candle', 300, 1.5, 'small'],
   ['lantern', 400, 3.5, 'medium'],
+  ['safety lamp', 400, 2.5, 'medium'],
 ]) {
   define(name, 'light', size, { fuel, radius, lit: false, ...(name === 'torch' && { damage: 1, wear: 0 }) });
 }
@@ -231,6 +238,7 @@ const descriptions = {
   sling: 'a leather cup on two cords. fits a pocket',
   bow: 'a curved stave, strung. too long for a holster',
   arrows: '6 shafts, fletched. tied in a bundle',
+  arrow: 'a single shaft, fletched',
   'bone club': 'a long bone, knobbed at both ends. fits a holster',
   'broken bottle': 'the neck of a bottle, jagged',
   'brass knuckles': 'four metal rings, joined',

@@ -39,7 +39,7 @@ export function createRenderer(root = document, { marks: withMarks = true, cellP
   const invRows = $('inv-rows');
   const eventEl = $('event');
   // These pages can contain a full pack or a long list of abilities on a short phone.
-  const scrollPages = new Set(['abilities', 'inventory', 'item', 'throw', 'chest', 'closet', 'putBack', 'hole', 'psyche', 'stats', 'options']);
+  const scrollPages = new Set(['abilities', 'inventory', 'item', 'throw', 'chest', 'closet', 'putBack', 'putIn', 'hole', 'psyche', 'stats', 'options']);
   const astra = eventEl?.ownerDocument?.documentElement?.dataset?.fork === 'astra';
   const eventLines = $('event-lines');
   const eventLinks = $('event-links');
@@ -326,6 +326,7 @@ export function createRenderer(root = document, { marks: withMarks = true, cellP
 
   function startSlide(dir) {
     endSlide();
+    if (win.matchMedia?.('(prefers-reduced-motion: reduce)').matches) return;
     const ghost = map.cloneNode(true);
     ghost.removeAttribute('id');
     ghost.setAttribute('aria-hidden', 'true');
@@ -879,6 +880,16 @@ export function createRenderer(root = document, { marks: withMarks = true, cellP
         if (l.look) el.classList.add(l.look); // the title's: name, version, instructions
         // where a thing you carry is, in brackets (December 1: "sneakers [worn]")
         el.textContent = l.bracket ? `[${words(l.text)}]` : words(l.text);
+        if (l.crown) {
+          box.classList.add('crown-slots');
+          const sign = doc.createElement('span');
+          sign.className = 'crown-sign';
+          sign.dataset.color = l.crown.color;
+          sign.toggleAttribute('data-filled', l.crown.filled);
+          sign.style.setProperty('--crown', l.crown.mask);
+          sign.setAttribute('aria-hidden', 'true');
+          el.prepend(sign);
+        }
         if (l.heading) el.classList.add('heading'); // what brought a memory, over it
         // "you gain a new memory": its underlined word opens the memory's page (data-memory)
         if (l.link?.memory) linkGained(el, { name: l.link.name, memory: l.link.memory });
@@ -992,6 +1003,14 @@ export function createRenderer(root = document, { marks: withMarks = true, cellP
         // Items (and memories) are things in a list, under the text, not choices; the
         // choices, marked with an arrow, come after them (decision 305).
         const part = Number.isInteger(o.part) ? partBox(o.part) : null;
+        if (part && Number.isInteger(o.roomIndex)) {
+          part.classList.add('room-plan');
+          link.setAttribute('aria-label', o.label);
+          link.title = o.label;
+          link.textContent = o.glyph;
+          link.toggleAttribute('data-here', !!o.current);
+          link.style.gridArea = `${1 + Math.floor(o.roomIndex / 3)} / ${1 + o.roomIndex % 3}`;
+        }
         (part ?? (o.kind === 'item' && eventItems ? eventItems : eventLinks)).appendChild(link);
         // only a memory keeps the square that means more (December 1: "get rid of the squares
         // near given items")
@@ -1226,8 +1245,9 @@ export function createRenderer(root = document, { marks: withMarks = true, cellP
     });
   }
 
-  // Ignore presses until the stairs finish or the event choices appear.
-  return { draw, timing, showAim, clearAim, flashAim, showLook, dropLook, goOn, busy: () => passageTimer !== null || !!stairs?.playing(), stairs, destroy() {
+  // An incoming room is still moving under the player's finger.
+  const busy = () => passageTimer !== null || !!stairs?.playing() || (astra && !!slide);
+  return { draw, timing, showAim, clearAim, flashAim, showLook, dropLook, goOn, busy, stairs, destroy() {
     stopPassages();
     stopSong();
     if (stairs) stairs.stop();

@@ -1,41 +1,6 @@
 import { test, expect } from '@playwright/test';
 
-const map = page => page.locator('#map');
-const event = page => page.locator('#event');
-const tile = (page, label) => map(page).locator('[data-cell]').and(page.getByLabel(label, { exact: true })).first();
-
-async function choose(page, label) {
-  const choice = event(page).getByRole('button', { name: new RegExp('^' + RegExp.escape(label) + '(?: \\[.*\\])?$') });
-  await choice.tap();
-}
-
-async function wake(page) {
-  await page.goto('/');
-  await expect(event(page)).toBeVisible();
-  await expect.poll(async () => {
-    if (await event(page).isHidden()) return true;
-    const rise = event(page).getByRole('button', { name: /^rise(!| from your bed)$/ });
-    if (await rise.isVisible()) await rise.tap();
-    else await event(page).tap({ position: { x: 12, y: 36 } });
-    return false;
-  }, { timeout: 20_000, intervals: [100] }).toBe(true);
-  await expect(tile(page, 'you')).toBeVisible();
-}
-
-async function level(page, n, room) {
-  await expect(page.locator('#log')).toContainText('level ' + n + ' · ' + room);
-}
-
-async function openTile(page, label, id) {
-  // Running halts if the player picks something up or a creature appears.
-  // The next tap resumes from that square, just as it would on the phone.
-  await expect.poll(async () => {
-    if (await event(page).isVisible()) return event(page).getAttribute('data-id');
-    await tile(page, label).tap();
-    await page.waitForFunction(() => !window.__likelike.game.going);
-    return event(page).isVisible().then(visible => visible ? event(page).getAttribute('data-id') : null);
-  }, { intervals: [200], timeout: 6000 }).toBe(id);
-}
+import { choose, event, level, openTile, tile, wake } from './controls.js';
 
 // All game input in these tests goes through the visible touch controls.
 // The simulation is read solely to wait for a walk and to check a saved turn.

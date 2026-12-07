@@ -6,7 +6,7 @@ import { los } from '../src/fov.js';
 import { int, pick, chance } from '../src/rng.js';
 import { takeItem } from './resources-carry.js';
 import { materials } from './resources-matter.js';
-import { distance, free } from './life-space.js';
+import { distance, free, swallow } from './life-space.js';
 
 const at = (a, b) => a.x === b.x && a.y === b.y;
 const tile = (room, p) => room.tiles[p.y * 7 + p.x];
@@ -67,17 +67,6 @@ export function firstEncounter(g, animal, { strike, back }) {
     },
     options,
   };
-}
-
-export function toadReadout(room, e) {
-  const read = TEXT.readout;
-  let name = read.who.toad;
-  if (e.vigour) name = read.modified(read.modifier[e.vigour < 0 ? 'weakened' : 'grown'], name);
-  if (e.hp < e.maxHp) name = read.modified(read.modifier.wounded, name);
-  const doing =
-    e.state === 'sleeping' ? 'sleeping' : e.hostile ? 'hostile' : e.state === 'eating' ? 'eating' : 'awake';
-  const ground = tile(room, e);
-  return [name, doing, ground === 'floor' ? 'dirt' : ground].join(', ');
 }
 
 export function firstGroundActions(g, target, visibleHostile) {
@@ -225,6 +214,7 @@ export function toadDay(g, e, level, moveNear, setVigour, acceptMeal) {
     }
     if (offered.item.laidByPlayer && g.room === e.room && los(room.tiles, e.x, e.y, g.x, g.y))
       acceptMeal(g, e);
+    swallow(e, offered.item, t);
     room.features.splice(room.features.indexOf(offered), 1);
   } else if (e.ate >= life.fill) {
     endMeal();
@@ -239,13 +229,18 @@ export function toadDay(g, e, level, moveNear, setVigour, acceptMeal) {
     return;
   } else {
     const stock = worms(room);
-    if (stock?.count > 0) stock.count--;
-    else {
+    if (stock?.count > 0) {
+      swallow(e, stock, t);
+      stock.count--;
+    } else {
       const i = e.y * 7 + e.x;
       room.tiles[i] = 'dirt';
       (room.grazedGrass ??= []).push({ i, back: t + CONFIG.grass.back });
       const plant = room.stocks?.find((s) => s.name === purple);
-      if (plant?.count > 0) plant.count--;
+      if (plant?.count > 0) {
+        swallow(e, plant, t);
+        plant.count--;
+      }
     }
   }
   e.state = 'eating';

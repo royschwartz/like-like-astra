@@ -1,6 +1,7 @@
 import { chance, pick } from '../src/rng.js';
 import { here } from './resources-carry.js';
 import { distance } from './life-space.js';
+import { effectiveWill } from './resources-body.js';
 
 // Age here is time on the body, independent of the level a condition came from.
 const illnesses = {
@@ -19,7 +20,12 @@ const active = (g, name) => {
   return d && d.age >= illnesses[name].hidden;
 };
 export function infect(g, name, odds = 1) {
-  if (!illnesses[name] || g.illnesses[name] || !chance(g.bodyRng, odds)) return false;
+  if (!illnesses[name] || g.illnesses[name]) return false;
+  // Fixed exposures have already taken hold. For a chance exposure, each
+  // point of will changes the existing roll by five points in a hundred.
+  const will = odds < 1 ? effectiveWill(g) - (g.residue[0] >= 8 ? 2 : 0) : 10;
+  const risk = odds < 1 ? Math.max(0.05, Math.min(0.95, odds + (10 - will) * 0.05)) : odds;
+  if (!chance(g.bodyRng, risk)) return false;
   g.illnesses[name] = { age: 0, stage: 0, washed: 0 };
   if (!illnesses[name].hidden) g.logLine?.(illnesses[name].word);
   return true;
@@ -91,6 +97,11 @@ export function balks(g, p, e) {
   const d = g.dreads[source];
   return !!d && (d.grade >= 3 || d.blockedUntil > g.turn);
 }
+export function filtersAir(g) {
+  const mask = g.items.find((i) => i.slot === 'worn' && i.place === 'face' && !(i.wear >= 3));
+  if (mask?.name === 'gas mask' && (mask.filter ?? 200) > 0) return true;
+  return ['cloth mask', 'gas mask'].includes(mask?.name) && g.turn % 2 === 1;
+}
 export function conditionsTurn(g, effort) {
   const r = here(g),
     bridge = r.features.some((f) => f.kind === 'bridge' && f.x === g.x && f.y === g.y),
@@ -98,15 +109,9 @@ export function conditionsTurn(g, effort) {
     step = ['move', 'hardStep'].includes(effort),
     wet = tile.includes('water');
   const gas = Object.entries(r.gas ?? {}).find(([, n]) => n >= 3)?.[0];
-  const mask = g.items.find((i) => i.place === 'face' && i.slot === 'worn');
-  const smoke =
-    !!gas &&
-    !g.effects['holding breath'] &&
-    (!mask ||
-      (mask.name === 'cloth mask' && g.turn % 2 === 0) ||
-      (mask.name === 'gas mask' && (mask.filter ?? 200) <= 0));
-  if (gas && mask?.name === 'gas mask' && g.turn % 2 === 0)
-    mask.filter = Math.max(0, (mask.filter ?? 200) - 1);
+  const mask = g.items.find((i) => i.place === 'face' && i.slot === 'worn' && !(i.wear >= 3));
+  const smoke = !!gas && !g.effects['holding breath'] && !filtersAir(g);
+  if (gas && mask?.name === 'gas mask') mask.filter = Math.max(0, (mask.filter ?? 200) - 1);
   g.badAirTurns = smoke ? g.badAirTurns + 1 : 0;
   if (g.badAirTurns >= 10) infect(g, 'cough');
   if (gas === 'marsh air' && g.turn % 25 === 0 && !mask) infect(g, 'ague', 0.1);
@@ -177,7 +182,7 @@ export function conditionsTurn(g, effort) {
   for (const w of g.injuries)
     if (
       !w.washed &&
-      !w.tended &&
+      (!w.tended || w.ragged) &&
       w.grade >= 2 &&
       !w.festering &&
       g.turn % 150 === 0 &&

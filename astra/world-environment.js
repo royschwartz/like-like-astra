@@ -118,7 +118,7 @@ export function buildGround(room, layout, lit, depth) {
           : ['falls', 'young river', 'dark mirror'].includes(room.kind)
             ? 'winding'
             : 'cave';
-  if (depth === 1 && room.wall === 'straight') room.style = 'tiled';
+  if (room.wall === 'straight') room.style = 'tiled';
   room.cutWall = [];
   room.lights = [];
   room.gas = {};
@@ -136,7 +136,7 @@ export function buildGround(room, layout, lit, depth) {
   }
   for (const key of Object.keys(room.exits)) {
     const s = sides[key];
-    room.tiles[s.y * 7 + s.x] = 'passage';
+    if (room.passages[key].kind !== 'secret') room.tiles[s.y * 7 + s.x] = 'passage';
   }
   room.beds = room.tiles.map((t) => (waters[t] ? 'rock' : t));
   if (lit) room.lights.push({ kind: 'lantern', x: 0, y: 2, radius: 4.5 });
@@ -158,6 +158,9 @@ export function addFeature(room, kind, x, y, props = {}) {
   if (terrainAt(room, x, y) === 'wall') throw Error('fixture in wall ' + room.kind + ' ' + kind);
   const f = { kind, x, y, ...props };
   room.features.push(f);
+  // An opening in the ceiling hangs over the ground. Water, thorns, fire
+  // and soft earth below it are precisely what a fall can land in.
+  if(kind==='ceiling')return f;
   const i = y * 7 + x;
   room.heights[i] = 1;
   if (waters[room.tiles[i]] || room.fire[i] || room.tiles[i] === 'brambles' || room.tiles[i] === 'thorns') {
@@ -197,6 +200,15 @@ export function cutThorns(room, x, y) {
   room.beds[i] = 'dirt';
   return true;
 }
+// A local machinery noise wakes an animal without giving it a grudge. A
+// collapse travels the whole level, including into a closed bedroom.
+export function soundAt(level, roomId, great = false) {
+  for (const animal of level.animals ?? []) {
+    if (animal.hp > 0 && animal.state === 'sleeping' && (animal.room === roomId || great))
+      animal.awakeAt = Math.min(animal.awakeAt, level.lifeTurn + 1);
+  }
+}
+
 function addGas(room, kind, n) {
   room.gas[kind] = Math.min(8, (room.gas[kind] ?? 0) + n);
 }
@@ -218,16 +230,18 @@ function tickFire(room, rng) {
     }
   }
 }
-function changeWater(room, rng, rise) {
-  const eligible = interior.filter(({ x, y }) => {
+function waterSquares(room, rise) {
+  return interior.filter(({ x, y }) => {
     const i = y * 7 + x;
     return (
       room.heights[i] <= 1 &&
       terrainAt(room, x, y) !== 'wall' &&
-      !room.features.some((f) => f.x === x && f.y === y) &&
+      !room.features.some((f) => f.kind!=='ceiling' && f.x === x && f.y === y) &&
       (rise ? !waters[room.tiles[i]] : waters[room.tiles[i]])
     );
   });
+}
+function changeWater(room, rng, rise, eligible = waterSquares(room, rise)) {
   if (!eligible.length) return false;
   const p = pick(rng, eligible),
     i = p.y * 7 + p.x;
@@ -241,9 +255,20 @@ function changeWater(room, rng, rise) {
   } else room.tiles[i] = room.beds[i];
   return true;
 }
+// A flooded passage has a low sill. Two measures of water seal it. Its
+// two mouths can share one saved object or be separate in an older game.
+function changePassageWater(level, room, rise) {
+  for (const [dir, passage] of Object.entries(room.passages)) {
+    if (passage.kind !== 'flooded' && passage.flood == null) continue;
+    const back = level.rooms[room.exits[dir]].passages[sides[dir].opposite];
+    const water = Math.min(2, Math.max(0, (passage.flood ?? 2) + (rise ? 1 : -1)));
+    passage.flood = back.flood = water;
+    passage.kind = back.kind = water ? 'flooded' : 'open';
+  }
+}
 function carriesAir(passage) {
   if (!passage || passage.kind === 'great door' || passage.kind === 'flooded') return false;
-  return !passage.closed || passage.kind === 'bars' || passage.kind === 'rubble';
+  return !passage.closed || ['bars', 'rubble', 'secret'].includes(passage.kind);
 }
 
 // Work from one snapshot of each source. A puff may reach a sleeping level
@@ -264,7 +289,12 @@ function moveGas(level, dungeon) {
       if (!n || weight === 'level') continue;
       if (dungeon)
         for (const f of room.features) {
-          if (!f.to || f.to.depth < 1 || !['hole', 'ceiling', 'stairsUp', 'stairsDown'].includes(f.kind))
+          if (
+            !f.to ||
+            f.to.depth < 1 ||
+            f.hatch?.shut ||
+            !['hole', 'ceiling', 'stairsUp', 'stairsDown'].includes(f.kind)
+          )
             continue;
           if (f.to.depth > level.depth ? weight !== 'heavy' : weight !== 'light') continue;
           const next = dungeon.levels[f.to.depth].rooms[f.to.room];
@@ -289,6 +319,14 @@ export function stepEnvironment(level, dungeon) {
   const turn = ++level.elapsed,
     rng = level.environmentRng;
   for (const room of Object.values(level.rooms)) {
+    for (const root of room.features) {
+      if (root.way !== 'root' || !room.fire[root.y * 7 + root.x] || !dungeon) continue;
+      delete root.way;
+      const other = dungeon.levels[root.to.depth].rooms[root.to.room].features.find(
+        (f) => f.x === root.to.x && f.y === root.to.y && f.way === 'root',
+      );
+      if (other) delete other.way;
+    }
     tickFire(room, rng);
     if (turn % 5 !== 0) continue;
     for (const [kind, amount] of Object.entries(room.gas)) {
@@ -313,11 +351,21 @@ export function stepEnvironment(level, dungeon) {
       );
     if (room.variable === 'spring' && turn % (level.depth <= 3 ? 200 : 50) === 0)
       changeWater(room, rng, true);
-    if (room.drain?.open && turn % 10 === 0) changeWater(room, rng, false);
+    if (room.drain?.open && turn % 10 === 0) {
+      // The sill still holds water after the room's ground has emptied.
+      changeWater(room, rng, false);
+      changePassageWater(level, room, false);
+    }
     if (room.sluice?.open && turn % 10 === 0) {
       const target = level.rooms[room.sluice.outlet];
-      if (target && target.kind !== 'throne room' && changeWater(room, rng, false))
-        changeWater(target, rng, true);
+      if (target && target.kind !== 'throne room') {
+        const space = waterSquares(target, true);
+        if (space.length && changeWater(room, rng, false)) {
+          changeWater(target, rng, true, space);
+          changePassageWater(level, room, false);
+          changePassageWater(level, target, true);
+        }
+      }
     }
   }
   if (turn % 5 === 0) moveGas(level, dungeon);

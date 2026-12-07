@@ -139,6 +139,10 @@ const CARRY_SUPPLIES = [
   [3, 3, 4, 1, ['cooler']],
   [3, 2, 4, 2, ['bucket']],
 ];
+const LIGHT_SUPPLIES = [
+  [3, 3, 4, 1, ['lamp oil']],
+  [6, 1, 4, 2, ['safety lamp', 'lamp oil']],
+];
 function restoreItem(it) {
   if (!it) return;
   const base = goods[it.name];
@@ -151,15 +155,27 @@ function restoreItem(it) {
     it.kind = base.kind;
     it.dressTurns ??= base.dressTurns;
   }
-  if (it.name === 'torch') {
+  if (base?.damage) {
     it.damage ??= base.damage;
-    it.wear ??= 0;
+    it.wear ??= base.wear;
+    for (const edge of ['blade', 'blunt', 'pointed']) {
+      if (base[edge]) it[edge] ??= true;
+    }
+    it.description ??= newItem(it.name).description;
   }
   if (base?.holds) it.holds ??= base.holds;
   for (const child of it.contents ?? []) restoreItem(child.item);
 }
-export function restoreCarrying(g) {
-  if (g.carryRevision >= 1) return;
+function addSupplies(g, supplies) {
+  for (const [depth, id, x, y, names] of supplies) {
+    const box = g.dungeon.levels[depth]?.rooms[id]?.features.find(
+      (f) => f.kind === 'chest' && f.x === x && f.y === y,
+    );
+    if (!box) continue;
+    for (const name of names) if (!box.items.some((it) => it.name === name)) box.items.push(newItem(name));
+  }
+}
+function restoreItemProperties(g) {
   for (const it of g.items) restoreItem(it);
   for (const level of g.dungeon.levels) {
     if (!level) continue;
@@ -169,12 +185,9 @@ export function restoreCarrying(g) {
         for (const it of feature.items ?? []) restoreItem(it);
       }
   }
-  for (const [depth, id, x, y, names] of CARRY_SUPPLIES) {
-    const box = g.dungeon.levels[depth]?.rooms[id]?.features.find(
-      (f) => f.kind === 'chest' && f.x === x && f.y === y,
-    );
-    if (box) for (const name of names) box.items.push(newItem(name));
-  }
+}
+function restoreFirstSupplies(g) {
+  addSupplies(g, CARRY_SUPPLIES);
   const worms = g.dungeon.levels[1]?.rooms[1]?.stocks?.find((s) => s.name === 'worms');
   if (worms && worms.capacity === 6) {
     worms.count = Math.max(0, worms.count - 2);
@@ -182,7 +195,13 @@ export function restoreCarrying(g) {
     worms.regrow = 60;
     worms.growAt = Math.min(worms.growAt ?? Infinity, (g.dungeon.levels[1].rooms[1].localTurn ?? 0) + 60);
   }
-  g.carryRevision = 1;
+}
+export function restoreCarrying(g) {
+  if (g.carryRevision >= 2) return;
+  restoreItemProperties(g);
+  if (!(g.carryRevision >= 1)) restoreFirstSupplies(g);
+  addSupplies(g, LIGHT_SUPPLIES);
+  g.carryRevision = 2;
 }
 export function populateResources(g) {
   for (const level of Object.values(g.dungeon.levels))

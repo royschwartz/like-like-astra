@@ -1,6 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { newGame } from '../astra/game.js';
+import { act, newGame, view } from '../astra/game.js';
+import { makeRng } from '../src/rng.js';
+import { TEXT } from '../src/text.js';
 import {
   resourceActions,
   inventoryActions,
@@ -10,6 +12,10 @@ import {
   wound,
   revivalCost,
   status,
+  tread,
+  stepTime,
+  filtersAir,
+  describeItem,
 } from '../astra/resources.js';
 import { book } from '../astra/resources-magic.js';
 import { newItem } from '../astra/resources-catalog.js';
@@ -371,4 +377,255 @@ test('keeping still restores breath at the combat rate for a visible hostile lor
   lord.room = 3;
   tick(g, 3);
   assert.equal(g.energy, 4);
+});
+
+test('cut feet come from a step onto bare dirt; waits, grass, bridges, tiles and sound sneakers protect', () => {
+  const g = fresh();
+  const sneaker = newItem('sneakers', { slot: 'worn' });
+  g.feetRng = makeRng(35);
+  assert.equal(tread(g), false);
+  go(g, 1, 4, 2, 2);
+  assert.equal(tread(g), false);
+  go(g, 1, 4, 2, 3);
+  const room = g.dungeon.levels[1].rooms[4];
+  room.features.push({ kind: 'bridge', x: 2, y: 3 });
+  assert.equal(tread(g), false);
+  room.features.pop();
+  g.items.push(sneaker);
+  assert.equal(tread(g), false);
+  for (let i = 0; i < 10; i++) act(g, { type: 'wait' });
+  assert.equal(g.feetRng.s, 35);
+  sneaker.wear = 3;
+  act(g, { type: 'move', dir: 'e' });
+  assert.ok(g.log.some((line) => line.text === TEXT.affliction.gotFeet));
+  const foot = g.injuries.find((w) => w.name === TEXT.affliction.feet);
+  assert.equal(foot?.grade, 1);
+  assert.equal(g.bleeding, 0);
+  const delays = [];
+  for (let i = 0; i < 3; i++) {
+    tread(g);
+    delays.push(stepTime(g));
+  }
+  assert.deepEqual(delays.sort(), [1, 1, 2]);
+  tick(g, 150);
+  assert.ok(!g.injuries.includes(foot));
+  assert.ok(g.log.some((line) => line.text === TEXT.affliction.healsFeet));
+});
+
+test('a continuous fume renews poison without resetting damage, and a worn filter wears out', () => {
+  const g = fresh();
+  go(g, 9, 5, 2, 2);
+  const room = g.dungeon.levels[9].rooms[5];
+  const mask = newItem('gas mask', { slot: 'worn', filter: 3 });
+  g.items.push(mask);
+  room.gas.fume = 8;
+  act(g, { type: 'wait' });
+  assert.equal(mask.filter, 2);
+  assert.ok(!status(g, 'poisoned'));
+  assert.equal(filtersAir(g), true);
+  g.items = [];
+  for (let i = 0; i < 27; i++) act(g, { type: 'wait' });
+  assert.ok(g.hp <= 8);
+  assert.ok(g.log.some((line) => line.text === '[poison, −1 hp]'));
+  assert.ok(attributes(g).includes('poisoned'));
+  assert.ok(mask.filter > 0);
+  g.items.push(mask);
+  mask.filter = 0;
+  assert.ok(describeItem(g, mask).includes('spent filter'));
+  const filtration = [filtersAir(g)];
+  act(g, { type: 'wait' });
+  filtration.push(filtersAir(g));
+  assert.deepEqual(filtration.sort(), [false, true]);
+});
+
+test('a player sees blood loss, dresses it from the item page, and then recovers by resting', () => {
+  const g = fresh();
+  g.turn = 29;
+  g.bleeding = 1;
+  const bandage = newItem('bandage', { slot: 'hand' });
+  g.items.push(bandage);
+  act(g, { type: 'wait' });
+  assert.equal(g.hp, 9);
+  assert.equal(g.log.at(-1).text, '[blood loss, −1 hp]');
+  act(g, { type: 'menu', id: 'inv' });
+  for (const label of ['bandage', 'stop the bleeding']) {
+    const index = view(g).event.options.findIndex((o) => o.label === label);
+    assert.ok(index >= 0, label);
+    act(g, { type: 'choose', index });
+  }
+  assert.equal(g.turn, 35);
+  assert.equal(g.bleeding, 0);
+  assert.ok(!g.items.includes(bandage));
+  assert.equal(g.log.at(-1).text, '[the bleeding stops]');
+  for (let i = 0; i < 10; i++) act(g, { type: 'wait' });
+  assert.equal(g.hp, 10);
+});
+
+test('one hunger warning per crossing, a partly eaten meal, and an extinguished torch are visible', () => {
+  const g = fresh();
+  g.belly = 0.502;
+  g.hp = 7;
+  const torch = newItem('torch', { slot: 'hand', lit: true, fuel: 2 });
+  const bread = newItem('bread', { slot: 'pocket' });
+  g.items.push(torch, bread);
+  for (let i = 0; i < 5; i++) act(g, { type: 'wait' });
+  assert.equal(g.log.filter((l) => l.text === '[you are hungry]').length, 1);
+  assert.ok(g.log.some((l) => l.text === TEXT.log.torchOut));
+  assert.equal(torch.lit, false);
+  takeAction(inventoryActions(g, bread), 'eat bread');
+  assert.equal(g.hp, 7);
+  assert.ok(g.belly > 1);
+  assert.ok(describeItem(g, bread).includes('partly eaten'));
+  assert.equal(g.log.at(-1).text, '[you eat the bread]');
+  g.belly = 0.002;
+  for (let i = 0; i < 251; i++) act(g, { type: 'wait' });
+  assert.equal(g.vigourLost, 1);
+  assert.ok(g.log.some((l) => l.text === '[you are starving]'));
+  assert.ok(g.log.some((l) => l.text === '[you are weakened]'));
+});
+
+test('setting a limb uses the selected stick and preserves unrelated sticks', () => {
+  const g = fresh();
+  const tape = newItem('tape', { slot: 'pocket' }),
+    staff = newItem('staff', { slot: 'hand' }),
+    torch = newItem('torch', { slot: 'holster' });
+  g.items.push(tape, staff, torch);
+  wound(g, 'broken leg', 3);
+  finish(g, takeAction(inventoryActions(g, tape), 'set broken leg · staff'));
+  assert.ok(!g.items.includes(staff));
+  assert.ok(g.items.includes(torch));
+  assert.ok(attributes(g).includes('broken leg [set]'));
+  assert.equal(tape.uses, 3);
+});
+
+test('the healing machine stops blood loss in time to complete its fifty-turn treatment', () => {
+  const g = fresh();
+  go(g, 9, 5, 2, 2);
+  const machine = g.dungeon.levels[9].rooms[5].features.find((f) => f.kind === 'healingMachine');
+  machine.battery = newItem('battery', { charges: 3 });
+  g.hp = 3;
+  g.bleeding = 1;
+  g.blood = 2;
+  wound(g, 'cut arm', 2);
+  const arm = g.injuries[0];
+  arm.festering = true;
+  g.illnesses['wound-fever'] = { age: 0, stage: 0, washed: 0 };
+  act(g, { type: 'travel', x: machine.x, y: machine.y });
+  const index = view(g).event.options.findIndex((o) => o.label === 'treat cut arm · 3 charges');
+  assert.ok(index >= 0);
+  const result = act(g, { type: 'choose', index });
+  assert.ok(!result.some((e) => e.type === 'death'));
+  assert.equal(g.hp, g.maxHp);
+  assert.equal(g.blood, 1);
+  assert.equal(g.bleeding, 0);
+  assert.equal(machine.battery.charges, 0);
+  assert.ok(!g.illnesses['wound-fever']);
+  assert.ok(!g.injuries.includes(arm));
+});
+
+test('a cold wall lantern cannot light a torch; swimming puts it out and a lamp can be refilled', () => {
+  const g = fresh(),
+    room = g.dungeon.levels[0].rooms[0],
+    torch = newItem('torch', { slot: 'hand' });
+  g.items = [torch];
+  room.lights = [{ kind: 'lantern', radius: 0, x: g.x, y: g.y }];
+  room.lanterns = [];
+  assert.ok(!resourceActions(g).some((a) => a.label === 'light torch'));
+  const matches = newItem('matches', { slot: 'pocket' });
+  g.items.push(matches);
+  takeAction(resourceActions(g), 'light torch');
+  assert.equal(matches.uses, 9);
+  assert.equal(torch.lit, true);
+  go(g, 6, 6, 3, 3);
+  const water = g.dungeon.levels[6].rooms[6];
+  water.tiles[24] = 'deep water';
+  const bridge = { kind: 'bridge', x: 3, y: 3 };
+  water.features.push(bridge);
+  tick(g, 1);
+  assert.equal(torch.lit, true);
+  water.features.splice(water.features.indexOf(bridge), 1);
+  tick(g, 1);
+  assert.equal(torch.lit, false);
+  assert.ok(describeItem(g, torch).includes('wet'));
+  go(g, 0, 0, 1, 2);
+  tick(g, 59);
+  assert.ok(!resourceActions(g).some((a) => a.label === 'light torch'));
+  tick(g, 1);
+  takeAction(resourceActions(g), 'light torch');
+  const oil = newItem('lamp oil', { slot: 'pocket' }),
+    lamp = newItem('safety lamp', { slot: 'holster', fuel: 1 });
+  g.items.push(oil, lamp);
+  finish(g, takeAction(inventoryActions(g, oil), 'fill safety lamp'));
+  assert.equal(oil.uses, 1);
+  assert.equal(lamp.fuel, 400);
+});
+
+test('the starting dagger and a shirt provide two real dressings even when both hands and pockets are occupied', () => {
+  const g = fresh(),
+    shirt = newItem('shirt', { slot: 'worn', pockets: 1 }),
+    dagger = newItem('dagger', { slot: 'hand' }),
+    key = newItem('golden key', { slot: 'pocket' });
+  g.items = [shirt, dagger, key];
+  takeAction(inventoryActions(g, shirt), 'cut into rags');
+  const loose = g.dungeon.levels[0].rooms[0].features.filter((f) => f.kind === 'item').map((f) => f.item);
+  assert.equal(shirt.wear, 3);
+  assert.ok(loose.includes(key));
+  assert.deepEqual(
+    loose.filter((i) => i.name === 'rag').map((i) => i.uses),
+    [1, 1],
+  );
+  assert.ok(!inventoryActions(g, shirt).some((a) => a.label === 'cut into rags'));
+});
+
+test('attributes lead with what is ending the player, and order the injuries by severity', async () => {
+  const { effectiveWill } = await import('../astra/resources.js');
+  const g = fresh();
+  assert.equal(effectiveWill(g), 11);
+  g.belly = 0;
+  g.love = 0;
+  g.awake = 1300;
+  g.blood = 2;
+  g.bleeding = 1;
+  g.breathless = true;
+  g.effects.poisoned = { left: 50, power: 1 };
+  g.residue[0] = 16;
+  g.dungeon.levels[0].rooms[0].tiles[g.y * 7 + g.x] = 'fire';
+  wound(g, 'scratched foot');
+  wound(g, 'broken head', 3);
+  g.illnesses.fleas = { age: 20, washed: 0, stage: 0 };
+  g.vigourLost = 1;
+  g.dreads.water = { grade: 1 };
+  const values = attributes(g);
+  assert.deepEqual(values.slice(2, 10), [
+    'empty',
+    'bleeding',
+    'choking',
+    'burning',
+    'poisoned',
+    'putrid',
+    'starving',
+    'weakened',
+  ]);
+  assert.ok(values.indexOf('broken head') < values.indexOf('scratched foot'));
+  assert.ok(values.indexOf('lousy') > values.indexOf('scratched foot'));
+  assert.ok(values.indexOf('pale') > values.indexOf('lousy'));
+  assert.ok(values.indexOf('dread [water]') > values.indexOf('pale'));
+  assert.equal(effectiveWill(g), 3);
+  g.effects.resolute = { left: 25, power: 3 };
+  assert.equal(effectiveWill(g), 6);
+});
+
+test('inspecting food or a dressing explains why the player cannot use it', () => {
+  const g = fresh(),
+    food = newItem('bread'),
+    bandage = newItem('bandage');
+  g.belly = 2;
+  assert.ok(describeItem(g, food).includes('[you are full]'));
+  const beast = g.dungeon.levels[1].animals.find((a) => a.name === 'hare');
+  go(g, 1, beast.room, beast.x - 1, beast.y);
+  Object.assign(beast, { hostile: true, state: 'hostile', awakeAt: 0 });
+  g.belly = 1;
+  g.bleeding = 1;
+  assert.ok(describeItem(g, food).some((l) => l.includes('cannot eat')));
+  assert.ok(describeItem(g, bandage).some((l) => l.includes('quiet moment')));
 });

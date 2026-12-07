@@ -8,6 +8,21 @@ export const occupies = (e, x, y) =>
 export const living = (entity) => entity.hp > 0;
 export const isWater = (tile) => /water|pool|stream|flood|drowned|awash/.test(tile);
 
+// A strong colour passes from a stock to its eater and then to its meat.
+// Ordinary animals and slight food keep their own colour.
+export function swallow(e, food, turn) {
+  const weight = food.weight ?? food.taint ?? 0;
+  if (!food.color || weight < 3) return;
+  e.naturalColor ??= e.color;
+  e.mealTaint = { color: food.color, weight, until: turn + 500 };
+  e.color = food.color;
+}
+export function clearOldMeal(e, turn) {
+  if (!e.mealTaint || e.mealTaint.until > turn) return;
+  e.color = e.naturalColor;
+  delete e.mealTaint;
+}
+
 export function bodies(g, depth, roomId) {
   const animals = g.dungeon.levels[depth]?.animals || [];
   return [...animals, ...g.lords].filter(
@@ -43,7 +58,7 @@ export function free(g, e, depth, room, x, y, spawn = false) {
       if (occupants.some((o) => o !== e && occupies(o, sx, sy))) return false;
       if (
         room.features.some(
-          (f) => f.x === sx && f.y === sy && !['item', 'carcass', 'stock', 'lantern'].includes(f.kind),
+          (f) => f.x === sx && f.y === sy && !['item', 'carcass', 'stock', 'lantern'].includes(f.kind) && !(f.kind === 'ceiling' && f.abyss),
         )
       )
         return false;
@@ -114,7 +129,7 @@ export function animalDeath(g, animal, byPlayer = false) {
     name: animal.name,
     color: animal.color,
     species: animal.species,
-    taint: animal.taint ?? 0,
+    taint: Math.max(animal.mealTaint?.weight ?? 1, animal.taint ?? 0),
     x: animal.x,
     y: animal.y,
     meat,

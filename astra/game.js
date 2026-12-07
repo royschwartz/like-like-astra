@@ -10,10 +10,14 @@ import { flight, release } from './missiles.js';
 import { inventoryPage, storagePage, gainedItem } from './inventory.js';
 import { menuPage, menuSettings, hudStats, abilityColor, abilityRow, senseControl, waitColor } from './menu.js';
 import { firstEncounter, firstGroundActions } from './life-first.js';
+import { lordPageLines, treeAtPassage, rootTollPage } from './life-domain.js';
+import { animalName } from './life-watch.js';
 import { sensedRoom, worthSensing, visibleCreatures, visibleHostile, observeSquare } from './perception.js';
 import { collectGround } from './resources-carry.js';
 import { affect } from './resources-body.js';
 import { chamber, furnitureActions } from './chamber.js';
+import { crownSlots } from './crowns.js';
+import { planPage } from './plan.js';
 import {
   makeDungeon,
   passageDestination,
@@ -28,8 +32,11 @@ import {
   resourceActions,
   weaponInHand,
   tickBody,
+  reportBreath,
   status,
   stepTime,
+  tread,
+  filtersAir,
   wound,
   revivalCost,
   balks,
@@ -38,9 +45,11 @@ import {
 import {
   near,
   at,
+  abyssRim,
   roomOf,
   featureAt,
   enter,
+  narrowLoad,
   travelActions,
   bridgeActions,
   blastAction,
@@ -149,6 +158,8 @@ function restart(g) {
 function onDeath(g) {
   close(g);
   g.going = null;
+  g.logLine(TEXT.log.youDie, 'bad');
+  g.breathless = false;
   if (g.love === 0) {
     g.ended = 'lost';
     show(g, { id: 'ending' });
@@ -160,8 +171,24 @@ function onDeath(g) {
   g.mood = Math.max(0.75, g.mood);
   for (const injury of g.injuries || []) injury.bleeding = false;
   g.bleeding = 0;
-  enter(g, g.bed, false);
-  g.logLine('awake', 'story');
+  enter(g, wakingPlace(g), false);
+  g.logLine('you wake beside your bed', 'story');
+}
+
+function wakingPlace(g) {
+  const place = g.bed;
+  const room = g.dungeon.levels[place.depth].rooms[place.room];
+  const bed = room.features.find(f => f.kind === 'bed');
+  if (!bed) return place;
+  const floor = obstacles(room);
+  const there = { ...g, ...place };
+  const open = ({ x, y }) => x > 0 && x < 6 && y > 0 && y < 6 &&
+    !['wall', 'bed', 'chest', 'closet', 'hole'].includes(floor[y * 7 + x]) &&
+    !entitiesAt(there, x, y).length;
+  if (open(place)) return place;
+  const squares = NEIGHBOURS.map(([dx, dy]) => ({ x: bed.x + dx, y: bed.y + dy }));
+  const nearby = [{ x: bed.x, y: bed.y + 1 }, ...squares].find(open);
+  return nearby ? { ...place, ...nearby } : place;
 }
 
 function hazards(g, effort) {
@@ -171,23 +198,33 @@ function hazards(g, effort) {
   const bridge = room.features.some((f) => f.kind === 'bridge' && at(f, g));
   if (!bridge && h.fire && !status(g, 'fireproof')) {
     g.hp--;
+    g.logLine('the fire burns you', 'bad');
     g.mood = Math.max(0.55, g.mood);
   }
-  const mask = g.items.some((i) => i.slot === 'worn' && /mask/.test(i.name) && i.wear < 3);
+  const mask = filtersAir(g);
   const afloat = status(g, 'solid water') || g.items.some((i) => i.slot === 'worn' && i.name === 'life vest');
   if (!bridge && h.water && !afloat) affect(g, 'wet', 20);
-  if (h.thick && h.gas === 'fume' && !mask && !status(g, 'holding breath')) affect(g, 'poisoned', 30);
+  if (h.thick && h.gas === 'fume' && !mask && !status(g, 'holding breath')) {
+    if (!status(g, 'poisoned')) g.logLine('the fumes catch in your throat', 'bad');
+    affect(g, 'poisoned', 30);
+  }
   if (
     ((!bridge && h.water >= 3 && !afloat) ||
       (h.thick && (h.gas === 'dead air' || (h.gas === 'smoke' && !mask)))) &&
     !status(g, 'holding breath')
   ) {
+    if (!g.breathless) g.logLine(h.water >= 3 && !bridge && !afloat ? 'you are under water' : 'there is no air', 'bad');
+    g.breathless = true;
     if (g.energy >= 1) g.energy--;
-    else g.hp--;
-  }
+    else {
+      g.hp--;
+      g.logLine('you cannot breathe', 'bad');
+    }
+  } else g.breathless = false;
   if ((effort === 'move' || effort === 'hardStep') && !bridge && h.thorns && chance(g.rng, h.thorns)) {
     g.hp--;
     wound(g, 'scratch', 1);
+    g.logLine('the thorns cut you', 'bad');
   }
 }
 function spend(g, result, events) {
@@ -200,7 +237,7 @@ function spend(g, result, events) {
   const start = pos(g);
   let completed = true;
   for (let i = 0; i < turns; i++) {
-    const health = g.hp, firstEvent = events.length;
+    const health = g.hp, energy = g.energy, firstEvent = events.length;
     g.turn++;
     tickBody(g, i < effortTurns ? effort : 'idle');
     result?.progress?.();
@@ -208,6 +245,7 @@ function spend(g, result, events) {
     tickLife(g, events);
     hazards(g, effort);
     tickFuse(g);
+    reportBreath(g, energy);
     g.mood = Math.max(0, g.mood - 0.002);
     if (g.hp <= 0) {
       onDeath(g);
@@ -296,7 +334,7 @@ function interact(g, x, y) {
   const target = { x, y },
     e = entitiesAt(g, x, y)[0];
   if (e) {
-    observeEntity(g, e);
+    observeEntity(g, e, { opened: true });
     show(g, { id: 'entity', target, entity: e });
   } else {
     const f = featureAt(roomOf(g), target);
@@ -369,9 +407,15 @@ function pageContent(g) {
     return { event, options };
   }
   switch (p.id) {
+    case 'roots':
+      ({ title, lines, options } = rootTollPage(g, p.lord));
+      break;
     case 'report':
       title = p.report.title;
-      lines = p.report.lines;
+      if (p.report.plan) {
+        id = 'astra-plan';
+        ({ lines, options } = planPage(g, p.report, to));
+      } else lines = p.report.lines;
       break;
     case 'options':
     case 'attributes':
@@ -421,9 +465,7 @@ function pageContent(g) {
         options = [...contents.options, ...options.filter((a) => a.label !== 'push' && a.label !== 'pull')];
       }
       if (f?.kind === 'throneDoor' || f?.kind === 'computer') {
-        lines = g.lords.map(
-          (l, i) => (l.met ? l.name : 'crown ' + (i + 1)) + ' · ' + (g.crowns[i] ? 'crowned' : 'empty'),
-        );
+        lines = crownSlots(g);
         if (f.kind === 'computer' && g.crowns.every(Boolean))
           options.unshift(
             button('use computer', () => {
@@ -436,13 +478,17 @@ function pageContent(g) {
         lines.push(g.awake < 300 ? 'rested' : 'awake');
       if (f?.locked) lines.push(f.locked === true ? 'locked' : 'locked · ' + f.locked);
       if (f?.gear && f.kind !== 'hole') lines.push(f.gear.name + ' · ' + (f.gear.uses ?? '∞'));
+      if (f && !at(f, g) && near(f, g) && !fixtureBlocks(f) && !directionAt(f.x, f.y) &&
+          !['hole', 'stairsUp', 'stairsDown'].includes(f.kind)) {
+        options.push(button('step here', () => ({ step: p.target })));
+      }
       break;
     }
     case 'entity': {
       const encounter = firstEncounter(g, p.entity, { strike: attackChoice(g, p.entity).run, back: () => back(g) });
       if (encounter) return encounter;
-      title = p.entity.kind === 'lord' && !p.entity.known ? p.entity.seenAs : p.entity.name;
-      lines = [p.entity.state].filter(Boolean);
+      title = entityName(g, p.entity);
+      lines = p.entity.kind === 'lord' ? lordPageLines(g, p.entity) : [p.entity.state].filter(Boolean);
       if (entitiesAt(g, p.target.x, p.target.y).includes(p.entity))
         options = [...lifeActions(g, p.target), attackChoice(g, p.entity)];
       break;
@@ -453,7 +499,7 @@ function pageContent(g) {
       break;
     case 'ending':
       title = g.ended === 'won' ? 'three crowns' : 'game over';
-      lines = g.ended === 'won' ? g.lords.map((l) => l.name) : [];
+      lines = g.ended === 'won' ? crownSlots(g, true) : [];
       options = [button('restart', () => ({ restart: true }))];
       break;
   }
@@ -477,6 +523,11 @@ function runOption(g, option, events) {
   if (previous) delete previous.notice;
   const logBefore = g.nextLogId;
   const result = option.run();
+  if (result?.step) {
+    close(g);
+    move(g, result.step, events);
+    return;
+  }
   if (result?.effect) events.push(result.effect);
   if (result?.report) {
     show(g, { id: 'report', report: result.report }, true);
@@ -502,8 +553,13 @@ function runOption(g, option, events) {
   }
 }
 
-function route(g, target) {
-  if (!inside(target)) return [];
+function entityName(g, e) {
+  if (e.species) return animalName(g, e);
+  return e.known ? e.name : e.seenAs ?? e.name;
+}
+
+function planTravel(g, target) {
+  if (!inside(target)) return { path: [] };
   const room = roomOf(g),
     index = target.y * 7 + target.x,
     shown = vision(g);
@@ -521,23 +577,37 @@ function route(g, target) {
     return (x === 0 || x === 6 || y === 0 || y === 6) && x !== 3 && y !== 3 ? 'wall' : 'floor';
   });
   const standing = g.y * 7 + g.x;
-  const pass = (i) => {
+  const throughGround = (i) => {
     if (i === standing) return true;
     if (['wall', 'bed', 'closet', 'chest', 'hole', 'passage'].includes(known[i])) return false;
-    // A stair can be a destination only. Walking past it must never change floors.
-    if (shown[i] && room.features.some(f => f.kind.startsWith('stairs') && f.y * 7 + f.x === i)) return false;
-    return !shown[i] || !entitiesAt(g, i % 7, Math.floor(i / 7)).some(e => e.kind !== 'apparition');
+    return !(shown[i] && room.features.some(f => f.kind.startsWith('stairs') && f.y * 7 + f.x === i));
   };
-  const plainWall = known[index] === 'wall' &&
-    !room.lights?.some(l => at(l, target)) && !(room.wall === 'thorny' && !room.cutWall.includes(index));
-  const goals = plainWall
-    ? NEIGHBOURS.map(([dx, dy]) => ({ x: target.x + dx, y: target.y + dy }))
-        .filter(inside).map(p => p.y * 7 + p.x).filter(pass)
-    : [index];
-  const dist = stepsFrom(known, goals, pass);
-  const path = walkDown(known, dist, g.x, g.y, target.x, target.y) || [];
-  const firstUnknown = path.findIndex((p) => !room.seen?.[p.y * 7 + p.x] && !shown[p.y * 7 + p.x]);
-  return firstUnknown < 0 ? path : path.slice(0, firstUnknown + 1);
+  const blocker = i => shown[i] && entitiesAt(g, i % 7, Math.floor(i / 7)).find(e => e.kind !== 'apparition');
+  const pass = i => i === standing || (throughGround(i) && !blocker(i));
+  const side = directionAt(target.x, target.y);
+  const plainWall = known[index] === 'wall' && room.passages[side]?.kind !== 'secret'
+    && !room.lights?.some(l => at(l, target)) && !(room.wall === 'thorny' && !room.cutWall.includes(index));
+  const rim = known[index] === 'hole' && (shown[index] || room.seen?.[index]) ? abyssRim(g, target) : null;
+  const approach = rim ?? (plainWall ? NEIGHBOURS.map(([dx, dy]) => ({ x: target.x + dx, y: target.y + dy })).filter(inside) : null);
+  const goals = approach ? approach.map(p => p.y * 7 + p.x).filter(throughGround) : [index];
+  const pathWith = allowed => {
+    const ends = approach ? goals.filter(allowed) : goals;
+    return walkDown(known, stepsFrom(known, ends, allowed), g.x, g.y, target.x, target.y);
+  };
+  let path = pathWith(pass), blocked;
+  if (!path && !plainWall) {
+    // An occupied bottleneck: approach the animal the player can actually see.
+    // A tap through it must never strike it or silently send the player nowhere.
+    const through = pathWith(throughGround) ?? [];
+    const stop = through.findIndex(p => !at(p, target) && blocker(p.y * 7 + p.x));
+    if (stop >= 0) {
+      blocked = blocker(through[stop].y * 7 + through[stop].x);
+      path = through.slice(0, stop);
+    }
+  }
+  path ??= [];
+  const firstUnknown = path.findIndex(p => !room.seen?.[p.y * 7 + p.x] && !shown[p.y * 7 + p.x]);
+  return { path: firstUnknown < 0 ? path : path.slice(0, firstUnknown + 1), blocked, atRim: rim?.some(p => at(g, p)) };
 }
 function cross(g, edge, dir, events) {
   const dest = passageDestination(g.dungeon, { ...pos(g), ...edge }, dir, g.crowns.filter(Boolean).length);
@@ -545,8 +615,18 @@ function cross(g, edge, dir, events) {
     interact(g, edge.x, edge.y);
     return;
   }
+  const tree = treeAtPassage(g, dir);
+  if (tree) {
+    show(g, { id: 'roots', lord: tree });
+    return;
+  }
   const passage = roomOf(g).passages[dir];
+  if ((passage.kind === 'narrow' || g.dungeon.levels[g.depth].rooms[dest.room].kind === 'narrow room') && narrowLoad(g)) {
+    g.logLine('too wide to pass with this load');
+    return;
+  }
   enter(g, dest);
+  tread(g);
   events.push({ type: 'room', dir });
   const submerged = passage.kind === 'flooded' && !status(g, 'solid water') &&
     !g.items.some(it => it.slot === 'worn' && it.name === 'life vest');
@@ -558,7 +638,7 @@ function cross(g, edge, dir, events) {
     wound(g, 'scratch', 1);
     g.hp--;
   }
-  spend(g, { turns: submerged ? 2 : 1, effort: submerged ? 'hardStep' : 'move' }, events);
+  spend(g, { turns: Math.max(stepTime(g), submerged ? 2 : 1), effort: submerged ? 'hardStep' : 'move' }, events);
 }
 function move(g, target, events, explicit = false) {
   const room = roomOf(g);
@@ -596,6 +676,15 @@ function move(g, target, events, explicit = false) {
     if (environmentActions(g, target).length) interact(g, x, y);
     return false;
   }
+  if (f?.kind === 'bed') {
+    const choices = resourceActions(g, f).filter(option => option.at === f);
+    if (choices.some(option => option.label !== 'sleep')) interact(g, x, y);
+    else if (choices.length) {
+      g.logLine(TEXT.log.sleep, 'good');
+      runOption(g, choices[0], events);
+    } else g.logLine(g.awake < 300 ? TEXT.log.notTired : 'you cannot sleep here now');
+    return false;
+  }
   // A tap on ordinary ground is a step. Open a walkable fixture only
   // when it actually offers a choice; arrows can walk under a hanging rope.
   if (f && (fixtureBlocks(f) || f.kind === 'hole' ||
@@ -610,6 +699,7 @@ function move(g, target, events, explicit = false) {
   g.x = x;
   g.y = y;
   collectGround(g);
+  tread(g);
   const water =
     g.depth > 0 &&
     !room.features.some((p) => p.kind === 'bridge' && at(p, target)) &&
@@ -636,7 +726,7 @@ export function act(g, a) {
   }
   if (a.type === 'look')
     return !g.page && inside(a)
-      ? [{ type: 'look', x: a.x, y: a.y, path: g.aiming ? flight(g, a) : route(g, a) }]
+      ? [{ type: 'look', x: a.x, y: a.y, path: g.aiming ? flight(g, a) : planTravel(g, a).path }]
       : [];
   if (a.type === 'stop') {
     g.going = null;
@@ -645,7 +735,7 @@ export function act(g, a) {
   g.actionStart = g.nextLogId;
   if (a.type !== 'continue') g.going = null;
   if (g.aiming && a.type === 'travel' && inside(a)) {
-    spend(g, release(g, a), events);
+    spend(g, release(g, a, events), events);
     rememberRoom(g);
     return events;
   }
@@ -698,7 +788,8 @@ export function act(g, a) {
       const detail = seen && observedDetails(g, a, e, f);
       const line = detail ? [base, detail].join(', ') : base;
       events.push({ type: 'observe', x: a.x, y: a.y });
-      spend(g, { turns: 1, effort: 'observe', complete() {
+      const watching = e?.kind === 'animal';
+      spend(g, { turns: watching ? 0 : 1, effort: 'observe', complete() {
         if (self) g.selfUntil = g.turn + CONFIG.selfTurns;
         g.logLine(line, 'observe');
       } }, events);
@@ -714,8 +805,8 @@ export function act(g, a) {
           g.going = null;
           show(g, { id: 'inventory' });
         } else {
-          const path = route(g, target),
-            step = path[0];
+          const plan = planTravel(g, target);
+          const step = plan.path[0];
           if (step) {
             const there = at(step, target);
             g.going = there ? null : { x: target.x, y: target.y };
@@ -727,7 +818,13 @@ export function act(g, a) {
               const now = visibleCreatures(g);
               if (now.some(e => e.hostile || (!wasVisible.includes(e) && !at(e, target)))) g.going = null;
             }
-          } else g.going = null;
+          } else {
+            g.going = null;
+            if (plan.atRim) interact(g, target.x, target.y);
+            else if (plan.blocked) {
+              g.logLine(entityName(g, plan.blocked) + ' blocks the way');
+            }
+          }
         }
       }
     }

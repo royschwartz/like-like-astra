@@ -10,6 +10,7 @@ import {
   environmentAt,
   lightGround,
   sides,
+  soundAt,
   terrainAt,
 } from './world-environment.js';
 export {
@@ -33,10 +34,35 @@ export function passageDestination(dungeon, pos, dir, crowns = 0) {
   if (pass.kind === 'great door') {
     if ((Array.isArray(crowns) ? crowns.filter(Boolean).length : crowns) < 3) return null;
   } else if (pass.closed) return null;
-  const { dx, dy, x, y } = side;
-  if (!((pos.x === x && pos.y === y) || (pos.x === x - dx && pos.y === y - dy))) return null;
+  const { dx, dy } = side;
+  if (!((pos.x === side.x && pos.y === side.y) || (pos.x === side.x - dx && pos.y === side.y - dy)))
+    return null;
   const other = sides[side.opposite];
-  return { depth: pos.depth, room: room.exits[dir], x: other.x - other.dx, y: other.y - other.dy };
+  const id = room.exits[dir],
+    next = roomAt(dungeon, { depth: pos.depth, room: id });
+  const x = other.x - other.dx,
+    y = other.y - other.dy;
+  const here = next.features.filter((f) => f.x === x && f.y === y);
+  if (
+    here.some((f) => f.kind === 'hole') &&
+    !here.some((f) => ['chest', 'closet', 'bridge'].includes(f.kind))
+  ) {
+    // A remembered or rigged shaft in an older game can be immediately
+    // inside the mouth of the passage. Step around its rim on arrival.
+    for (const sign of [-1, 1]) {
+      const sx = x + other.dy * sign,
+        sy = y + other.dx * sign;
+      if (
+        terrainAt(next, sx, sy) !== 'wall' &&
+        !next.features.some(
+          (f) => f.x === sx && f.y === sy && ['hole', 'bed', 'chest', 'closet'].includes(f.kind),
+        )
+      )
+        return { depth: pos.depth, room: id, x: sx, y: sy };
+    }
+    return null;
+  }
+  return { depth: pos.depth, room: id, x, y };
 }
 
 function connect(level, link, gates) {
@@ -47,7 +73,7 @@ function connect(level, link, gates) {
   const dir = Object.keys(sides).find((k) => sides[k].dx === dx && sides[k].dy === dy);
   if (!dir) throw Error('invalid passage ' + link);
   const kind = gates[link] ?? 'open';
-  const passage = { kind, closed: ['door', 'bars', 'rubble', 'golden door'].includes(kind) };
+  const passage = { kind, closed: ['door', 'bars', 'rubble', 'golden door', 'secret'].includes(kind) };
   const left = level.rooms[a],
     right = level.rooms[b],
     other = sides[dir].opposite;
@@ -88,9 +114,10 @@ function linkFloors(dungeon, depth, id, x, y, way, { opposite, ...props } = {}) 
   const link = way === 'stairs' ? 'stairsDown' : 'hole',
     back = way === 'stairs' ? 'stairsUp' : 'ceiling';
   const detail = way !== 'hole' && way !== 'stairs' ? { way } : {};
+  if (props.abyss) Object.assign(detail, { abyss: true, yards: 6 });
+  if (props.hatch) detail.hatch = { shut: true };
   if (opposite) {
-    // The tower's stairs cut the outer wall. At the other end you are still
-    // travelling east, just inside the west wall at the far side of the block.
+    // Stairs emerge on the opposite wall at the far end of their row or column.
     for (const place of [upper, lower]) {
       const room = roomAt(dungeon, place);
       const index = place.y * 7 + place.x;
@@ -106,11 +133,45 @@ function linkFloors(dungeon, depth, id, x, y, way, { opposite, ...props } = {}) 
   });
 }
 
+// The old six-yard shaft at (2,4) is one of the nine openings, so a rope
+// anchored there still leads to exactly the same point in the temple.
+function expandAbyss(dungeon, traveller) {
+  if (dungeon.abyssRevision) return;
+  const upper = dungeon.levels[10].rooms[2],
+    lower = dungeon.levels[11].rooms[2];
+  const first = upper.features.find((p) => p.kind === 'hole' && p.x === 2 && p.y === 4);
+  if (!first) return;
+  const squares = [];
+  for (let y = 2; y <= 4; y++)
+    for (let x = 2; x <= 4; x++) {
+      if (x === first.x && y === first.y) continue;
+      const index = y * 7 + x;
+      if (
+        traveller &&
+        (upper.seen?.[index] ||
+          lower.seen?.[index] ||
+          (traveller.depth === 10 && traveller.room === 2 && traveller.x === x && traveller.y === y) ||
+          [upper, lower].some((r) => r.features.some((p) => p.x === x && p.y === y)))
+      ) {
+        // Keep a player's explored floor, stored belongings and hanging gear.
+        dungeon.abyssRevision = 1;
+        return;
+      }
+      squares.push([x, y]);
+    }
+  const foot = lower.features.find((p) => p.x === first.to.x && p.y === first.to.y && p.kind === 'ceiling');
+  if (!foot) return;
+  first.abyss = foot.abyss = true;
+  first.yards = foot.yards = 6;
+  for (const [x, y] of squares) linkFloors(dungeon, 10, 2, x, y, 'hole', { abyss: true, yards: 6 });
+  dungeon.abyssRevision = 1;
+}
+
 export function makeDungeon(seed = 1, chamberHole = { x: 3, y: 4 }) {
   const levels = [null];
   for (let depth = 1; depth <= 12; depth++) levels.push(buildLevel(depth, seed));
   const entry = { depth: 1, room: 4, x: chamberHole.x, y: chamberHole.y };
-  const dungeon = { levels, entry, firstFloorRevision: 2 };
+  const dungeon = { levels, entry, firstFloorRevision: 2, deepRoutesRevision: 1 };
   addFeature(roomAt(dungeon, entry), 'ceiling', entry.x, entry.y, {
     to: { depth: 0, room: 0, x: entry.x, y: entry.y },
   });
@@ -126,6 +187,7 @@ export function makeDungeon(seed = 1, chamberHole = { x: 3, y: 4 }) {
       locked: 'golden key',
     });
   }
+  expandAbyss(dungeon);
   levels[12].throneApproach = { depth: 12, room: 7, x: 3, y: 1 };
   addFeature(levels[12].rooms[7], 'throneDoor', 3, 0);
   return dungeon;
@@ -138,24 +200,27 @@ function restoreUnseenWay(dungeon, from, kind, replacement) {
   const top = upper.features.find((f) => f.kind === kind && f.x === from.x && f.y === from.y);
   if (!top || top.gear || upper.seen?.some(Boolean)) return false;
   const lower = roomAt(dungeon, top.to);
-  const foot = lower.features.find((f) => f.x === top.to.x && f.y === top.to.y && f.to?.depth === 1);
+  const foot = lower.features.find((f) => f.x === top.to.x && f.y === top.to.y && f.to?.depth === from.depth);
   if (!foot || foot.gear || lower.seen?.[foot.y * 7 + foot.x]) return false;
   const [id, x, y, , props] = replacement;
   const [otherId, otherX, otherY] = props?.opposite ?? [id, x, y];
   for (const [room, cx, cy] of [
-    [dungeon.levels[1].rooms[id], x, y],
-    [dungeon.levels[2].rooms[otherId], otherX, otherY],
+    [dungeon.levels[from.depth].rooms[id], x, y],
+    [dungeon.levels[from.depth + 1].rooms[otherId], otherX, otherY],
   ]) {
-    if (room.features.some((f) => f.x === cx && f.y === cy)) return false;
+    if (!room || room.seen?.[cy * 7 + cx] || room.features.some((f) => f.x === cx && f.y === cy))
+      return false;
   }
   upper.features.splice(upper.features.indexOf(top), 1);
   lower.features.splice(lower.features.indexOf(foot), 1);
-  linkFloors(dungeon, 1, ...replacement);
+  linkFloors(dungeon, from.depth, ...replacement);
   return true;
 }
 
 export function restoreFirstFloor(g) {
   const dungeon = g.dungeon;
+  restoreDeepRoutes(dungeon);
+  expandAbyss(dungeon, g);
   if (dungeon.firstFloorRevision >= 2) return;
   const original = dungeon.levels[1];
   const authored = buildLevel(1, 0);
@@ -185,6 +250,106 @@ export function restoreFirstFloor(g) {
   const towerStair = original.rooms[2].features.find((f) => f.kind === 'stairsDown');
   if (towerStair) delete towerStair.locked;
   dungeon.firstFloorRevision = 2;
+}
+
+function addUnseenRoom(dungeon, depth, id) {
+  const level = dungeon.levels[depth];
+  if (level.rooms[id]) return true;
+  const room = buildLevel(depth, 0).rooms[id];
+  // An unseen room may join untouched walls; never punch a new doorway
+  // through an already recorded wall or through something left against it.
+  for (const [dir, neighbor] of Object.entries(room.exits)) {
+    const next = level.rooms[neighbor];
+    const side = sides[sides[dir].opposite];
+    if (
+      !next ||
+      next.seen?.[side.y * 7 + side.x] ||
+      next.features.some((f) => f.x === side.x && f.y === side.y)
+    )
+      return false;
+  }
+  level.rooms[id] = room;
+  for (const [dir, neighbor] of Object.entries(room.exits)) {
+    const next = level.rooms[neighbor],
+      back = sides[dir].opposite,
+      side = sides[back];
+    next.exits[back] = id;
+    next.passages[back] = room.passages[dir];
+    next.tiles[side.y * 7 + side.x] = next.beds[side.y * 7 + side.x] = 'passage';
+  }
+  return true;
+}
+function addUnseenShaft(dungeon, depth, placement, missingRoomDepth) {
+  const [id, x, y] = placement;
+  for (const d of [depth, depth + 1]) {
+    const r = dungeon.levels[d].rooms[id];
+    if (!r && d !== missingRoomDepth) return;
+    if (r && (r.seen?.[y * 7 + x] || r.features.some((f) => f.x === x && f.y === y))) return;
+  }
+  if (missingRoomDepth && !addUnseenRoom(dungeon, missingRoomDepth, id)) return;
+  linkFloors(dungeon, depth, ...placement);
+}
+
+function restoreDeepRoutes(dungeon) {
+  if (dungeon.deepRoutesRevision) return;
+  // Keep established stairs and the former ninth-floor bedroom exactly where
+  // the traveller remembers them. Unseen ordinary towers can use their wall.
+  for (const [depth, room, x, y] of [
+    [2, 1, 4, 1],
+    [3, 2, 1, 2],
+    [5, 0, 1, 3],
+    [7, 5, 5, 4],
+    [11, 5, 2, 4],
+  ]) {
+    const stairs = FLOORS[depth].down.find((d) => d[3] === 'stairs');
+    restoreUnseenWay(dungeon, { depth, room, x, y }, 'stairsDown', stairs);
+  }
+  // New workshops open onto unused ground. Established ways keep working.
+  for (const [depth, missingRoomDepth] of [
+    [2, 2],
+    [5, 6],
+    [7, 8],
+    [9, null],
+  ]) {
+    const newWay = FLOORS[depth].down.find((p) => (depth === 2 ? p[3] === 'root' : p[4]?.hatch));
+    addUnseenShaft(dungeon, depth, newWay, missingRoomDepth);
+  }
+  const oldRoot = dungeon.levels[2].rooms[5].features.find((f) => f.way === 'root' && f.kind === 'hole');
+  if (oldRoot && dungeon.levels[2].rooms[7]?.features.some((f) => f.way === 'root')) {
+    const workshop = dungeon.levels[2].rooms[5],
+      underneath = roomAt(dungeon, oldRoot.to);
+    const foot = underneath.features.find(
+      (f) => f.way === 'root' && f.x === oldRoot.to.x && f.y === oldRoot.to.y,
+    );
+    const unused =
+      !workshop.seen?.some(Boolean) && !underneath.seen?.some(Boolean) && !oldRoot.gear && !foot?.gear;
+    if (foot && unused) {
+      delete oldRoot.way;
+      delete foot.way;
+      oldRoot.hatch = foot.hatch = { shut: true };
+    }
+  }
+  const pool = dungeon.levels[8].rooms[1],
+    lake = dungeon.levels[8].rooms[4];
+  if (!pool.seen?.some(Boolean) && !lake.seen?.some(Boolean) && pool.passages.s?.kind === 'open') {
+    for (const [r, dir] of [
+      [pool, 's'],
+      [lake, 'n'],
+    ]) {
+      const s = sides[dir];
+      r.passages[dir].kind = 'secret';
+      r.passages[dir].closed = true;
+      r.tiles[s.y * 7 + s.x] = r.beds[s.y * 7 + s.x] = 'wall';
+    }
+  }
+  const sandHole = FLOORS[3].down.find(([room, , , way]) => room === 0 && way === 'hole');
+  restoreUnseenWay(dungeon, { depth: 3, room: 0, x: 3, y: 5 }, 'hole', sandHole);
+  for (const level of dungeon.levels.slice(2)) {
+    for (const room of Object.values(level.rooms)) {
+      if (room.wall === 'straight') room.style = 'tiled';
+    }
+  }
+  dungeon.deepRoutesRevision = 1;
 }
 
 // The blast belongs to the active room, but the ceiling scar belongs to the level
@@ -241,9 +406,65 @@ export function environmentActions(g, target) {
     }
   }
   for (const [dir, pass] of Object.entries(room.passages)) {
-    if (!pass.closed || pass.kind === 'great door') continue;
+    if (pass.kind === 'great door') continue;
     const s = sides[dir];
     const at = { x: s.x, y: s.y };
+    if (!pass.closed) {
+      if (pass.kind === 'door' || pass.kind === 'bars') {
+        offer(pass.kind === 'door' ? 'shut door' : 'lower bars', at, () => {
+          pass.closed = g.dungeon.levels[g.depth].rooms[room.exits[dir]].passages[s.opposite].closed = true;
+          if (pass.kind === 'bars') soundAt(g.dungeon.levels[g.depth], room.id);
+          return { turns: pass.kind === 'door' ? 1 : 3, effort: 'work' };
+        });
+      }
+      continue;
+    }
+    if (pass.kind === 'secret') {
+      const pick = g.items.find((item) => item.name === 'pickaxe' && item.slot === 'hand' && item.wear !== 3);
+      if (!pick) continue;
+      offer('dig through wall', at, () => {
+        const other = g.dungeon.levels[g.depth].rooms[room.exits[dir]],
+          reverse = other.passages[s.opposite],
+          back = sides[s.opposite];
+        const dug = pass.dug ?? 0,
+          paid = pass.digPaid ?? 0;
+        // A thin wall takes ten turns and four energy. A tired or interrupted
+        // traveller can return to the cut already made in this same wall.
+        const cost = Math.min(4 - paid, g.energy);
+        const end = Math.floor(((paid + cost) * 10) / 4),
+          turns = end - dug;
+        if (turns <= 0) {
+          g.logLine('spent');
+          return 0;
+        }
+        const finish = () => {
+          if (!pass.closed) return;
+          pass.closed = reverse.closed = false;
+          pass.kind = reverse.kind = 'open';
+          room.tiles[s.y * 7 + s.x] = room.beds[s.y * 7 + s.x] = 'passage';
+          other.tiles[back.y * 7 + back.x] = other.beds[back.y * 7 + back.x] = 'passage';
+          soundAt(g.dungeon.levels[g.depth], room.id);
+          g.logLine('a passage opens');
+        };
+        return {
+          turns,
+          effort: 'work',
+          effortTurns: cost,
+          stopped: 'stone chips away',
+          progress() {
+            const next = (pass.dug ?? 0) + 1;
+            pass.dug = reverse.dug = next;
+            if (next - dug <= cost) pass.digPaid = reverse.digPaid = (pass.digPaid ?? 0) + 1;
+            if (next === 10) finish();
+          },
+          complete() {
+            if (end === 10) finish();
+            else g.logLine('stone chips away');
+          },
+        };
+      });
+      continue;
+    }
     if (
       pass.kind === 'golden door' &&
       !g.items.some((it) => it.key === 'goldenKey' || it.kind === 'golden key' || it.name === 'golden key')
@@ -265,6 +486,7 @@ export function environmentActions(g, target) {
           for (const f of side.features)
             if (f.kind === 'goldenDoor' || f.kind === 'stairsDown') delete f.locked;
       }
+      if (pass.kind === 'bars' || pass.kind === 'rubble') soundAt(g.dungeon.levels[g.depth], room.id);
       if (other.kind === 'sealed cavern' && !other.unsealed) {
         other.unsealed = true;
         other.gas['dead air'] = 4;
@@ -292,6 +514,7 @@ export function environmentActions(g, target) {
     if (f.kind === 'sluice' || f.kind === 'drain')
       offer((f.open ? 'shut ' : 'open ') + f.kind, f, () => {
         f.open = !f.open;
+        if (f.kind === 'sluice') soundAt(g.dungeon.levels[g.depth], room.id);
         return { turns: 1, effort: 'work' };
       });
   }
