@@ -117,11 +117,16 @@ for (const [name, capacity, gas] of [
   ['tank', 4, true],
   ['pot', 3, false],
 ])
-  define(name, 'vessel', name === 'vial' ? 'tiny' : name === 'tank' ? 'large' : 'small', {
-    capacity,
-    gas,
-    doses: [],
-  });
+  define(
+    name,
+    'vessel',
+    name === 'vial' ? 'tiny' : name === 'tank' ? 'large' : name === 'wine bottle' ? 'medium' : 'small',
+    {
+      capacity,
+      gas,
+      doses: [],
+    },
+  );
 for (const [name, size, uses] of [
   ['bandage', 'tiny', 1],
   ['rag', 'tiny', 1],
@@ -147,7 +152,7 @@ for (const [name, fuel, radius, size] of [
   ['candle', 300, 1.5, 'small'],
   ['lantern', 400, 3.5, 'medium'],
 ]) {
-  define(name, 'light', size, { fuel, radius, lit: false });
+  define(name, 'light', size, { fuel, radius, lit: false, ...(name === 'torch' && { damage: 1, wear: 0 }) });
 }
 for (const [name, meals, keeps] of [
   ['can of beans', 1, 0],

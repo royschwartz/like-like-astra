@@ -5,7 +5,10 @@ import { wakingPage } from '../src/game.js';
 import { STEP } from '../src/gen.js';
 import { makeRng, deriveSeed, chance } from '../src/rng.js';
 import { stepsFrom, walkDown, isStep } from '../src/path.js';
-import { aimActions, flight, release } from './missiles.js';
+import { flight, release } from './missiles.js';
+import { inventoryPage, storagePage, gainedItem } from './inventory.js';
+import { menuPage, menuSettings, hudStats, abilityColor, abilityRow, senseControl, waitColor } from './menu.js';
+import { collectGround } from './resources-carry.js';
 import { affect } from './resources-body.js';
 import { chamber, furnitureActions } from './chamber.js';
 import {
@@ -19,16 +22,13 @@ import { entitiesAt, populateLife, tickLife, lifeActions, observeEntity, strike 
 import {
   initBody,
   populateResources,
-  attributes,
   resourceActions,
-  inventoryActions,
   weaponInHand,
   tickBody,
   status,
   stepTime,
   wound,
   revivalCost,
-  describeItem,
   balks,
   observedDetails,
 } from './resources.js';
@@ -49,19 +49,6 @@ const inside = (p) =>
   p && Number.isInteger(p.x) && Number.isInteger(p.y) && p.x >= 0 && p.x < 7 && p.y >= 0 && p.y < 7;
 const pos = (g) => ({ depth: g.depth, room: g.room, x: g.x, y: g.y });
 const directionAt = (x, y) => (x === 0 ? 'w' : x === 6 ? 'e' : y === 0 ? 'n' : y === 6 ? 's' : null);
-const proper = (f) =>
-  f.name ??
-  { throneDoor: 'great door', stairsDown: 'stairs', stairsUp: 'stairs', ceiling: 'hole' }[f.kind] ??
-  f.kind;
-const colourOf = (a) =>
-  (
-    a.color ??
-    (/strike|push|cut|break/.test(a.label)
-      ? 'red'
-      : /take|wear|carry/.test(a.label)
-        ? 'light-yellow'
-        : 'light-blue')
-  ).replaceAll(' ', '-');
 const button = (label, run, more = {}) => ({ label, run, ...more });
 
 // Keep the one method outside the saved world. IndexedDB preserves the shared
@@ -75,15 +62,17 @@ export function attachLog(g) {
     this.log.push({ id, text, kind, turn: this.turn, actionId: id, count });
     if (this.log.length > 80) this.log.shift();
     this.fresh = id;
+    return this.log.at(-1);
   };
   return g;
 }
 
-export function newGame({ seed = Date.now() >>> 0, opening = true, fullscreen = false } = {}) {
+export function newGame({ seed = Date.now() >>> 0, opening = true, fullscreen = false, look, outlines } = {}) {
   const dungeon = makeDungeon(seed);
   dungeon.levels[0] = chamber(dungeon.entry);
   const g = {
     seed,
+    ...menuSettings(look, outlines),
     rng: makeRng(seed),
     dungeon,
     depth: 0,
@@ -133,7 +122,12 @@ function close(g) {
 }
 
 function restart(g) {
-  const fresh = newGame({ seed: deriveSeed(g.seed), fullscreen: g.fullscreen !== null });
+  const fresh = newGame({
+    seed: deriveSeed(g.seed),
+    fullscreen: g.fullscreen !== null,
+    look: g.look,
+    outlines: g.outlines,
+  });
   const previousFullscreen = g.fullscreen;
   // The browser holds the same object for the lifetime of the tab.
   for (const key of Object.keys(g)) delete g[key];
@@ -246,13 +240,16 @@ function localActions(g, target) {
     ...bridgeActions(g, target),
     ...furnitureActions(g, room, target),
     ...environmentActions(g, target),
-    ...resourceActions(g, target),
+    ...resourceActions(g, target, { includeStorage: false }),
     ...lifeActions(g, target),
     ...(!target ? blastAction(g) : []),
     ...(!target && (g.hp < g.maxHp || g.energy < 4) && !(room.animals ?? []).some((e) => e.hp > 0 && e.hostile)
       ? [button('rest', () => ({ turns: 10, effort: 'rest' }), { color: 'flesh' })]
       : []),
-  ].filter((a) => !a.at || ((!target || at(a.at, target)) && !(a.at.kind === 'hole' && exposed(g, a.at))));
+  ].filter((a) => {
+    if (!a.at) return true;
+    return (!target || at(a.at, target)) && !(a.at.kind === 'hole' && exposed(g, a.at));
+  });
 }
 function attackChoice(g, e) {
   return button(
@@ -286,6 +283,13 @@ function interact(g, x, y) {
     show(g, { id: 'feature', target });
   }
 }
+function senseRoom(g) {
+  const room = roomOf(g);
+  if (room.sensed) return 0;
+  room.sensed = true;
+  return { turns: 1, effort: 'observe', complete: () => show(g, { id: 'sense' }) };
+}
+
 function pageContent(g) {
   const p = g.page,
     room = roomOf(g);
@@ -304,7 +308,7 @@ function pageContent(g) {
       back(g);
       return 0;
     },
-    { assumed: true },
+    { kind: 'back', assumed: true },
   );
   if (p.id === 'waking') {
     const w = TEXT.waking,
@@ -346,30 +350,31 @@ function pageContent(g) {
       title = p.report.title;
       lines = p.report.lines;
       break;
-    case 'abilities':
-      title = 'abilities';
-      options = localActions(g).map((action) => ({ ...action, color: colourOf(action) }));
-      break;
-    case 'inventory':
-      title = 'inventory';
-      if (!g.items.length) lines = [TEXT.menu.nothing];
-      options = g.items.map((it) => ({
-        ...to(it.name, { id: 'item', item: it }),
-        kind: 'item',
-        place: it.slot,
-      }));
-      break;
-    case 'item': {
-      const it = p.item;
-      title = it.name;
-      lines = describeItem(g, it);
-      options = g.items.includes(it) ? [...aimActions(g, it), ...inventoryActions(g, it)] : [];
-      break;
-    }
+    case 'options':
     case 'attributes':
-      title = 'attributes';
-      lines = attributes(g);
-      lines.push('level ' + g.depth + ' · ' + room.kind);
+    case 'abilities':
+    case 'stats': {
+      const actions = p.id === 'abilities' ? localActions(g) : [];
+      return menuPage(g, {
+        actions,
+        row: abilityRow(actions, g.row),
+        sense: () => senseRoom(g),
+        wait: () => ({ turns: 1, effort: 'wait' }),
+        throwItems: () => show(g, { id: 'throw' }, true),
+        close: () => close(g),
+        back: () => back(g),
+        open: (page) => show(g, page, true),
+      });
+    }
+    case 'inventory':
+    case 'item':
+    case 'throw':
+      id = p.id;
+      ({ title, lines, options } = inventoryPage(g, p, to));
+      break;
+    case 'putBack':
+      id = p.id;
+      ({ title, lines, options } = storagePage(g, p, featureAt(room, p.target), to));
       break;
     case 'sense':
       title = room.kind;
@@ -396,6 +401,14 @@ function pageContent(g) {
       const f = featureAt(room, p.target);
       title = squareDescription(g, p.target.x, p.target.y);
       options = localActions(g, p.target);
+      if (f?.kind === 'hole') id = 'hole';
+      if (Array.isArray(f?.items)) {
+        const contents = storagePage(g, p, f, to);
+        id = f.kind === 'chest' || f.kind === 'closet' ? f.kind : id;
+        title = contents.title;
+        lines = contents.lines;
+        options = [...contents.options, ...options.filter((a) => a.label !== 'push' && a.label !== 'pull')];
+      }
       if (f?.kind === 'throneDoor' || f?.kind === 'computer') {
         lines = g.lords.map(
           (l, i) => (l.met ? l.name : 'crown ' + (i + 1)) + ' · ' + (g.crowns[i] ? 'crowned' : 'empty'),
@@ -410,9 +423,8 @@ function pageContent(g) {
       }
       if (f?.kind === 'bed' && !options.some((o) => o.label === 'sleep') && !lines.length)
         lines.push(g.awake < 300 ? 'rested' : 'awake');
-      if (f?.items?.length === 0) lines.push('empty');
       if (f?.locked) lines.push(f.locked === true ? 'locked' : 'locked · ' + f.locked);
-      if (f?.gear) lines.push(f.gear.name + ' · ' + (f.gear.uses ?? '∞'));
+      if (f?.gear && f.kind !== 'hole') lines.push(f.gear.name + ' · ' + (f.gear.uses ?? '∞'));
       break;
     }
     case 'entity':
@@ -420,22 +432,6 @@ function pageContent(g) {
       lines = [p.entity.state].filter(Boolean);
       if (entitiesAt(g, p.target.x, p.target.y).includes(p.entity))
         options = [...lifeActions(g, p.target), attackChoice(g, p.entity)];
-      break;
-    case 'options':
-      id = 'options';
-      title = 'menu';
-      if (g.fullscreen !== null)
-        options.push(
-          button(g.fullscreen ? TEXT.menu.exitFullScreen || 'exit full screen' : TEXT.menu.fullScreen, () => ({
-            screen: !g.fullscreen,
-          })),
-        );
-      options.push(
-        to(TEXT.menu.restart, { id: 'restart' }),
-        button('return', () => {
-          close(g);
-        }),
-      );
       break;
     case 'restart':
       title = 'restart';
@@ -447,13 +443,17 @@ function pageContent(g) {
       options = [button('restart', () => ({ restart: true }))];
       break;
   }
-  if (!['options', 'ending'].includes(p.id)) options.push(ret);
+  if (p.id !== 'ending') options.push(ret);
   const event = {
     id,
-    cursor: p.cursor ?? 0,
+    cursor: Math.min(p.cursor ?? 0, Math.max(0, options.length - 1)),
+    out: options.length === 1 && options[0].assumed,
     now: 0,
     options,
-    lines: [{ text: title, passage: 0, title: true }, ...lines.map((text, i) => ({ text, passage: i + 1 }))],
+    lines: [
+      { text: title, passage: 0, title: true },
+      ...lines.map((line, i) => ({ passage: i + 1, ...(typeof line === 'string' ? { text: line } : line) })),
+    ],
   };
   return { event, options };
 }
@@ -476,7 +476,7 @@ function runOption(g, option, events) {
     return;
   }
   const turns = typeof result === 'number' ? result : result?.turns;
-  if (turns && previous === g.page) close(g);
+  if (turns && previous === g.page && !option.keepPage) close(g);
   spend(g, result, events);
 }
 
@@ -490,7 +490,10 @@ function route(g, target) {
   // On unseen ground, plan to the edge of sight and check again after each step.
   const known = physical.map((t, i) => {
     if (shown[i]) return t;
-    if (room.seen?.[i]) return room.memory?.[i]?.obstacle ? 'chest' : room.tiles[i];
+    if (room.seen?.[i]) {
+      const mark = room.memory?.[i];
+      return mark?.base === 'hole' ? 'hole' : mark?.obstacle ? 'chest' : room.tiles[i];
+    }
     const x = i % 7,
       y = Math.floor(i / 7);
     return (x === 0 || x === 6 || y === 0 || y === 6) && x !== 3 && y !== 3 ? 'wall' : 'floor';
@@ -504,7 +507,7 @@ function route(g, target) {
     return [];
   const dist = stepsFrom(known, [index], (i) => {
     if (i === g.y * 7 + g.x) return true;
-    if (['wall', 'bed', 'closet', 'chest'].includes(known[i])) return false;
+    if (['wall', 'bed', 'closet', 'chest', 'hole'].includes(known[i])) return false;
     return !shown[i] || !entitiesAt(g, i % 7, Math.floor(i / 7)).some((e) => e.kind !== 'apparition');
   });
   const path = walkDown(known, dist, g.x, g.y, target.x, target.y) || [];
@@ -554,7 +557,7 @@ function move(g, target, events, explicit = false) {
     if (environmentActions(g, target).length) interact(g, x, y);
     return false;
   }
-  if (f && (explicit || fixtureBlocks(f))) {
+  if (f && ((explicit && f.kind !== 'item') || fixtureBlocks(f) || f.kind === 'hole')) {
     interact(g, x, y);
     return false;
   }
@@ -564,6 +567,7 @@ function move(g, target, events, explicit = false) {
   }
   g.x = x;
   g.y = y;
+  collectGround(g);
   const water =
     g.depth > 0 &&
     !room.features.some((p) => p.kind === 'bridge' && at(p, target)) &&
@@ -578,22 +582,7 @@ function move(g, target, events, explicit = false) {
   return true;
 }
 function shortcuts(g) {
-  const opts = localActions(g);
-  const row = [];
-  // Preserve offered actions in their places when adjacent objects change.
-  const prior = g.row ?? [];
-  for (const [i, key] of prior.entries()) {
-    const a = opts.find((v) => v.label === key);
-    if (a) row[i] = a;
-  }
-  for (const a of opts) {
-    if (row.some((e) => e?.label === a.label)) continue;
-    if (a.label === 'pull') row[0] = a;
-    else if (a.label === 'push') row[1] = a;
-    else if (!row[0]) row[0] = a;
-    else if (!row[1]) row[1] = a;
-  }
-  return row;
+  return abilityRow(localActions(g), g.row);
 }
 
 export function act(g, a) {
@@ -622,16 +611,26 @@ export function act(g, a) {
     const p = g.page,
       opts = pageContent(g).options;
     if (a.type === 'back' && !['ending', 'waking'].includes(p.id)) back(g);
+    if (a.type === 'menu' && a.id === 'options' && p.id === 'options') close(g);
     if (a.type === 'move' && opts.length)
       p.cursor = ((p.cursor || 0) + (['n', 'w'].includes(a.dir) ? -1 : 1) + opts.length) % opts.length;
-    if (a.type === 'choose' || a.type === 'context')
-      runOption(g, opts[a.type === 'choose' ? a.index : p.cursor || 0], events);
+    if (a.type === 'choose' || a.type === 'context') {
+      const index = a.type === 'choose' ? a.index : Math.min(p.cursor ?? 0, opts.length - 1);
+      if (opts[index]) {
+        p.cursor = index;
+        runOption(g, opts[index], events);
+      }
+    }
     if (a.type === 'next' && p.id === 'waking' && !opts.length) {
       const next = { lines: 'title', title: 'stir', stir: 'voice', voice: 'open', figure: 'awake' }[p.stage];
       if (next) g.page = { id: 'waking', stage: next };
     }
   } else {
     const room = roomOf(g);
+    if (a.type === 'gained') {
+      const item = gainedItem(g, a.key);
+      if (item) show(g, { id: 'item', item });
+    }
     if (a.type === 'menu') {
       const id = { inv: 'inventory', act: 'abilities', psy: 'attributes', options: 'options', sys: 'options' }[
         a.id
@@ -640,10 +639,8 @@ export function act(g, a) {
     }
     if (a.type === 'wait') spend(g, { turns: 1, effort: 'wait' }, events);
     if (a.type === 'context' || a.type === 'ability') {
-      if (a.id === 'sense' && !room.sensed) {
-        room.sensed = true;
-        spend(g, { turns: 1, effort: 'observe' }, events);
-        if (!g.page && !events.some((e) => e.type === 'death')) show(g, { id: 'sense' });
+      if (a.id === 'sense') {
+        spend(g, senseRoom(g), events);
       } else {
         const opts = shortcuts(g);
         runOption(g, a.type === 'context' ? opts[0] : opts.find((o) => o?.label === a.id), events);
@@ -683,7 +680,7 @@ export function act(g, a) {
     }
   }
   rememberRoom(g);
-  g.row = g.page ? [] : shortcuts(g).map((o) => o?.label);
+  if (!g.page) g.row = shortcuts(g).map((o) => o?.label);
   return events;
 }
 
@@ -692,37 +689,34 @@ export function view(g) {
     opts = g.page ? [] : shortcuts(g);
   const event = g.page ? pageContent(g).event : null;
   if (event)
-    event.options = event.options.map(({ label, kind = 'action', color, place, assumed, disabled }) => ({
-      label,
-      kind,
-      color,
-      place,
-      assumed,
-      disabled,
-    }));
+    event.options = event.options.map(({ run, at, keepPage, ...option }) => ({ kind: 'action', ...option }));
   return {
     seed: g.seed,
     depth: g.depth,
     turn: g.turn,
     going: !!g.going,
     aiming: !!g.aiming,
-    look: 'dark',
-    outlines: 0,
+    look: g.look ?? 'dark',
+    outlines: g.outlines ?? 0,
     player: { x: g.x, y: g.y },
     room: { id: room.id, key: room.key ?? g.depth * 11 + g.room, size: 7, style: room.style || null },
     cells: mapCells(g),
-    stats: { bar: ['love', 'hp'], hp: g.hp, maxHp: g.maxHp, love: g.turn <= g.selfUntil ? g.love : null },
+    stats: hudStats(g),
     mood: g.mood,
     context: { label: '' },
     abilities: opts.flatMap((a, place) =>
-      a ? [{ id: a.label, label: a.label, color: colourOf(a), place }] : [],
+      a ? [{ id: a.label, label: a.label, color: abilityColor(a), place }] : [],
     ),
-    sense: !room.sensed && !g.page ? { id: 'sense', label: 'sense', color: 'violet' } : null,
-    waitColor: 'light-blue',
+    sense: !g.page ? senseControl(g, room) : null,
+    waitColor,
     event,
     menu: null,
     inv: null,
-    log: g.log,
+    log: g.log.map((line) => {
+      if (!line.item) return line;
+      const link = { key: line.item, name: line.itemName, held: !!gainedItem(g, line.item) };
+      return { ...line, link };
+    }),
     fresh: g.fresh,
   };
 }

@@ -77,7 +77,7 @@ export function fixtureBlocks(f) {
 }
 
 function featureMark(f, g) {
-  const name = nameOf(f),
+  const name = f.kind === 'ceiling' ? 'hole above' : nameOf(f),
     it = f.item;
   if (f.kind === 'crystal') return markGlyph(f.size + ' crystal', f.size === 'great' ? '✧' : '*', 'white');
   if (f.kind === 'goldenDoor')
@@ -197,6 +197,8 @@ function livingMark(e, x, y) {
 }
 export function obstacles(room) {
   const t = room.tiles.slice();
+  for (const f of room.features) if (f.kind === 'hole') t[f.y * 7 + f.x] = 'hole';
+  for (const f of room.features) if (f.kind === 'bridge') t[f.y * 7 + f.x] = 'floor';
   for (const f of room.features)
     if (fixtureBlocks(f)) t[f.y * 7 + f.x] = ['bed', 'chest', 'closet'].includes(f.kind) ? f.kind : 'chest';
   return t;

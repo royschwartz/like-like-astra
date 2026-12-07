@@ -75,11 +75,13 @@ test('pockets, holsters and hands are supplied by the things actually worn', () 
   takeAction(resourceActions(g, { x: 5, y: 2 }), 'take dagger');
   assert.equal(g.items.find((i) => i.name === 'dagger').slot, 'holster');
   takeAction(resourceActions(g, { x: 5, y: 2 }), 'take wooden spear');
-  assert.equal(
-    g.items.some((i) => i.name === 'wooden spear'),
-    false,
-  );
-  const rope = g.items.find((i) => i.kind === 'rope');
+  const chest = rooms(g)[0].features.find((f) => f.kind === 'chest');
+  assert.equal(g.items.find((i) => i.name === 'wooden spear').slot, 'hand');
+  const rope = chest.items.find((i) => i.kind === 'rope');
+  assert.ok(rope);
+  takeAction(resourceActions(g, chest), 'take rope');
+  assert.equal(rope.slot, 'hand');
+  assert.ok(chest.items.some((i) => i.name === 'wooden spear'));
   takeAction(inventoryActions(g, rope), 'cut rope');
   assert.equal(rope.yards, 3);
   assert.equal(rooms(g)[0].features.find((f) => f.kind === 'item').item.yards, 3);

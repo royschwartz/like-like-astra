@@ -38,6 +38,9 @@ export function createRenderer(root = document, { marks: withMarks = true, cellP
   const invTitle = $('inv-title');
   const invRows = $('inv-rows');
   const eventEl = $('event');
+  // These pages can contain a full pack or a long list of abilities on a short phone.
+  const scrollPages = new Set(['abilities', 'inventory', 'item', 'throw', 'chest', 'closet', 'putBack', 'hole', 'psyche', 'stats', 'options']);
+  const astra = eventEl?.ownerDocument?.documentElement?.dataset?.fork === 'astra';
   const eventLines = $('event-lines');
   const eventLinks = $('event-links');
   const eventItems = $('event-items'); // esoteric: things listed under the text, not choices
@@ -834,6 +837,9 @@ export function createRenderer(root = document, { marks: withMarks = true, cellP
     stopPassages();
     stopSong();
     eventKey = key;
+    if (astra) {
+      eventEl.toggleAttribute('data-scroll-page', event.id.startsWith('astra-') || scrollPages.has(event.id));
+    }
     setAttr(eventEl, 'data-id', event.id);
     setAttr(eventEl, 'data-page', event.page ?? '');
     setAttr(eventEl, 'data-color', event.color ?? ''); // the page's colour, by name: a sensed room's, a memory's (edition.css)
@@ -845,6 +851,7 @@ export function createRenderer(root = document, { marks: withMarks = true, cellP
     // The same event keeps the passages it already shows still, and brings in only
     // the ones that are new or changed.
     const sig = `${event.id}|${lines.length ? lines[0].text : ''}`;
+    if (astra && sig !== eventDrawn.sig) eventEl.scrollTop = 0;
     const texts = groups.map((group) => JSON.stringify(group || []));
     let from = 0;
     if (!eventEl.hidden && eventDrawn.sig === sig) {

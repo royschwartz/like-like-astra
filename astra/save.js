@@ -1,5 +1,6 @@
 // A phone may discard the tab between two moves. One IndexedDB transaction
 // replaces the entire run, including shared objects and Infinity-valued timers.
+import { restoreChamberLedge } from './chamber.js';
 import { attachLog } from './game.js';
 
 const VERSION = 1;
@@ -28,6 +29,7 @@ export async function openSave(indexedDB) {
       g.going = null;
       g.aiming = null;
       g.fullscreen = fullscreen ? false : null;
+      restoreChamberLedge(g);
       return attachLog(g);
     },
     write(g) {

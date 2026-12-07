@@ -57,15 +57,16 @@ export function bindInput(root, dispatch, timing = {}, size = CONFIG.roomSize, t
     dispatch(action);
     // When tab focus is on a choice, arrow navigation must move that focus with
     // the visible cursor so the next native Enter/Space activates the same choice.
-    if (action.type === 'move' && e.target.closest?.('button')) {
-      root.querySelector('#event:not([hidden]) :is(#event-links, #event-items, .part-links) .cursor, #controls[data-menu] .opt.cursor')?.focus({ preventScroll: !scrollChoice(e.target) });
+    if (action.type === 'move') {
+      const cursor = root.querySelector('#event:not([hidden]) :is(#event-links, #event-items, .part-links) .cursor, #controls[data-menu] .opt.cursor');
+      if (e.target.closest?.('button')) cursor?.focus({ preventScroll: true });
+      if (scrollChoice(cursor)) cursor.scrollIntoView({ block: 'nearest', inline: 'nearest' });
     }
   }
 
   // Long lists of supplies can run past the bottom of a phone. A native
   // click fires on release and the browser cancels it when the gesture scrolls.
-  const scrollChoice = el => doc.documentElement?.dataset.fork === 'astra' &&
-    el?.closest?.('#event[data-id^="astra-"] button[data-choose]');
+  const scrollChoice = el => el?.closest?.('#event[data-scroll-page] button[data-choose]');
 
   function onPointerDown(e) {
     if (e.button != null && e.button !== 0) return;

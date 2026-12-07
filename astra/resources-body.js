@@ -179,7 +179,16 @@ export function stateOfMind(g) {
   if (status(g, 'triumphant')) return 'triumphant';
   return g.belly >= 0.5 && g.awake < 300 && weakness(g) === 0 ? 'content' : 'calm';
 }
-export function attributes(g) {
+export function mirrorReadings(g) {
+  if (!status(g, 'mirror of the self')) return [];
+  return [
+    'energy ' + g.energy.toFixed(1),
+    'awake ' + g.awake,
+    'belly ' + g.belly.toFixed(2),
+    g.residue.map((n) => n.toFixed(1)).join(' / '),
+  ];
+}
+export function attributes(g, includeReadings = true) {
   let breath = '';
   const weak = weakness(g);
   if (g.energy <= 0) breath = 'spent';
@@ -204,13 +213,7 @@ export function attributes(g) {
   if (g.nightmares) values.push('nightmares');
   values.push(...Object.keys(g.effects).filter((k) => status(g, k)));
   if (g.love === 0) values.push('empty');
-  if (status(g, 'mirror of the self'))
-    values.push(
-      'energy ' + g.energy.toFixed(1),
-      'awake ' + g.awake,
-      'belly ' + g.belly.toFixed(2),
-      g.residue.map((n) => n.toFixed(1)).join(' / '),
-    );
+  if (includeReadings) values.push(...mirrorReadings(g));
   return [...new Set(values)];
 }
 export function eat(g, item) {

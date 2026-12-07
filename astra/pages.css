@@ -1,17 +1,12 @@
-/* The small room stays in the same place. Long inventories and machine lists
-   can be scrolled with one finger, including on a short phone viewport. */
-#event[data-id^="astra-"] {
+/* Keep the original title against the top and the choices midway below it.
+   If the whole page exceeds a phone's height its list scrolls as one piece. */
+#event[data-scroll-page] {
   overflow-y: auto;
   overscroll-behavior: contain;
   touch-action: pan-y;
 }
-#event[data-id^="astra-"] :is(#event-lines,#event-items,#event-links) {
-  flex: 0 0 auto;
+#event[data-scroll-page] :is(#event-lines, #event-items, #event-links) {
+  flex: none;
   min-height: 0;
 }
-#event[data-id^="astra-"] #event-lines { margin-top: auto; }
-#event[data-id^="astra-"] #event-links { margin-bottom: auto; }
-
-#event[data-id^="astra-"] button.link {
-  touch-action: pan-y;
-}
+#event[data-scroll-page] button.link { touch-action: pan-y; }

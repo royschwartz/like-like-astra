@@ -1,7 +1,12 @@
+import { TEXT } from '../src/text.js';
+import { CONFIG } from '../src/config.js';
 import { chance } from '../src/rng.js';
-import { newItem } from './resources-catalog.js';
+import { goods, newItem } from './resources-catalog.js';
 import {
   carryActions,
+  canPutBack,
+  intoContainer,
+  fromContainer,
   canWear,
   hand,
   here,
@@ -167,21 +172,12 @@ function machineActions(g, f) {
 }
 function containerActions(g, f) {
   const out = [];
-  for (const it of f.items)
-    out.push(...getItemActions(g, f, it, () => f.items.splice(f.items.indexOf(it), 1)));
-  if (f.items.length < 8)
-    for (const it of g.items.filter((i) => i.slot !== 'worn'))
-      out.push(
-        action(
-          'put in ' + it.name,
-          () => {
-            removeItem(g, it);
-            f.items.push(it);
-            return 1;
-          },
-          f,
-        ),
-      );
+  for (const it of f.items) {
+    out.push(action('take ' + it.name, () => fromContainer(g, f, it), f));
+    if (canWear(g, it)) out.push(action('wear ' + it.name, () => fromContainer(g, f, it), f));
+  }
+  if (canPutBack(g, f))
+    for (const it of g.items) out.push(action('put in ' + it.name, () => intoContainer(g, f, it), f));
   return out;
 }
 function bedActions(g, f) {
@@ -227,14 +223,14 @@ function bedActions(g, f) {
     ),
   ];
 }
-export function resourceActions(g, target) {
+export function resourceActions(g, target, { includeStorage = true } = {}) {
   const r = here(g),
     a = [];
   for (const f of r.features) {
     if (distance(g, f) > 1 || (target && !same(f, target))) continue;
     if (f.kind === 'item')
       a.push(...getItemActions(g, f, f.item, () => r.features.splice(r.features.indexOf(f), 1)));
-    if (f.items) a.push(...containerActions(g, f));
+    if (includeStorage && f.items) a.push(...containerActions(g, f));
     if (f.moths?.count) {
       if (!f.moths.found)
         a.push(
@@ -546,7 +542,7 @@ function toolActions(g, it) {
     );
   return a;
 }
-export function inventoryActions(g, it) {
+export function inventoryActions(g, it, includeCarry = true) {
   if (!g.items.includes(it)) return [];
   const a = [];
   if (it.meals > 0 && status(g, 'secret taste'))
@@ -713,7 +709,8 @@ export function inventoryActions(g, it) {
         return 1;
       }),
     );
-  a.push(...toolActions(g, it), ...carryActions(g, it));
+  a.push(...toolActions(g, it));
+  if (includeCarry) a.push(...carryActions(g, it));
   return a;
 }
 function age(g, item, carried = false) {
@@ -819,17 +816,49 @@ export function tickBody(g, effort) {
   if (g.mood > 0 && effort !== 'attack') g.mood = Math.max(0, g.mood - 0.001);
 }
 export { balks } from './resources-conditions.js';
-const wearWords = ['good', 'fair', 'poor', 'broken'];
+const wearWords = ['good', 'fair', 'poor'];
+export function brokenWord(it) {
+  return it.wear >= 3 ? (['pack', 'clothing', 'bag', 'book'].includes(it.kind) ? 'ruined' : 'broken') : '';
+}
+function fuelWord(left, total) {
+  if (left <= 0) return TEXT.burn.out;
+  if (left <= Math.round(total * CONFIG.torch.low)) return TEXT.burn.low;
+  return left <= total / 2 ? TEXT.burn.half : '';
+}
 export function describeItem(g, it) {
   const lines = [];
-  if (it.description) lines.push(it.description);
-  if (it.name === 'rope') lines.push(it.yards + ' yards');
-  if (it.name === 'shirt' || it.name === 'pants')
-    lines.push(it.pockets ? it.pockets + ' ' + (it.pockets === 1 ? 'pocket' : 'pockets') : 'no pockets');
-  if (it.wear != null && ['weapon', 'clothing', 'armour', 'pack', 'book'].includes(it.kind))
-    lines.push(it.wear >= 3 && it.place ? 'ruined' : wearWords[Math.min(3, it.wear)]);
+  if (it.name === 'torch') {
+    const burn = fuelWord(it.fuel, CONFIG.torch.burns);
+    lines.push(TEXT.slot.torch + (burn ? '. ' + burn : ''));
+  } else if (it.description) {
+    const counts = {
+      arrows: [it.count, 'shafts'],
+      matches: [it.uses, 'matches'],
+      pills: [it.uses, 'pills'],
+      salt: [it.uses, 'handfuls'],
+    };
+    const count = counts[it.name];
+    const description =
+      count && count[0] != null
+        ? it.description.replace(new RegExp('\\d+ ' + count[1]), count[0] + ' ' + count[1])
+        : it.description;
+    lines.push(description);
+  }
+  if (it.name === 'rope') lines.push(TEXT.slot.rope(it.yards));
+  if (it.name === 'shirt' || it.name === 'pants') {
+    const size = TEXT.slot.pocketSize[it.pocketSize];
+    lines.push(it.pockets ? TEXT.slot.pockets(it.pockets, size ? size + ' ' : '') : TEXT.slot.noPockets);
+  }
+  if (it.kind === 'rope') {
+    const condition = it.uses > 5 ? 'good' : it.uses > 2 ? 'fair' : 'poor';
+    lines.push(it.uses <= 0 || brokenWord(it) ? 'broken' : TEXT.inCondition(condition));
+  } else if (
+    it.name === 'torch' ||
+    ['weapon', 'clothing', 'armour', 'pack', 'book', 'ladder', 'tool'].includes(it.kind)
+  )
+    lines.push(brokenWord(it) || TEXT.inCondition(wearWords[it.wear ?? 0]));
+  else if (brokenWord(it)) lines.push(brokenWord(it));
   if (it.kind === 'battery') lines.push('■'.repeat(it.charges) + '□'.repeat(8 - it.charges));
-  if (it.kind === 'rope' || (it.kind === 'ladder' && it.uses != null)) lines.push(it.uses + ' climbs');
   if (it.kind === 'pack')
     lines.push(it.capacity + ' places' + (it.straps ? ' · ' + it.straps + ' straps' : ''));
   if (it.kind === 'book')
@@ -837,7 +866,11 @@ export function describeItem(g, it) {
       it.color + ' cover',
       ...it.acts.filter((n) => g.magic.learned[n]).map((n) => 'the ' + n + ' · ' + g.magic.learned[n]),
     );
-  if (it.kind === 'light') lines.push(it.lit ? 'lit' : 'unlit', it.fuel + ' turns');
+  if (it.kind === 'light' && it.name !== 'torch') {
+    const burn = fuelWord(it.fuel, goods[it.name]?.fuel ?? 400);
+    lines.push(it.lit ? 'lit' : 'unlit');
+    if (burn) lines.push(burn);
+  }
   if (it.doses)
     lines.push(
       ...(it.doses.length

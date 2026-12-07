@@ -19,14 +19,14 @@ function readSeed() {
   return Date.now() % 2147483647;
 }
 
-function readLook() {
+function readLook(fallback = esoteric ? 'dark' : 'paper') {
   try {
     const look = localStorage.getItem(LOOK_KEY);
     if (look === 'paper' || look === 'dark') return look;
   } catch (e) {
     // storage unavailable: fall through
   }
-  return esoteric ? 'dark' : 'paper';
+  return fallback;
 }
 
 function saveLook(look) {
@@ -66,6 +66,11 @@ if (astra && !new URLSearchParams(location.search).has('seed')) {
   try { saveStore = await (await import('../astra/save.js')).openSave(window.indexedDB); } catch {}
 }
 const previous = saveStore ? await saveStore.load(canFullscreen).catch(() => null) : null;
+if (previous) {
+  // Display settings belong to the player across runs, including older saved worlds.
+  const { menuSettings } = await import('../astra/menu.js');
+  Object.assign(previous, menuSettings(readLook(previous.look), readOutlines() ?? previous.outlines));
+}
 const game = previous ?? newGame({ seed: readSeed(), look: readLook(), outlines: readOutlines(), edition: document.documentElement.dataset.edition, opening: esoteric, fullscreen: canFullscreen });
 const opening = view(game);
 const size = opening.room.size ?? Math.sqrt(opening.cells.length);
@@ -114,6 +119,9 @@ function setFullscreen(on) {
   const attempt = () =>
     Promise.resolve(request.call(page, { navigationUI: 'hide' })).then(() => screen.orientation?.lock?.('portrait').catch(() => {}));
   attempt().catch(() => {
+    // Astra's scrollable menu activates on click, after the finger has lifted.
+    // A denial there is final for that press, including when permission is blocked.
+    if (astra) return;
     const kinds = ['pointerup', 'keyup', 'click'];
     const again = () => {
       kinds.forEach((k) => document.removeEventListener(k, again, true));

@@ -1,3 +1,4 @@
+import { chamberLedge } from './chamber.js';
 import { loose } from './resources-carry.js';
 import { chance } from '../src/rng.js';
 import { takeItem, wound, status } from './resources.js';
@@ -11,6 +12,8 @@ export function featureAt(room, p) {
   return (
     here.find((f) => f.kind === 'closet' || f.kind === 'chest') ??
     here.find((f) => f.kind === 'bridge') ??
+    here.find((f) => f.kind === 'hole' || f.kind === 'ceiling') ??
+    here.find((f) => f.kind === 'hole') ??
     here.find((f) => f.kind === 'item') ??
     here[0]
   );
@@ -67,7 +70,8 @@ export function travelActions(g, target) {
       continue;
     const below = f.to.depth > g.depth;
     const other = partner(g, f);
-    const add = (label, run) => options.push({ label, at: f, color: 'deep-blue', run });
+    const add = (label, run, meta = {}) => options.push({ label, at: f, color: 'deep-blue', run, ...meta });
+    const firstOption = options.length;
     if (f.locked) {
       const key = g.items.find((i) => i.name === 'golden key' || i.key === 'goldenKey');
       if (key)
@@ -79,15 +83,22 @@ export function travelActions(g, target) {
     }
     const stairs = f.kind.startsWith('stairs');
     const destinationRoom = g.dungeon.levels[f.to.depth].rooms[f.to.room];
-    if (!below && destinationRoom.features.some((p) => at(p, f.to) && ['chest', 'closet'].includes(p.kind)))
+    if (
+      !below &&
+      destinationRoom.features.some((p) => at(p, f.to) && ['chest', 'closet', 'bridge'].includes(p.kind))
+    )
       continue;
+    const chamberReturn = !below && f.to.depth === 0 && other?.kind === 'hole';
+    const ledge = chamberReturn ? chamberLedge(destinationRoom, other) : null;
+    if (chamberReturn && !ledge) continue;
     const yards = (below ? room : destinationRoom).kind === 'abyss' ? 6 : 3;
     const carried = g.items.find((i) => i.kind === 'rope' && i.uses > 0 && (i.yards ?? 6) >= yards);
     const ladder = g.items.find((i) => i.kind === 'ladder');
     const hook = g.items.some((i) => i.name === 'hook');
     const rig = f.gear;
     const climb = rig || (below && carried);
-    if (stairs || f.way || climb || below) {
+    const canTravel = stairs || f.way || climb || below;
+    if (canTravel) {
       const jump = !stairs && !f.way && !climb;
       let label = stairs
         ? below
@@ -101,7 +112,8 @@ export function travelActions(g, target) {
       if (f.way) label += ' · ' + f.way;
       add(label, () => {
         const cost = jump || (stairs && below) ? 0 : !stairs && !below ? 2 : 1;
-        if (g.energy < cost) {
+        const bedroomShaft = g.depth === 0 || f.to.depth === 0;
+        if (!bedroomShaft && g.energy < cost) {
           g.logLine('spent');
           return 0;
         }
@@ -112,7 +124,7 @@ export function travelActions(g, target) {
           complete() {
             const parted = climb && !stairs && !f.way && !useClimb(g, climb, f, other);
             // A rope parting on the ascent drops you back to its foot.
-            if (!parted || below) enter(g, f.to);
+            if (!parted || below) enter(g, ledge ? { ...f.to, ...ledge } : f.to);
             if (jump || parted) land(g);
           },
         };
@@ -125,37 +137,51 @@ export function travelActions(g, target) {
         [ladder, 'set up ladder'],
       ]) {
         if (!gear) continue;
-        add(label, () => {
-          return {
-            turns: gear.kind === 'ladder' ? 10 : 2,
-            effort: 'work',
-            effortTurns: gear.kind === 'ladder' ? 2 : 1,
-            complete() {
-              if (!below && gear === carried && !chance(g.rng, 0.5)) {
-                g.logLine('miss');
-                return;
-              }
-              g.items.splice(g.items.indexOf(gear), 1);
-              delete gear.slot;
-              f.gear = other.gear = gear;
-            },
-          };
-        });
+        add(
+          label,
+          () => {
+            return {
+              turns: gear.kind === 'ladder' ? 10 : 2,
+              effort: 'work',
+              effortTurns: gear.kind === 'ladder' ? 2 : 1,
+              complete() {
+                if (!below && gear === carried && !chance(g.rng, 0.5)) {
+                  g.logLine('miss');
+                  return;
+                }
+                g.items.splice(g.items.indexOf(gear), 1);
+                delete gear.slot;
+                f.gear = other.gear = gear;
+              },
+            };
+          },
+          { keepPage: true },
+        );
       }
     } else if (below || rig.kind === 'ladder') {
-      add('take ' + rig.name, () => {
-        return {
-          turns: rig.kind === 'ladder' ? 10 : 1,
-          effort: 'work',
-          effortTurns: rig.kind === 'ladder' ? 2 : 1,
-          complete() {
-            if (takeItem(g, rig)) {
-              delete f.gear;
-              delete other.gear;
-            } else g.logLine('hands full');
-          },
-        };
-      });
+      const onPage = !!target;
+      add(
+        onPage ? rig.name : 'take ' + rig.name,
+        () => {
+          return {
+            turns: rig.kind === 'ladder' ? 10 : 1,
+            effort: 'work',
+            effortTurns: rig.kind === 'ladder' ? 2 : 1,
+            complete() {
+              if (takeItem(g, rig)) {
+                delete f.gear;
+                delete other.gear;
+              } else g.logLine('hands full');
+            },
+          };
+        },
+        { keepPage: true, ...(onPage && { kind: 'item' }) },
+      );
+    }
+    // On the page, put the rope or its securing action first, then the descent.
+    // In the small map row keep the way down/up itself immediately accessible.
+    if (target && canTravel && options.length > firstOption + 1) {
+      options.push(...options.splice(firstOption, 1));
     }
   }
   return options;

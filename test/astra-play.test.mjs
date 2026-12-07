@@ -39,10 +39,10 @@ test('both waking paths end below the bed, with empty hands and the authored cha
 test('securing the chamber rope joins both levels, a saved game restores the same shared object', () => {
   const g = fresh();
   walk(g, 3, 1);
-  choose(g, 'take rope');
+  choose(g, 'rope');
+  choose(g, 'back');
   walk(g, 3, 4);
   choose(g, 'secure the rope and let it down');
-  walk(g, 3, 4);
   choose(g, 'climb down');
   assert.deepEqual([g.depth, g.room, g.x, g.y], [1, 4, 3, 4]);
   const { logLine, ...record } = g;
@@ -61,7 +61,8 @@ test('securing the chamber rope joins both levels, a saved game restores the sam
 test('throwing from the item page transfers a single weapon to the map and the action can be cancelled', () => {
   const g = fresh();
   walk(g, 5, 2);
-  choose(g, 'take dagger');
+  choose(g, 'dagger');
+  choose(g, 'back');
   walk(g, g.x, g.y);
   choose(g, 'dagger');
   choose(g, 'throw');

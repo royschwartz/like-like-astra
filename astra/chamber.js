@@ -22,7 +22,7 @@ export function chamber(entry) {
         { key: 'belt' },
       ],
     },
-    { kind: 'hole', x: hole.x, y: hole.y, to: { ...entry } },
+    { kind: 'hole', x: hole.x, y: hole.y, out: { ...hole.out }, to: { ...entry } },
   ];
   const room = {
     id: 0,
@@ -39,6 +39,36 @@ export function chamber(entry) {
   return { depth: 0, rooms: { 0: room }, animals: [] };
 }
 
+// The rope brings you out on the lip, so the ring is still in sight. The
+// chest and closet move; an old save may also predate the stored lip.
+export function chamberLedge(room, hole) {
+  const { x, y } = hole;
+  const candidates = [
+    hole.out ?? TOP_FLOOR.hole.out,
+    { x, y: y - 1 },
+    { x: x + 1, y },
+    { x, y: y + 1 },
+    { x: x - 1, y },
+  ];
+  return candidates.find(
+    (p) =>
+      room.tiles[p.y * 7 + p.x] === 'floor' &&
+      !room.features.some(
+        (f) => f.x === p.x && f.y === p.y && ['bed', 'closet', 'chest', 'hole'].includes(f.kind),
+      ),
+  );
+}
+
+export function restoreChamberLedge(g) {
+  if (g.depth !== 0) return;
+  const room = g.dungeon.levels[0].rooms[g.room];
+  const here = room.features.filter((f) => f.x === g.x && f.y === g.y);
+  const hole = here.find((f) => f.kind === 'hole');
+  if (!hole || here.some((f) => f.kind === 'bridge')) return;
+  const ledge = chamberLedge(room, hole);
+  if (ledge) Object.assign(g, ledge, { going: null });
+}
+
 export function furnitureActions(g, room, target) {
   if (g.depth !== 0) return [];
   const options = [];
@@ -52,7 +82,7 @@ export function furnitureActions(g, room, target) {
       const y = push ? f.y + dy : g.y - dy;
       if (
         room.tiles[y * 7 + x] !== 'floor' ||
-        room.features.some((p) => p.x === x && p.y === y && p.kind !== 'hole')
+        room.features.some((p) => p.x === x && p.y === y && (!push || p.kind !== 'hole'))
       )
         continue;
       options.push({
@@ -66,7 +96,10 @@ export function furnitureActions(g, room, target) {
           }
           const previous = { x: f.x, y: f.y };
           Object.assign(f, push ? { x, y } : { x: g.x, y: g.y });
-          Object.assign(g, push ? previous : { x, y });
+          const uncoversHole = room.features.some(
+            (p) => p.kind === 'hole' && p.x === previous.x && p.y === previous.y,
+          );
+          if (!push || !uncoversHole) Object.assign(g, push ? previous : { x, y });
           for (const [dir, sx, sy] of [
             ['n', 0, -1],
             ['s', 0, 1],
