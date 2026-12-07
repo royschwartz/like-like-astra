@@ -12,8 +12,11 @@ const toFire = [
   '33 wait*12 n*3 44 n 32 n*2 44 53 wait*3 e candleLink [equip] back candleLink [light it] 22 abilities [burn] 23 herbLink',
 ];
 const toPool = [
-  ...toFire, '[boil desert herb · in pack, 1 of 2] 34 s*2 42 53 e*2 s candleLink [unequip] back secondPotLink [take out] back e*2 secondPotLink',
-  '[pour water on otter] n firstPotLink [pour out] firstPotLink [drop]',
+  ...toFire, '[boil desert herb · in pack, 1 of 2] 34 s*2 42 53 e*2 s candleLink [unequip] back secondPotLink [take out] back',
+  // The new forage patch changes where the otter and traveller meet. From
+  // the northern arrival, walk round the open shaft to the otter's bank.
+  g => g.y === 3 ? '22 31 secondPotLink [pour water on otter] e' : 'e*2 secondPotLink [pour water on otter] n',
+  'firstPotLink [pour out] firstPotLink [drop]',
 ];
 
 function campaignRoute({ newGame, act, view }, route) {
@@ -47,7 +50,10 @@ function campaignRoute({ newGame, act, view }, route) {
     } else if (recoveredRope && t === 'wait') recoveredRope = false;
     else apply(t);
   }
-  for (const t of expandJourney(route)) apply(t);
+  for (const leg of route) {
+    const directions = typeof leg === 'function' ? leg(g) : leg;
+    for (const t of expandJourney([directions])) apply(t);
+  }
   return { g, inputs };
 }
 
