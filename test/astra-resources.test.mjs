@@ -19,6 +19,7 @@ import {
 } from '../astra/resources.js';
 import { book } from '../astra/resources-magic.js';
 import { newItem } from '../astra/resources-catalog.js';
+import { withLegacyRules } from '../astra/save-legacy.js';
 import { applyDose } from '../astra/resources-matter.js';
 import { environmentActions } from '../astra/world.js';
 import { cicadaSong } from '../astra/resources-conditions.js';
@@ -178,6 +179,42 @@ test('stock is invisible until searched and is finite on a damaged level', () =>
   tick(g, 1);
   assert.equal(s.count, before + 1);
 });
+test('a full garden patch starts growing when it is picked, even on a long visit', () => {
+  const g = fresh();
+  go(g, 2, 6, 2, 3);
+  const room = g.dungeon.levels[2].rooms[6];
+  const plant = room.stocks.find(s => s.name === 'tedorixe');
+  const pick = () => resourceActions(g, plant).find(a => a.label === 'take tedorixe');
+  tick(g, 180);
+  assert.equal(plant.count, 1);
+  const pickedAt = room.localTurn;
+  finish(g, pick().run());
+  assert.equal(plant.count, 0);
+  assert.equal(pick(), undefined);
+  assert.equal(g.items.filter(i => i.name === 'tedorixe').length, 1);
+  go(g, 1, 4, 3, 3);
+  tick(g, plant.regrow + 1);
+  assert.equal(room.localTurn, pickedAt + 1);
+  go(g, 2, 6, 2, 3);
+  tick(g, plant.regrow - 2);
+  assert.equal(plant.count, 0);
+  tick(g, 1);
+  assert.equal(plant.count, 1);
+  assert.ok(pick());
+});
+
+test('an accepted V47 harvest keeps its original yield when it is replayed', () => {
+  const g = fresh();
+  go(g, 2, 6, 2, 3);
+  const room = g.dungeon.levels[2].rooms[6];
+  const plant = room.stocks.find(s => s.name === 'tedorixe');
+  tick(g, 180);
+  withLegacyRules(g, 16, () => finish(g, takeAction(resourceActions(g, plant), 'take tedorixe')));
+  assert.equal(plant.count, 1);
+  assert.equal(plant.growAt, room.localTurn + plant.regrow);
+  assert.equal(g.items.filter(i => i.name === 'tedorixe').length, 1);
+});
+
 test('real inventory substances go through a powered squeezer, meat wastes charge', () => {
   const g = fresh();
   go(g, 2, 5, 5, 3);

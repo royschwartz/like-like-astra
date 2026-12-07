@@ -4,7 +4,7 @@ import { here } from './resources-carry.js';
 import { bodies, distance, occupies } from './life-space.js';
 import { lighting, obstacles } from './map.js';
 import { effectiveWill } from './resources-body.js';
-import { usesPreFormat14Rules } from './save-legacy.js';
+import { usesPreFormat14Rules, usesPreFormat18Rules } from './save-legacy.js';
 
 // Age here is time on the body, independent of the level a condition came from.
 const illnesses = {
@@ -151,7 +151,9 @@ export function danceStep(g, effort, quiet = false) {
     if (creatures.some((creature) => occupies(creature, x, y))) return false;
     return !room.features.some(
       (f) =>
-        f.x === x && f.y === y && !['stock', 'item', 'carcass', 'bridge', 'pool', 'ceiling'].includes(f.kind),
+        f.x === x && f.y === y &&
+        !(f.stock && !usesPreFormat18Rules(g)) &&
+        !['stock', 'item', 'carcass', 'bridge', 'pool', 'ceiling'].includes(f.kind),
     );
   });
   if (!squares.length) return null;

@@ -3,12 +3,21 @@
 // a tap goes there, a hold looks and then observes, a drag shows the way and letting go goes.
 
 const astra = document.documentElement.dataset.fork === 'astra';
-const { newGame, act, view } = astra ? await import('../astra/game.js') : await import('./game.js');
 import { createRenderer } from './render.js';
 import { bindInput } from './input.js';
 
 const esoteric = document.documentElement.dataset.edition === 'esoteric';
-const edition = esoteric ? await import('../esoteric/edition.js') : null;
+const resume = astra && !new URLSearchParams(location.search).has('seed');
+const [simulation, edition, savedRun, more, stairs, pixels, astraMap] = await Promise.all([
+  astra ? import('../astra/game.js') : import('./game.js'),
+  esoteric ? import('../esoteric/edition.js') : null,
+  resume ? import('../astra/save.js') : null,
+  esoteric ? import('../esoteric/more.js') : null,
+  esoteric ? import('../esoteric/stairs.js') : null,
+  esoteric ? import('../esoteric/pixels.js') : null,
+  astra ? import('../astra/map.js') : null,
+]);
+const { newGame, act, view } = simulation;
 const preferenceKey = astra ? 'likelike.astra' : esoteric ? 'likelike.esoteric' : 'likelike';
 const LOOK_KEY = preferenceKey + '.look';
 const OUTLINES_KEY = preferenceKey + '.outlines';
@@ -63,13 +72,12 @@ const canFullscreen = esoteric && !!(document.fullscreenEnabled || document.webk
 
 // Explicit seed links start a reproducible run. Ordinary launches resume Astra.
 let saveStore = null;
-if (astra && !new URLSearchParams(location.search).has('seed')) {
+if (savedRun) {
   let journal, durable;
   try { journal = window.sessionStorage; } catch {}
   try { durable = window.localStorage; } catch {}
-  const { openSave } = await import('../astra/save.js');
   try {
-    saveStore = await openSave(window.indexedDB, journal, () => location.reload(), durable);
+    saveStore = await savedRun.openSave(window.indexedDB, journal, () => location.reload(), durable);
   } catch {}
 }
 let previous = null;
@@ -85,13 +93,6 @@ if (!previous && saveStore) {
 }
 let currentView = view(game);
 const size = currentView.room.size ?? Math.sqrt(currentView.cells.length);
-// the square that means more, a new version of it each time one is made (esoteric)
-const more = esoteric ? await import('../esoteric/more.js') : null;
-// going up and down stairs: the treads fold away and the screen rolls over (decision 346)
-const stairs = esoteric ? await import('../esoteric/stairs.js') : null;
-// every drawing one bit, at the screen's own pixels ("keep it 1 bit", esoteric/pixels.js)
-const pixels = esoteric ? await import('../esoteric/pixels.js') : null;
-const astraMap = astra ? await import('../astra/map.js') : null;
 const cellPainter = astraMap?.paintAstra ?? edition?.paintEsoteric;
 const renderer = createRenderer(document, { cellPainter, moreMark: more?.moreMark, dots: more?.threeDots, size, stairs: stairs?.createStairs, pixels: pixels?.pixelMask });
 renderer.draw(currentView, [], game.page);

@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { act, newGame, view } from '../astra/game.js';
+import { withLegacyRules } from '../astra/save-legacy.js';
 import { journalInput, replayInput } from '../astra/save.js';
 import { reachBlackWater, reachCookingFire, reachPoolOnWater } from './fixtures/astra-water-pots.js';
 
@@ -113,14 +114,35 @@ test('one pot on shallow water beside essence can take either liquid', () => {
     const { g } = reachPoolOnWater({ newGame, act, view });
     const [pot] = pots(g);
     const room = g.dungeon.levels[g.depth].rooms[g.room];
+    const turn = g.turn;
+    assert.deepEqual([g.depth, g.room, g.x, g.y, turn], [5, 4, 4, 1, 334]);
+    assert.deepEqual([pot.gainKey, pot.slot], ['item-50', 'hand']);
+    const dropped = room.features.find(f => f.kind === 'item' && f.x === g.x && f.y === g.y);
+    assert.equal(dropped.item.gainKey, 'item-38');
     const pool = room.features.find(f => f.kind === 'pool' && f.x === g.x && f.y === g.y);
     act(g, { type: 'menu', id: 'act' });
     const options = view(g).event.options.filter(o => o.label.startsWith('fill pot'));
     assert.deepEqual(options.map(o => o.pool?.key ?? o.water?.key), [pot.gainKey, pot.gainKey]);
     choose(g, 'fill pot · ' + source);
-    assert.equal(g.turn, 335);
+    assert.equal(g.turn, turn + 1);
     assert.equal(room.features.includes(pool), source === 'shallow water');
     assert.equal(!!pot.water, source === 'shallow water');
     assert.deepEqual(pot.doses.map(d => d.color), source === 'shallow water' ? [] : ['light yellow']);
   }
+});
+
+test('the earlier forage deal still reaches the original two-pot shallows', () => {
+  const rules = {};
+  const { g } = reachPoolOnWater({
+    newGame: options => withLegacyRules(rules, 17, () => newGame(options, rules)),
+    view: g => withLegacyRules(g, 17, () => view(g)),
+    act: (g, input) => withLegacyRules(g, 17, () => act(g, input)),
+  });
+  assert.deepEqual([g.depth, g.room, g.x, g.y, g.turn], [5, 4, 3, 3, 334]);
+  const [pot] = pots(g);
+  assert.deepEqual([pot.gainKey, pot.slot], ['item-50', 'hand']);
+  act(g, { type: 'menu', id: 'act' });
+  choose(g, 'fill pot · light yellow essence');
+  assert.equal(g.turn, 335);
+  assert.deepEqual(pot.doses.map(d => d.color), ['light yellow']);
 });

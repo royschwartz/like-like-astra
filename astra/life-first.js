@@ -5,7 +5,7 @@ import { TEXT } from '../src/text.js';
 import { los } from '../src/fov.js';
 import { int, pick, chance } from '../src/rng.js';
 import { takeItem } from './resources-carry.js';
-import { materials } from './resources-matter.js';
+import { materials, takeFromStock } from './resources-matter.js';
 import { creatureTarget, distance, free, swallow } from './life-space.js';
 
 const at = (a, b) => a.x === b.x && a.y === b.y;
@@ -129,7 +129,7 @@ export function firstGroundActions(g, target, visibleHostile) {
               g.logLine(TEXT.log.digNothing);
               return;
             }
-            stock.count--;
+            takeFromStock(g, room, stock);
             const it = { ...materials.worms };
             if (!takeItem(g, it, () => TEXT.log.digFound)) {
               // A dig leaves its catch in this opening, including when another helping lies there.
@@ -232,7 +232,7 @@ export function toadDay(g, e, level, moveNear, setVigour, acceptMeal) {
     const stock = worms(room);
     if (stock?.count > 0) {
       swallow(e, stock, t);
-      stock.count--;
+      takeFromStock(g, room, stock);
     } else {
       const i = e.y * 7 + e.x;
       room.tiles[i] = 'dirt';
@@ -240,7 +240,7 @@ export function toadDay(g, e, level, moveNear, setVigour, acceptMeal) {
       const plant = room.stocks?.find((s) => s.name === purple);
       if (plant?.count > 0) {
         swallow(e, plant, t);
-        plant.count--;
+        takeFromStock(g, room, plant);
       }
     }
   }
