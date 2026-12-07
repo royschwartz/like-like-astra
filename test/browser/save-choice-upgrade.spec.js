@@ -436,7 +436,11 @@ test('a clean V38 packed pot cursor falls back to Back when its hand is occupied
 });
 
 test('the D5 and D7 workshop pots both fit the worn backpack while the rope occupies the hand', async ({ page }) => {
-  const { inputs } = reachBlackWater(campaign);
+  const { g: expedition, inputs } = reachBlackWater(campaign);
+  const [firstPot, secondPot] = expedition.items.filter(it => it.name === 'pot').map(it => it.gainKey);
+  expect(firstPot).toBeTruthy();
+  expect(secondPot).toBeTruthy();
+  expect(secondPot).not.toBe(firstPot);
   await page.goto('/?seed=27');
   await page.waitForFunction(() => !!window.__likelike);
   await page.evaluate(async inputs => {
@@ -454,10 +458,10 @@ test('the D5 and D7 workshop pots both fit the worn backpack while the rope occu
   await expect(event(page)).toHaveAttribute('data-id', 'chest');
   const before = await potState(page);
   expect(before.at).toEqual([7, 2, 4, 5]);
-  expect(before.pots.map(it => [it.key, it.slot])).toEqual([['item-36', 'pack']]);
+  expect(before.pots.map(it => [it.key, it.slot])).toEqual([[firstPot, 'pack']]);
   await choose(page, 'pot');
   expect((await potState(page)).pots.map(it => [it.key, it.slot])).toEqual([
-    ['item-36', 'pack'], ['item-47', 'pack'],
+    [firstPot, 'pack'], [secondPot, 'pack'],
   ]);
   await choose(page, 'back');
   await openTile(page, 'you', 'inventory');
@@ -470,7 +474,7 @@ test('the D5 and D7 workshop pots both fit the worn backpack while the rope occu
   await packed.last().tap();
   await choose(page, 'take out');
   expect((await potState(page)).pots.map(it => [it.key, it.slot])).toEqual([
-    ['item-36', 'pack'], ['item-47', 'hand'],
+    [firstPot, 'pack'], [secondPot, 'hand'],
   ]);
 });
 

@@ -21,6 +21,7 @@ export async function choose(page, label) {
 
 export async function wake(page, url = '/') {
   await page.goto(url);
+  await page.waitForFunction(() => !!window.__likelike);
   await expect(event(page)).toBeVisible();
   await expect.poll(async () => {
     if (await event(page).isHidden()) return true;
