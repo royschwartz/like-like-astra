@@ -11,7 +11,7 @@ import { legacyGuideChoices, legacyMapAbility } from './save-guide.js';
 import { withLegacyRules } from './save-legacy.js';
 
 const VERSION = 1;
-const CHOICE_FORMAT = 14;
+const CHOICE_FORMAT = 15;
 const JOURNAL = 'likelike.astra.uncommitted';
 const PENDING = JOURNAL + '.';
 const headOf = (entry) => ({ revision: entry?.revision ?? 0, writer: entry?.writer ?? null });
@@ -107,11 +107,13 @@ function translateCursor(g) {
 // An existing selection follows the same target as rows
 // change between editions. Back remains safe when the target is gone.
 function moveActionCursors(g, from, to) {
-  if (![3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14].some(format => (from < format) !== (to < format))) return;
+  if (![3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15].some(format => (from < format) !== (to < format))) return;
+  const pages = ['feature', 'abilities', 'item', 'entity', 'putIn'];
+  if ((from < 15) !== (to < 15)) pages.push('putBack');
   const active = g.page;
   try {
     for (const page of [...g.stack, active]) {
-      if (!page || !['feature', 'abilities', 'item', 'entity', 'putIn'].includes(page.id) || page.cursor < 0) continue;
+      if (!page || !pages.includes(page.id) || page.cursor < 0) continue;
       g.page = page;
       const old = withLegacyRules(g, from, () => view(g).event);
       const index = Math.min(page.cursor ?? 0, old.options.length - 1);

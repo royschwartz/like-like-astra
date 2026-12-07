@@ -100,7 +100,7 @@ export function attachLog(g) {
   return g;
 }
 
-export function newGame({ seed = Date.now() >>> 0, opening = true, fullscreen = false, look, outlines } = {}) {
+export function newGame({ seed = Date.now() >>> 0, opening = true, fullscreen = false, look, outlines } = {}, rulesFrom) {
   const dungeon = makeDungeon(seed);
   dungeon.levels[0] = chamber(dungeon.entry);
   const g = {
@@ -135,7 +135,7 @@ export function newGame({ seed = Date.now() >>> 0, opening = true, fullscreen = 
   attachLog(g);
   initBody(g);
   populateLife(g);
-  populateResources(g);
+  populateResources(g, rulesFrom);
   rememberRoom(g);
   return g;
 }
@@ -160,7 +160,7 @@ function restart(g) {
     fullscreen: g.fullscreen !== null,
     look: g.look,
     outlines: g.outlines,
-  });
+  }, g);
   const previousFullscreen = g.fullscreen;
   // The browser holds the same object for the lifetime of the tab.
   for (const key of Object.keys(g)) delete g[key];

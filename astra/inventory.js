@@ -205,13 +205,15 @@ export function storagePage(g, p, fixture, to) {
   if (!fixture || !Array.isArray(fixture.items)) return { title, lines: [], options: [] };
   const hasRoom = canPutBack(g, fixture);
   const full = 'the ' + title + ' is full';
+  const fitting = g.items.filter(it => canPutBack(g, fixture, it));
   if (p.id === 'putBack') {
+    let prompt = TEXT.menu.putWhich;
+    if (!hasRoom) prompt = full;
+    else if (g.items.length && !fitting.length) prompt = 'nothing fits';
     return {
       title,
-      lines: [hasRoom ? TEXT.menu.putWhich : full],
-      options: hasRoom
-        ? g.items.map((it) => entry(it, { run: () => intoContainer(g, fixture, it) }))
-        : [],
+      lines: [prompt],
+      options: fitting.map(it => entry(it, { run: () => intoContainer(g, fixture, it) })),
     };
   }
   const options = fixture.items.map((it) =>
@@ -223,7 +225,7 @@ export function storagePage(g, p, fixture, to) {
       lines: options.length ? [] : ['nothing left'],
       options,
     };
-  if (g.items.length && hasRoom)
+  if (fitting.length)
     options.push(to(TEXT.menu.putBack, { id: 'putBack', target: p.target }));
   return { title, lines: hasRoom ? [] : [full], options };
 }

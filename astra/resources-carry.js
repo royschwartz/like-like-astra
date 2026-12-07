@@ -3,10 +3,11 @@ import { CONFIG } from '../src/config.js';
 import { chance, deriveSeed, makeRng } from '../src/rng.js';
 import { NEIGHBOURS } from '../src/path.js';
 import { fixtureBlocks } from './map.js';
-import { wasPocketSupply } from './resources-catalog.js';
+import { goods, wasPocketSupply } from './resources-catalog.js';
 import { afloatItem, gearUnderWater, setGearImmersion, waterPosition } from './resources-water.js';
 import {
   usesPreFormat9Rules, usesPreFormat10Rules, usesPreFormat12Rules, usesPreFormat13Rules, usesPreFormat14Rules,
+  usesPreFormat15Rules,
 } from './save-legacy.js';
 
 export const here = (g) => g.dungeon.levels[g.depth].rooms[g.room];
@@ -507,6 +508,19 @@ export const dropAction = (g, it) => ({ label: TEXT.item.drop, run: () => drop(g
 export function carryActions(g, it) {
   return [...readyActions(g, it), dropAction(g, it)];
 }
+function fitsContainer(g, container, it) {
+  if (container.kind !== 'refrigerator' || usesPreFormat15Rules(g)) return true;
+  const size = carrySize(g, it) ?? goods[it.name]?.size ?? 'small';
+  return ['tiny', 'small', 'medium'].includes(size);
+}
+function tooLargeForFridge(g, it) {
+  g.logLine?.('the ' + itemName(it) + ' is too large for the refrigerator');
+  return 0;
+}
+function storageName(container) {
+  return container.kind === 'chest' ? (container.name ?? container.kind) : container.kind;
+}
+
 export function fromContainer(g, container, it, wear = false) {
   const index = container.items.indexOf(it);
   if (index < 0) return 0;
@@ -525,23 +539,25 @@ export function fromContainer(g, container, it, wear = false) {
       g.logLine?.(TEXT.log.handsFull);
       return 0;
     }
+    if (!fitsContainer(g, container, held)) return tooLargeForFridge(g, held);
     stowItem(g, held);
     container.items.splice(index, 1, held);
-    g.logLine?.(TEXT.log.putIn(itemName(held), container.kind));
+    g.logLine?.(TEXT.log.putIn(itemName(held), storageName(container)));
   }
   takeItem(g, it);
   return 0;
 }
-export function canPutBack(g, container) {
-  return container.items.length < (container.capacity ?? 8);
+export function canPutBack(g, container, it) {
+  return container.items.length < (container.capacity ?? 8) && (!it || fitsContainer(g, container, it));
 }
 export function intoContainer(g, container, it) {
   if (!g.items.includes(it) || !canPutBack(g, container)) return 0;
+  if (!fitsContainer(g, container, it)) return tooLargeForFridge(g, it);
   const worn = it.slot === 'worn';
   closePack(g, it);
   stowItem(g, it);
   container.items.push(it);
-  g.logLine?.(TEXT.log.putIn(itemName(it), container.kind));
+  g.logLine?.(TEXT.log.putIn(itemName(it), storageName(container)));
   if (worn) resettle(g);
   return 0;
 }

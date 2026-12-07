@@ -408,8 +408,8 @@ function containerActions(g, f) {
     out.push(action('take ' + it.name, () => fromContainer(g, f, it), f));
     if (canWear(g, it)) out.push(action('wear ' + it.name, () => fromContainer(g, f, it, true), f));
   }
-  if (canPutBack(g, f))
-    for (const it of g.items) out.push(action('put in ' + it.name, () => intoContainer(g, f, it), f));
+  for (const it of g.items)
+    if (canPutBack(g, f, it)) out.push(action('put in ' + it.name, () => intoContainer(g, f, it), f));
   return out;
 }
 function bedActions(g, f) {

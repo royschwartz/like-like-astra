@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { withLegacyRules } from '../astra/save-legacy.js';
 import { TEXT } from '../src/text.js';
 import { act, newGame, view } from '../astra/game.js';
 import { aimActions, release } from '../astra/missiles.js';
@@ -340,7 +341,8 @@ test('chest rows transfer the very item, exchange a full hand and remember the p
   assert.equal(g.turn, turn);
 });
 test('an oversized chest keeps every old item and permits a full-hand exchange, then accepts deposits up to eight', () => {
-  const g = start();
+  const rules = {};
+  const g = withLegacyRules(rules, 14, () => newGame({ seed: 14, opening: false }, rules));
   Object.assign(g, { depth: 2, room: 6, x: 3, y: 2 });
   const chest = room(g).features.find((f) => f.kind === 'chest');
   const original = chest.items.slice();
