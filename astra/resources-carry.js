@@ -371,8 +371,15 @@ export function wornOrTake(g, it, worn) {
   gained(g, it, TEXT.log.take);
   return true;
 }
+// Free at-hand transfers keep the original inventory's timing. Fastening a
+// strap or putting something inside a pack or hand bag costs one turn.
+function storageTurns(g, slot) {
+  return Number(!usesPreFormat14Rules(g) && ['pack', 'strap', 'bag'].includes(slot));
+}
 function changeDress(g, it) {
   if (!g.items.includes(it)) return 0;
+  let turns = it.dressTurns ?? 0;
+  let replaced;
   if (it.slot === 'worn') {
     const to = takeOffTo(g, it);
     if (!to) {
@@ -385,19 +392,27 @@ function changeDress(g, it) {
       stowItem(g, it);
       enclose(bag, { item: it });
     } else setSlot(it, to);
+    turns += storageTurns(g, to);
     g.logLine?.(TEXT.log.takeOff(itemName(it)));
   } else {
-    const old = g.items.find((i) => i !== it && i.slot === 'worn' && i.place === it.place);
-    if (old) {
-      closePack(g, old);
-      setSlot(old, it.slot);
+    if (it.slot === 'pack') turns += storageTurns(g, 'pack');
+    replaced = g.items.find((i) => i !== it && i.slot === 'worn' && i.place === it.place);
+    if (replaced) {
+      closePack(g, replaced);
+      setSlot(replaced, it.slot);
     }
     setSlot(it, 'worn');
     openPack(g, it);
     g.logLine?.(TEXT.log.putOn(itemName(it)));
   }
   resettle(g);
-  return { turns: it.dressTurns ?? 0, effort: 'work' };
+  if (replaced) {
+    // A rigid piece may not fit where the folded one came from. Count its
+    // final place after the pockets and any displaced gear have settled.
+    const inBag = !replaced.slot && hand(g)?.contents?.some(e => e.item === replaced);
+    turns += storageTurns(g, inBag ? 'bag' : replaced.slot);
+  }
+  return { turns, effort: 'work' };
 }
 function takeOffTo(g, it) {
   return firstFit(
@@ -417,6 +432,7 @@ function stow(g, it, free) {
 function equip(g, it) {
   if (!g.items.includes(it)) return 0;
   const from = it.slot;
+  let stowed;
   if (it.slot === 'hand') {
     const to = stow(g, it);
     if (!to) return 0;
@@ -425,6 +441,7 @@ function equip(g, it) {
       stowItem(g, it);
       enclose(holder, { item: it });
     } else setSlot(it, to);
+    stowed = to;
     g.logLine?.(TEXT.log.putAway(itemName(it)));
   } else {
     const held = hand(g);
@@ -435,11 +452,13 @@ function equip(g, it) {
         return 0;
       }
       setSlot(held, to);
+      stowed = to;
     }
     setSlot(it, 'hand');
     g.logLine?.(TEXT.log.inHand(itemName(it)));
   }
-  return Number(from === 'pack' && it.slot === 'hand');
+  const drawTurns = Number(from === 'pack' && it.slot === 'hand');
+  return drawTurns + storageTurns(g, stowed);
 }
 export function readyActions(g, it) {
   const options = [];
