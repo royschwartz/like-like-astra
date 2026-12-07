@@ -4,7 +4,7 @@ import { readFile } from 'node:fs/promises';
 import { extname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
-import { choose, event, level, openJourneySetup, openTile, wake } from './controls.js';
+import { choose, event, level, openJourneySetup, openTile, tile, wake } from './controls.js';
 import { lightCandle, reachFalls, swimTo, waterGear } from '../fixtures/astra-swimming-gear.js';
 import * as campaign from '../../astra/game.js';
 import { workshopBatteryRoute } from '../fixtures/astra-machine-batteries.js';
@@ -30,6 +30,7 @@ const v44 = '739f2f4790e28cf2b580b453c37922dfc3a77d7a';
 const v45 = '71760410390fad9901e0181dc587b45714f1ae3d';
 const v46 = 'e0e18a809c61005f0374513623f5a335ddc9db67';
 const v49 = '9454ae7107de511f495380b9e519bbae350d93c6';
+const v50 = '50892c92f14b02efa6f60a7ebdb0159fd55b41be';
 const types = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.woff2': 'font/woff2', '.png': 'image/png' };
 
 async function oldFile(file, revision) {
@@ -52,6 +53,7 @@ async function oldFile(file, revision) {
     [v45]: process.env.ASTRA_V45_DIR,
     [v46]: process.env.ASTRA_V46_DIR,
     [v49]: process.env.ASTRA_V49_DIR,
+    [v50]: process.env.ASTRA_V50_DIR,
   }[revision];
   if (directory) return readFile(resolve(directory, file));
   const result = await git('git', ['show', revision + ':' + file], { cwd: root, encoding: 'buffer', maxBuffer: 16 * 1024 * 1024 });
@@ -931,6 +933,70 @@ test('an older restart finishes with its original dungeon before a fresh restart
   await current.reload();
   await expect(event(current)).toHaveAttribute('data-id', 'waking');
   expect(await bank(current)).toEqual(fresh);
+});
+
+test('a pending V50 jump keeps the original pants good and the next jump wears that same pair', async ({ page, context }) => {
+  const load = tab => tab.evaluate(() => {
+    const g = window.__likelike.game;
+    return {
+      seed: g.seed, turn: g.turn, at: [g.depth, g.room, g.x, g.y], wearRng: g.wearRng ?? null,
+      gear: g.items.map(it => [it.name, it.gainKey, it.slot, it.wear ?? null]),
+      inspected: g.page?.item === g.items.find(it => it.name === 'pants'),
+    };
+  });
+  const gear = wear => [
+    ['pants', 'item-2', 'worn', wear],
+    ['poor moths', 'item-4', 'pocket', null],
+    ['dagger', 'item-5', 'hand', 1],
+  ];
+  await oldClient(page, v50);
+  await page.clock.setFixedTime(830 * 2147483647 + 55);
+  await wake(page);
+  await openTile(page, 'closet', 'closet');
+  await choose(page, 'pants');
+  await choose(page, 'search closet');
+  await openTile(page, 'closet', 'closet');
+  await choose(page, 'gather poor moths');
+  await openTile(page, 'chest', 'chest');
+  await choose(page, 'dagger');
+  await choose(page, 'back');
+  await openTile(page, 'hole', 'hole');
+  const before = await load(page);
+  expect(before).toMatchObject({ seed: 55, turn: 6, gear: gear(0), wearRng: null });
+
+  await page.waitForFunction(() => !sessionStorage.getItem('likelike.astra.uncommitted'));
+  const holder = await context.newPage();
+  await holdDatabase(holder);
+  await choose(page, 'jump down');
+  await level(page, 1, 'soft grass');
+  const accepted = await load(page);
+  expect(accepted).toMatchObject({ turn: 7, at: [1, 4, 3, 4], gear: gear(0), wearRng: null });
+  const journal = await pendingJournal(page);
+  expect(journal.choiceFormat).toBe(18);
+  expect(journal.actions.at(-1).choice.label).toBe('jump down');
+  await page.close();
+  expect(await holder.evaluate(() => window.lastCommittedTurn)).toBe(before.turn);
+  await holder.evaluate(() => window.releaseGameStore());
+
+  const current = await context.newPage();
+  await current.goto('/');
+  await level(current, 1, 'soft grass');
+  expect(await load(current)).toEqual(accepted);
+  await tile(current, 'east passage').tap();
+  await level(current, 1, 'lantern room');
+  await openTile(current, 'hole', 'hole');
+  await choose(current, 'jump down');
+  await level(current, 2, 'workshop');
+  await tile(current, 'you').tap();
+  await choose(current, 'pants');
+  await expect(event(current)).toContainText('fair condition');
+  const carried = await load(current);
+  expect(carried).toMatchObject({ turn: 12, at: [2, 5, 3, 3], gear: gear(1), inspected: true });
+  expect(carried.wearRng).not.toBeNull();
+  await current.waitForFunction(() => !sessionStorage.getItem('likelike.astra.uncommitted'));
+  await current.reload();
+  await expect(event(current)).toContainText('fair condition');
+  expect(await load(current)).toEqual(carried);
 });
 
 test('a first-release player at the locked golden door can continue to the workshop with their dagger', async ({ page, context }) => {
