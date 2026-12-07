@@ -118,11 +118,19 @@ self.addEventListener('message', (event) => {
       const expected = requiredFiles(await page.clone().text());
       if (!expected.length || !expected.every((url) => urls.has(url))) return;
       const cache = await caches.open(cacheName);
+      // On the very first visit the browser can already play with its fallback
+      // font. A cancelled font preload must not strand the whole game offline.
+      // For an upgrade, keep the previous edition until every asset is ready.
+      const firstVisit = !(await cache.match(scope));
+      const fonts = firstVisit ? [...urls].filter(url => /\.woff2?$/.test(new URL(url).pathname)) : [];
+      for (const font of fonts) urls.delete(font);
+      const typefaces = rememberFiles(cache, fonts);
       const ready = await rememberFiles(cache, [...urls]);
       if (ready && candidate === latestPage) {
         await cache.put(scope, page);
         event.ports[0]?.postMessage('ready');
       }
+      await typefaces;
     })().catch(() => {}),
   );
 });

@@ -1,6 +1,7 @@
 // What the player has learned belongs to the player. Watching a creature changes
 // neither its next action nor its attitude.
 import { TEXT } from '../src/text.js';
+import { baseStat } from './resources-body.js';
 import { distance, isWater } from './life-space.js';
 
 const birds = new Set([14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25]);
@@ -26,12 +27,13 @@ export function animalName(g, animal) {
 export function identifyAnimal(g, animal) {
   (g.animalNames ??= {})[animal.name] = true;
 }
+const readingRange = (g) => Math.max(1, 2 * baseStat(g, 'perception') / 10);
 export function recognizeNearby(g, room, visible, lit) {
   for (const e of room.animals ?? []) {
     const i = e.y * 7 + e.x;
     if (e.hp <= 0 || e.underUntil || !visible[i]) continue;
     if (e.species === 40) (g.seenDarkDogs ??= {})[e.depth + '/' + e.id] = true;
-    if (distance(g, e) <= 2 && lit[i]) identifyAnimal(g, e);
+    if (distance(g, e) <= readingRange(g) && lit[i]) identifyAnimal(g, e);
   }
 }
 
@@ -67,7 +69,8 @@ export function watchAnimal(g, e) {
   if (e.species === 1 && ['roaming', 'returning', 'foraging'].includes(doing)) doing = 'awake';
   return TEXT.readout.line(
     [
-      words[index] ? TEXT.readout.modified(words[index], name) : name,
+      words[index] && (baseStat(g, 'perception') >= 10 || distance(g, e) <= readingRange(g))
+        ? TEXT.readout.modified(words[index], name) : name,
       g.effects?.indifferent?.left > 0 ? null : doing,
       ground === 'floor' ? 'dirt' : ground,
     ].filter(Boolean),

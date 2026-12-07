@@ -48,7 +48,22 @@ export function initBody(g) {
   });
 }
 
+// Saves from before the Guide's bargains contain no base stat fields.
+export const bodyStats = ['strength', 'speed', 'perception', 'will'];
+export const baseStat = (g, stat) => g[stat] ?? 10;
+
+export function incomingHitChance(g, percent) {
+  const loss = 10 - baseStat(g, 'speed');
+  return (loss ? Math.max(5, Math.min(95, percent + 5 * loss)) : percent) / 100;
+}
+
 export const status = (g, name) => g.effects?.[name]?.left > 0;
+export function receiveLove(g, amount) {
+  if (status(g, 'repressed') || !(amount > 0)) return 0;
+  g.love += amount;
+  return amount;
+}
+
 export function reportBreath(g, energyBefore) {
   if (energyBefore > 0 && g.energy === 0) g.logLine?.('you are spent', 'bad');
   else if (energyBefore > 2 && g.energy <= 2) g.logLine?.('you are winded');
@@ -99,10 +114,13 @@ export function loadResidue(g, color, weight) {
   return high;
 }
 
+function hinderingInjuries(g) {
+  return status(g, 'stable bone') || status(g, 'painless') || status(g, 'repressed') ? [] : g.injuries;
+}
+
 export function weakness(g) {
   let wounds = 0;
-  for (const w of g.injuries) {
-    if (status(g, 'stable bone') || status(g, 'painless')) continue;
+  for (const w of hinderingInjuries(g)) {
     wounds += w.grade === 4 ? 1 : Math.max(0, w.grade - 1 - (w.tended || w.washed ? 1 : 0));
   }
   return (
@@ -156,19 +174,21 @@ const readyToMend = (g) => g.vigourLost < 2 && !status(g, 'dry') && !status(g, '
 export function stepTime(g) {
   const leg = Math.max(
     0,
-    ...g.injuries
-      .filter(
-        (w) => /leg|ankle|foot|feet/.test(w.name) && !status(g, 'stable bone') && !status(g, 'painless'),
-      )
+    ...hinderingInjuries(g)
+      .filter((w) => /leg|ankle|foot|feet/.test(w.name))
       .map((w) => (w.grade === 3 ? 2 : w.grade === 2 ? 1 : Number((g.groundSteps ?? 0) % 3 === 0))),
   );
+  const speed = Math.max(1, baseStat(g, 'speed'));
+  const steps = g.groundSteps ?? 1;
+  // At speed 9 a walk of nine steps takes ten turns, with no extra RNG.
+  const pace = Math.max(1, Math.floor(steps * 10 / speed) - Math.floor((steps - 1) * 10 / speed));
   const staff = g.items.some((i) => i.slot === 'hand' && i.name === 'staff' && !(i.wear >= 3));
   const weight = g.items.filter(
     (i) => i.slot === 'hand' && i.kind === 'ladder' && i.material !== 'rope',
   ).length;
   return Math.max(
     1,
-    1 +
+    pace +
       (staff ? 0 : leg) +
       Number(!!g.illnesses.ague?.shaking) +
       Number(status(g, 'slowed')) +
@@ -178,7 +198,8 @@ export function stepTime(g) {
 }
 export function outgoingDamage(g, damage) {
   if (g.energy <= 0) return 1;
-  return Math.max(1, damage + (g.effects.strong?.power ?? 0) + Number(status(g, 'enraged')));
+  const physical = Math.round(damage * baseStat(g, 'strength') / 10);
+  return Math.max(1, physical + (g.effects.strong?.power ?? 0) + Number(status(g, 'enraged')));
 }
 export function incomingDamage(g, damage, onBlock) {
   if (damage <= 0) return 0;
@@ -217,7 +238,7 @@ export function effectiveWill(g) {
   const head = Math.max(0, ...g.injuries.filter((w) => /head/.test(w.name)).map((w) => w.grade));
   return Math.max(
     0,
-    (g.will ?? 10) +
+    baseStat(g, 'will') +
       Number(stateOfMind(g) === 'content') +
       (status(g, 'resolute') ? g.effects.resolute.power : 0) -
       (head === 3 ? 4 : head === 2 ? 2 : 0) -
@@ -338,7 +359,7 @@ export function tickPhysiology(g, effort = 'wait') {
   const hostile = () =>
     (sight ??= !!(g.dungeon?.levels?.[g.depth]?.rooms?.[g.room] && g.lords && visibleHostile(g)));
   if (still && g.energy < cap && g.stillTurns >= 3) {
-    const chest = g.injuries.some((w) => w.grade >= 2 && /chest|rib/.test(w.name));
+    const chest = !status(g, 'repressed') && g.injuries.some((w) => w.grade >= 2 && /chest|rib/.test(w.name));
     const breath =
       (hostile() ? 12 : 3) * (g.belly < 0.5 ? 2 : 1) * (status(g, 'cold') ? 2 : 1) * (chest ? 2 : 1);
     if (g.stillTurns >= breath) {

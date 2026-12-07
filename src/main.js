@@ -92,7 +92,8 @@ const more = esoteric ? await import('../esoteric/more.js') : null;
 const stairs = esoteric ? await import('../esoteric/stairs.js') : null;
 // every drawing one bit, at the screen's own pixels ("keep it 1 bit", esoteric/pixels.js)
 const pixels = esoteric ? await import('../esoteric/pixels.js') : null;
-const cellPainter = astra ? (await import('../astra/map.js')).paintAstra : edition?.paintEsoteric;
+const astraMap = astra ? await import('../astra/map.js') : null;
+const cellPainter = astraMap?.paintAstra ?? edition?.paintEsoteric;
 const renderer = createRenderer(document, { cellPainter, moreMark: more?.moreMark, dots: more?.threeDots, size, stairs: stairs?.createStairs, pixels: pixels?.pixelMask });
 renderer.draw(currentView);
 const timing = renderer.timing;
@@ -104,6 +105,7 @@ let aim = null; // a drag on the map: the cell letting go would go to, { x, y },
 function run(action) {
   const navigating = action.type === 'move' && currentView.event;
   const input = astra && (['choose', 'context', 'ability'].includes(action.type) || (action.type === 'travel' && currentView.aiming)) ? { ...action, paced: true } : action;
+  const savedInput = saveStore?.journalInput(game, input, currentView.event, currentView.abilities);
   const events = act(game, input) || [];
   for (const e of events) {
     // the paper or dark look (a looked-at cell's look event has no look of that kind)
@@ -112,7 +114,7 @@ function run(action) {
     if (e && e.type === 'fullscreen') setFullscreen(e.on);
   }
   if (saveStore) {
-    saveStore.write(game, input);
+    saveStore.write(game, savedInput);
   }
   currentView = view(game);
   renderer.draw(currentView, events);
@@ -329,8 +331,19 @@ if (astra && 'serviceWorker' in navigator) {
   navigator.serviceWorker.ready.then(({ active }) => {
     const resources = performance.getEntriesByType('resource').map(entry => entry.name);
     const imports = JSON.parse(document.querySelector('script[type="importmap"]').textContent).imports;
+    const typefaces = [];
+    for (const sheet of document.styleSheets) {
+      if (!sheet.href || new URL(sheet.href).origin !== location.origin) continue;
+      for (const rule of sheet.cssRules) {
+        if (rule.type !== CSSRule.FONT_FACE_RULE) continue;
+        const path = rule.style.getPropertyValue('src').match(/url\(\s*["']?([^)"']+)/i)?.[1];
+        if (path) typefaces.push(new URL(path, sheet.href).href);
+      }
+    }
     active?.postMessage({ type: 'remember-game', urls: [
       ...resources,
+      ...astraMap.dungeonArtUrls(),
+      ...typefaces,
       ...Array.from(document.querySelectorAll('script[type="module"][src], link[rel="stylesheet"][href], link[rel="preload"][href]'), el => el.src || el.href),
       ...Object.values(imports).map(path => new URL(path, document.baseURI).href),
     ] });

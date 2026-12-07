@@ -1,8 +1,9 @@
 import { playerBlow, incomingBlow, weaponFails } from './life-combat.js';
 import { chance, pick, shuffle } from '../src/rng.js';
 import { CONFIG } from '../src/config.js';
-import { affect, loadResidue, outgoingDamage, status } from './resources-body.js';
-import { takeItem, removeItem } from './resources-carry.js';
+import { TEXT } from '../src/text.js';
+import { affect, baseStat, bodyStats, incomingHitChance, loadResidue, outgoingDamage, receiveLove, status } from './resources-body.js';
+import { takeItem, removeItem, itemName } from './resources-carry.js';
 import { newItem } from './resources-catalog.js';
 import { doseAnimal } from './resources-matter.js';
 export { lordPageLines } from './life-lord-words.js';
@@ -327,7 +328,7 @@ export function tickLords(g, events) {
         pull(g, l, 1, shield);
         continue;
       }
-      if (chance(g.lordRng, (l.hit + (g.depth >= 11 ? 10 : 0)) / 100)) {
+      if (chance(g.lordRng, incomingHitChance(g, l.hit + (g.depth >= 11 ? 10 : 0)))) {
         const harm = incomingBlow(g, l, l.blow, events);
         if (harm && l.id === 9) pull(g, l, 1);
         if (harm >= g.hp && harm > 0) g.love = Math.max(0, g.love - 3);
@@ -390,7 +391,7 @@ export function strikeLord(g, l, weapon, ranged) {
   l.hostile = false;
   l.jump = null;
   g.crowns[l.slot] = true;
-  g.love += 12 + l.taken;
+  receiveLove(g, 12 + l.taken);
   g.mood = Math.max(g.mood || 0, 0.85);
   g.logLine(l.name + ' dies', 'good');
   g.logLine('a crown fills the ' + ['first', 'second', 'third'][l.slot] + ' slot of the great door', 'good');
@@ -454,6 +455,98 @@ function deathGoods(l) {
   return [];
 }
 
+// A worn pack exposes its children in the live inventory. Taking it off folds
+// them back into the object, so selling an unworn pack transfers the whole lot.
+function contentsOfSale(it) {
+  const names = [];
+  for (const { item } of it.contents ?? []) names.push(itemName(item), ...contentsOfSale(item));
+  if (it.specimen) names.push(itemName(it.specimen));
+  if (it.stone) names.push(itemName(it.stone));
+  for (const dose of it.doses ?? []) names.push(dose.color + ' ' + (it.gas ? 'gas' : 'essence'));
+  if (it.water) names.push(it.foul ? 'foul water' : 'water');
+  return names;
+}
+
+function canOffer(it) {
+  return it.slot !== 'worn' && it.name !== 'golden key' && !contentsOfSale(it).includes('golden key');
+}
+
+function sale(g, lord, item, withContents = false) {
+  const name = itemName(item);
+  const loaded = contentsOfSale(item).length > 0;
+  const valuable = item.element || ['large', 'extra large'].includes(item.size);
+  const price = item.wear >= 3 ? 1 : valuable ? 3 : 2;
+  return {
+    label: loaded && !withContents
+      ? 'offer ' + name + ' with contents'
+      : 'sell ' + name + (loaded ? ' with contents' : '') + ' · ' + price + ' love',
+    place: TEXT.menu.at[item.slot] ?? (item.slot === 'strap' ? 'on a strap' : ''),
+    run: () => {
+      if (!g.items.includes(item) || !canOffer(item) || status(g, 'repressed')) return 0;
+      if (loaded && !withContents) return { page: { id: 'guideTrade', lord, item } };
+      const received = receiveLove(g, price);
+      if (!received) return 0;
+      removeItem(g, item);
+      (lord.bought ??= []).push(item);
+      g.logLine('you sell the ' + name);
+      g.logLine('love +' + received, 'good');
+      return 1;
+    },
+  };
+}
+
+const saleConsequence = {
+  strength: 'your blows will be weaker',
+  speed: 'your steps will be slower. blows will find you more often',
+  perception: 'you will have to come closer to read a creature',
+  will: 'harmful effects will take hold more often',
+};
+
+function statTradePage(g, lord, stat) {
+  if (!stat) return {
+    title: 'sell a point',
+    lines: ['the guide offers 8 love for a point of yourself, for good'],
+    options: bodyStats.map((name) => ({
+      label: name,
+      run: () => ({ page: { id: 'guideTrade', lord, stats: true, stat: name } }),
+    })),
+  };
+  if (!bodyStats.includes(stat) || baseStat(g, stat) <= 1)
+    return { title: stat, lines: ['the guide will not take your last point'], options: [] };
+  return {
+    title: stat,
+    lines: ['one point of ' + stat + ' is lost for good', saleConsequence[stat]],
+    options: [{
+      label: 'sell one point of ' + stat + ' · 8 love',
+      run: () => {
+        const before = baseStat(g, stat);
+        if (before <= 1 || !receiveLove(g, 8)) return 0;
+        g[stat] = before - 1;
+        g.logLine(stat + ' −1, for good', 'bad');
+        g.logLine('love +8', 'good');
+        return 1;
+      },
+    }],
+  };
+}
+
+export function guideTradePage(g, { lord, item, stats, stat }) {
+  const title = stats ? 'sell a point' : item ? itemName(item) : 'sell a thing';
+  if (!living(lord) || lord.inTransit || lord.hostile || !sameRoom(g, lord) || !touches(lord, g))
+    return { title, lines: [], options: [] };
+  if (status(g, 'repressed')) return { title, lines: ['repressed · you cannot receive love'], options: [] };
+  if (stats) return statTradePage(g, lord, stat);
+  if (item) {
+    const contents = contentsOfSale(item);
+    return {
+      title,
+      lines: ['the contents go with it', ...contents],
+      options: g.items.includes(item) && canOffer(item) ? [sale(g, lord, item, true)] : [],
+    };
+  }
+  return { title, lines: [], options: g.items.filter(canOffer).map(it => sale(g, lord, it)) };
+}
+
 export function lordActions(g, l) {
   if (l.state === 'dead' || l.inTransit) return [];
   const actions = [];
@@ -506,6 +599,7 @@ export function lordActions(g, l) {
     if (!l.asked[key] && g.love >= price)
       actions.push({
         label,
+        ...(l.id === 11 && !label.includes(' · ') && { place: price + ' love' }),
         keepPage,
         run: () => {
           if (l.asked[key] || g.love < price || answer() === false) return 0;
@@ -588,19 +682,11 @@ export function lordActions(g, l) {
       );
     }
     const held = g.items.find((item) => item.slot === 'hand');
-    if (held && held.name !== 'golden key' && !held.contents?.length && !held.specimen && !held.stone) {
-      const price = held.wear >= 3 ? 1 : held.element || ['large', 'extra large'].includes(held.size) ? 3 : 2;
-      actions.push({
-        label: 'sell ' + held.name + ' · ' + price + ' love',
-        run: () => {
-          if (held.slot !== 'hand' || !removeItem(g, held)) return 0;
-          (l.bought ??= []).push(held);
-          g.love += price;
-          g.logLine('love +' + price, 'good');
-          return 1;
-        },
-      });
-    }
+    const repressed = status(g, 'repressed');
+    if (!repressed && held && canOffer(held)) actions.push(sale(g, l, held));
+    if (g.items.some(it => (repressed || it !== held) && canOffer(it)))
+      actions.push({ label: 'sell a thing', run: () => ({ page: { id: 'guideTrade', lord: l } }) });
+    actions.push({ label: 'sell a point', run: () => ({ page: { id: 'guideTrade', lord: l, stats: true } }) });
     const identify = g.items.find((it) => it.slot === 'hand' && it.element && !it.knownPower);
     if (identify)
       offer(

@@ -16,7 +16,7 @@ export const near = (p, q) => Math.max(Math.abs(p.x - q.x), Math.abs(p.y - q.y))
 export function featureAt(room, p) {
   const here = room.features.filter((f) => at(f, p));
   return (
-    here.find((f) => f.kind === 'closet' || f.kind === 'chest') ??
+    here.find(fixtureBlocks) ??
     here.find((f) => f.kind === 'bridge') ??
     here.find((f) => f.kind === 'hole') ??
     here.find((f) => f.kind === 'stairsUp' || f.kind === 'stairsDown') ??

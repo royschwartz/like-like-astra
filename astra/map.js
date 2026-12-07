@@ -4,6 +4,7 @@ import { TEXT } from '../src/text.js';
 import { paintEsoteric } from '../esoteric/edition.js';
 import { passageFloor } from '../esoteric/terrain.js';
 import { animalName, recognizeNearby } from './life-watch.js';
+import { LORDS } from './life-lords.js';
 import { entitiesAt } from './life.js';
 import { brokenWord, playerLight, status } from './resources.js';
 import { featureAt, roomOf } from './travel.js';
@@ -63,7 +64,22 @@ const hiddenName = (g, e) =>
 const nameOf = (f) => f.name ?? f.item?.name ?? f.kind.replace(/([A-Z])/g, ' $1').toLowerCase();
 const markArt = (name, art, color) => ({ name, art, color });
 const markGlyph = (name, glyph, color) => ({ name, glyph, color });
-const mask = (name) => 'url("' + new URL('./art/' + name + '.png', import.meta.url).href + '")';
+const artUrl = (name) => new URL('./art/' + name + '.png', import.meta.url).href;
+const mask = (name) => 'url("' + artUrl(name) + '")';
+
+// A new player has seen only the bedroom. Prepare the masks for the water,
+// all the squares of each lord, and the complete signs on the crown page.
+export function dungeonArtUrls() {
+  const names = ['water'];
+  for (const { id, width, height } of LORDS) {
+    const name = 'lord-' + id;
+    names.push(name);
+    if (width * height === 1) continue;
+    for (let y = 0; y < height; y++)
+      for (let x = 0; x < width; x++) names.push(name + '-' + x + '-' + y);
+  }
+  return names.map(artUrl);
+}
 const isWallLantern = (p, room) => p.kind === 'lantern' || (room.kind === 'chamber' && !p.kind);
 const gateSide = (x, y) =>
   x === 3 && y === 0
@@ -323,17 +339,16 @@ function roomMark(g, room, x, y) {
       return { ...mark, name: mark.name + ' · hatch, shut' };
     }
   }
-  if (f?.kind === 'stairsUp' || f?.kind === 'stairsDown') {
-    const stair = featureMark(f, g);
-    const drop = room.features.find((p) => p.kind === 'item' && p.x === x && p.y === y);
-    if (drop) stair.name += ' · ' + featureMark(drop, g).name;
-    return stair;
-  }
   const m =
     f && !f.depleted && !((f.stock?.count ?? 1) <= 0)
       ? featureMark(f, g)
       : groundMark(g, room, x, y, room.tiles[y * 7 + x]);
   if (fixtureBlocks(f)) m.obstacle = true;
+  if (m.obstacle || f?.kind === 'stairsUp' || f?.kind === 'stairsDown') {
+    for (const drop of room.features) {
+      if (drop.kind === 'item' && drop.x === x && drop.y === y) m.name += ' · ' + featureMark(drop, g).name;
+    }
+  }
   return m;
 }
 export function rememberRoom(g) {

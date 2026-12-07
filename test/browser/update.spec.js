@@ -20,9 +20,14 @@ test('an interrupted update leaves the last playable edition available offline',
   };
   let edition = 'first';
   let interrupted = false;
+  let missingFont = true;
   let unavailable = 0;
   const server = createServer(async (req, res) => {
     const url = new URL(req.url, 'http://localhost');
+    if (missingFont && url.pathname.endsWith('/crooked-hand.woff2')) {
+      res.writeHead(503, { 'Cache-Control': 'no-store' }).end();
+      return;
+    }
     const file = resolve(root, '.' + url.pathname, url.pathname.endsWith('/') ? 'index.html' : '.');
     if (!file.startsWith(resolve(root) + sep)) {
       res.writeHead(404).end();
@@ -75,6 +80,15 @@ test('an interrupted update leaves the last playable edition available offline',
     await choose(page, 'rope');
     const saved = await page.evaluate(() => [window.__likelike.game.seed, window.__likelike.game.turn]);
     await waitForPlayableCache();
+
+    await context.setOffline(true);
+    await page.reload();
+    await expect(event(page)).toContainText('6 yards');
+    missingFont = false;
+    await context.setOffline(false);
+    await page.reload();
+    await expect(event(page)).toContainText('6 yards');
+    await page.waitForFunction(async () => !!(await caches.match(document.querySelector('link[as="font"]').href)));
 
     edition = 'next';
     interrupted = true;

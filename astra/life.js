@@ -25,7 +25,7 @@ import {
   updateHealth,
   wetFootprint,
 } from './life-space.js';
-import { affect, eat as eatMeal, outgoingDamage, status } from './resources-body.js';
+import { affect, eat as eatMeal, incomingHitChance, outgoingDamage, status } from './resources-body.js';
 import { takeItem, removeItem, weaponInHand, loose } from './resources-carry.js';
 import { newItem } from './resources-catalog.js';
 import { doseAnimal, materials } from './resources-matter.js';
@@ -530,7 +530,7 @@ function tickAnimal(g, e, level, events) {
     }
     e.energy = Math.max(0, e.energy - 1);
     for (let n = 0; n < (e.species === 64 ? 2 : 1); n++) {
-      if (chance(rng, e.hit / 100)) bodyBlow(g, e, e.blow, events);
+      if (chance(rng, incomingHitChance(g, e.hit))) bodyBlow(g, e, e.blow, events);
       else incomingBlow(g, e, 0, events);
     }
     return;
@@ -985,9 +985,15 @@ export function lifeActions(g, target = null) {
     if (!touches(e, g) || (target && !occupies(e, target.x, target.y))) continue;
     out.push(...(e.kind === 'lord' ? lordActions(g, e) : animalActions(g, e, level)));
   }
-  for (const f of room.features)
-    if (f.kind === 'carcass' && distance(g, f) <= 1 && (!target || distance(f, target) === 0))
-      out.push(...bodyActions(g, f));
+  for (const f of room.features) {
+    if (distance(g, f) > 1 || (target && distance(f, target) !== 0)) continue;
+    if (f.kind === 'carcass') out.push(...bodyActions(g, f));
+    if (!target && f.kind === 'lordRemains' && f.items.length)
+      out.push({
+        label: 'search the remains',
+        run: () => ({ page: { id: 'feature', target: { x: f.x, y: f.y }, remains: f } }),
+      });
+  }
   if (!target) {
     const listeners = level.animals.filter(
       (a) =>

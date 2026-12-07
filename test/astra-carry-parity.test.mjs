@@ -115,8 +115,14 @@ test('generated chest, closet and inventory sequences agree with the shipped mai
       return random >>> 8;
     };
     for (let n = 0; n < 100; n++) {
-      const op = ['take chest', 'take closet', 'return chest', 'return closet', 'equip', 'dress'][next() % 6],
-        i = next();
+      let op = ['take chest', 'take closet', 'return chest', 'return closet', 'equip', 'dress'][next() % 6];
+      const i = next();
+      // The fork limits new deposits to eight (part 07, rule 16).
+      // Compare the shared controls by taking something when that box is full.
+      if (op.startsWith('return ')) {
+        const kind = op.slice(7);
+        if (boxes(...pair[0])[kind].items.length >= 8) op = 'take ' + kind;
+      }
       const notes = [];
       for (const [api, g] of pair) {
         const labels = run(api, g, op, i);

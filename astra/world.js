@@ -1,5 +1,6 @@
 // The authored dungeon is compiled into fresh, mutable rooms for each game.
 // A seed changes what happens in play. Every room and every route is placed in FLOORS.
+import { receiveLove } from './resources-body.js';
 import { newItem } from './resources-catalog.js';
 import { makeRng } from '../src/rng.js';
 import { FLOORS } from './world-levels.js';
@@ -572,10 +573,10 @@ export function environmentActions(g, target) {
         if (!room.features.includes(f)) return 0;
         room.features.splice(room.features.indexOf(f), 1);
         room.lights = room.lights.filter((l) => l.kind !== 'crystal' || l.x !== f.x || l.y !== f.y);
-        g.love += f.love;
+        const received = receiveLove(g, f.love);
         room.tiles[f.y * 7 + f.x] = 'shards';
         room.beds[f.y * 7 + f.x] = 'shards';
-        g.logLine('love +' + f.love);
+        g.logLine(received ? 'love +' + received : 'the crystal breaks. no love reaches you');
         return { turns: 1, effort: 'work' };
       });
     if (f.kind === 'rift')

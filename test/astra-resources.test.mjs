@@ -20,6 +20,7 @@ import {
 import { book } from '../astra/resources-magic.js';
 import { newItem } from '../astra/resources-catalog.js';
 import { applyDose } from '../astra/resources-matter.js';
+import { environmentActions } from '../astra/world.js';
 import { cicadaSong } from '../astra/resources-conditions.js';
 
 const fresh = () => newGame({ seed: 11, opening: false });
@@ -791,4 +792,41 @@ test('glass that misses leaves a dose on the ground until the first step or the 
   assert.ok(room.features.some((f) => f.kind === 'pool'));
   tick(g, 1);
   assert.ok(!room.features.some((f) => f.kind === 'pool'));
+});
+
+test('excess flesh hides HP, suspends a limp and mending, and stops crystal love until violet clears it', () => {
+  const g = fresh();
+  g.hp = 5;
+  wound(g, 'sprained ankle', 2);
+  wound(g, 'cracked rib', 2);
+  const leg = g.injuries[0];
+  assert.equal(stepTime(g), 2);
+  for (let n = 0; n < 4; n++) applyDose(g, { color: 'flesh', weight: 5 });
+  assert.ok(status(g, 'repressed'));
+  assert.ok(!status(g, 'healing'));
+  assert.equal(g.hp, 5);
+  assert.equal(view(g).stats.hp, null);
+  act(g, { type: 'menu', id: 'psy' });
+  assert.ok(view(g).event.lines.some((line) => line.text === 'hp ??'));
+  act(g, { type: 'back' });
+  assert.equal(stepTime(g), 1);
+  const before = leg.remaining;
+  g.energy = 1;
+  tick(g, 3);
+  assert.equal(leg.remaining, before);
+  assert.equal(g.energy, 2);
+  go(g, 4, 2, 4, 3);
+  const room = g.dungeon.levels[g.depth].rooms[g.room];
+  const crystal = room.features.find((f) => f.kind === 'crystal');
+  const love = g.love;
+  takeAction(environmentActions(g, crystal), 'break crystal');
+  assert.equal(g.love, love);
+  assert.ok(!room.features.includes(crystal));
+  assert.match(g.log.at(-1).text, /no love reaches/);
+  applyDose(g, { color: 'violet', weight: 1 });
+  assert.ok(!status(g, 'repressed'));
+  assert.equal(view(g).stats.hp, g.hp);
+  assert.equal(stepTime(g), 2);
+  tick(g, 1);
+  assert.ok(leg.remaining < before);
 });

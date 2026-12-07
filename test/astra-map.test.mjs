@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { newGame, act, view } from '../astra/game.js';
 import { paintAstra, rememberRoom, mapCells, squareDescription, vision } from '../astra/map.js';
 import { affect } from '../astra/resources-body.js';
+import { newItem } from '../astra/resources-catalog.js';
 import { enter, roomOf } from '../astra/travel.js';
 
 function setup(depth, room, x, y) {
@@ -29,6 +30,80 @@ test('keyboard walks over a plant, a tap can inspect it, and bumping a stair des
   const e = setup(3, 2, 5, 3);
   act(e, { type: 'move', dir: 'e' });
   assert.deepEqual([e.depth, e.room, e.x, e.y, e.page], [4, 0, 1, 3, null]);
+});
+
+test('loose gear in older saves can be taken off a table without stepping onto it', () => {
+  for (const input of [{ type: 'move', dir: 'n' }, { type: 'travel', x: 4, y: 1 }]) {
+    const g = setup(1, 3, 4, 2);
+    const room = roomOf(g);
+    const key = newItem('golden key');
+    room.features.push({ kind: 'item', x: 4, y: 1, item: key });
+    rememberRoom(g);
+    assert.equal(room.memory[11].obstacle, true);
+    assert.equal(mapCells(g)[11].label, 'table · golden key');
+    act(g, input);
+    assert.deepEqual([g.x, g.y, g.page?.id], [4, 2, 'feature']);
+    assert.ok(!options(g).includes('step here'));
+    choose(g, 'take golden key');
+    assert.ok(g.items.includes(key));
+    assert.deepEqual([g.x, g.y], [4, 2]);
+    assert.equal(mapCells(g)[11].label, 'table');
+  }
+});
+
+test('a loose item on furniture shares the page with its contents or sleep action', () => {
+  for (const kind of ['chest', 'bed']) {
+    const g = newGame({ opening: false, seed: 17 });
+    const room = roomOf(g);
+    const f = room.features.find((p) => p.kind === kind);
+    const item = newItem('torch');
+    room.features.unshift({ kind: 'item', x: f.x, y: f.y, item });
+    g.awake = 310;
+    const stand = { x: f.x, y: f.y === 1 ? 2 : f.y + 1 };
+    enter(g, { depth: 0, room: 0, ...stand });
+    act(g, { type: 'travel', x: f.x, y: f.y });
+    assert.ok(options(g).includes(kind === 'bed' ? 'sleep' : 'wooden spear'));
+    assert.ok(!options(g).includes('step here'));
+    choose(g, 'take torch');
+    assert.ok(g.items.includes(item));
+    assert.deepEqual([g.x, g.y], [stand.x, stand.y]);
+    assert.ok(room.features.includes(f));
+  }
+});
+
+test('dragging to a chest or shaft marks the walk only as far as its rim', () => {
+  for (const kind of ['chest', 'hole']) {
+    const g = newGame({ seed: 382, opening: false });
+    const f = roomOf(g).features.find((p) => p.kind === kind);
+    const aim = { x: f.x, y: f.y };
+    const look = act(g, { type: 'look', ...aim })[0];
+    assert.deepEqual([look.x, look.y], [f.x, f.y]);
+    const rim = look.path.at(-1);
+    assert.equal(Math.max(Math.abs(rim.x - f.x), Math.abs(rim.y - f.y)), 1);
+    act(g, { type: 'travel', ...aim });
+    while (g.going) act(g, { type: 'continue' });
+    assert.equal(g.page?.id, 'feature');
+    assert.deepEqual({ x: g.x, y: g.y }, rim);
+  }
+});
+
+test('releasing a route draws the steps still ahead until walking stops', () => {
+  const g = newGame({ seed: 382, opening: false });
+  const target = { x: 5, y: 5 };
+  const seeRoute = () => act(g, { type: 'look', ...target })[0].path;
+  const before = g.turn;
+  assert.ok(seeRoute().length >= 3);
+  assert.equal(g.turn, before);
+  let events = act(g, { type: 'travel', ...target });
+  while (g.going) {
+    const route = events.find((e) => e.type === 'travel');
+    assert.deepEqual(route.path, seeRoute());
+    assert.ok(route.path.length);
+    assert.ok(route.path.every((p) => p.x !== g.x || p.y !== g.y));
+    events = act(g, { type: 'continue' });
+  }
+  assert.deepEqual([g.x, g.y], [5, 5]);
+  assert.ok(!events.some((e) => e.type === 'travel' && e.path.length));
 });
 
 test('dark taps explore toward the finger, dark gaze opens sight and smoke cuts it short', () => {

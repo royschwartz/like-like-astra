@@ -37,6 +37,8 @@ export function applyDose(g, dose, stone = '') {
   const excessive = loadResidue(g, dose.color, n) >= 8 || stone === 'nightmare stone';
   if (excessive && stone === 'wine stone') return;
   const word = face[Number(excessive)];
+  const former = face[Number(!excessive)];
+  if (g.effects[former]?.doseColor === dose.color) delete g.effects[former];
   let turns = excessive ? (n < 3 ? 25 : n < 5 ? 50 : 100) : n < 3 ? 50 : n < 5 ? 100 : 200;
   if (['strong', 'aware', 'calm', 'resolute', 'vigorous', 'light', 'night-eyed'].includes(word)) turns = 100;
   if (stone === 'perpetual stone') turns *= 3;

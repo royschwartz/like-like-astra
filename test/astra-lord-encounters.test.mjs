@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { baseStat, bodyStats, effectiveWill, incomingHitChance, outgoingDamage, stepTime } from '../astra/resources-body.js';
+import { recognizeNearby } from '../astra/life-watch.js';
 import { act, newGame, view } from '../astra/game.js';
 import { journeyAction, journeyTokens } from './fixtures/astra-journeys.js';
 
@@ -14,13 +16,13 @@ function steps(g, sequence) {
     for (let i = 0; i < Number(repetitions ?? 1); i++) play(g, token);
 }
 
-function reachDomain() {
+function reachDomain(depth = 11) {
   const g = newGame({ seed: 27 });
   for (const token of journeyTokens(27)) {
     play(g, token);
-    if (g.depth === 11) return g;
+    if (g.depth === depth) return g;
   }
-  throw Error('the journey never reached the temples');
+  throw Error('the journey never reached level ' + depth);
 }
 
 const lines = (g) => view(g).event.lines.map((l) => l.text);
@@ -113,4 +115,148 @@ test('The Tree can be declined at its roots; fruit feeds, taints and opens the w
   assert.ok(lines(g).includes('game over'));
   steps(g, '[restart]');
   assert.equal(g.page.id, 'waking');
+});
+
+test('The Guide pays for pocket goods and keeps a loaded pack intact until its remains are searched', () => {
+  const g = reachDomain(), guide = g.lords[1];
+  const carried = (name) => g.items.find((it) => it.name === name);
+  const options = () => view(g).event.options.map((it) => it.label);
+  const contents = (it) => it.contents.map((entry) => entry.item);
+  const fish = carried('can of fish'), pack = carried('backpack'), staff = carried('deep green staff');
+  const purse = g.love;
+  steps(g, '41 wait*12 42 [sell a thing]');
+  assert.ok(!options().some((label) => label.includes('pants') || label.includes('steel shield')));
+  assert.equal(view(g).event.options.find((it) => it.label.includes('can of fish')).place, 'in pocket');
+  steps(g, '[sell can of fish · 2 love]');
+  assert.equal(g.love, purse + 2);
+  assert.ok(!g.items.includes(fish));
+  assert.ok(guide.bought.includes(fish));
+  steps(g, '42 [sell rope · 3 love] 42 [take large backpack · 10 love] inventory [large backpack] [put on] back*2');
+  steps(g, '42 [take rag · 2 love]');
+  const rag = carried('rag'), key = rag.gainKey;
+  const ragLink = () => view(g).log.find((line) => line.link?.key === key)?.link;
+  steps(g, 'inventory [backpack] [jaw trap] [light yellow sword] [put a thing in] [rag] back*2');
+  assert.deepEqual(contents(pack), [staff, rag]);
+  assert.equal(ragLink()?.held, true);
+  act(g, { type: 'gained', key });
+  assert.equal(g.page.item, pack);
+  steps(g, 'back 42 [sell a thing] [offer backpack with contents]');
+  assert.ok(lines(g).includes('the contents go with it'));
+  assert.ok(lines(g).includes('rag'));
+  assert.ok(lines(g).includes('deep green staff'));
+  const offer = 'sell backpack with contents · 3 love';
+  assert.ok(options().includes(offer));
+  const quoted = [g.turn, g.love];
+  steps(g, 'back');
+  assert.deepEqual([g.turn, g.love], quoted);
+  steps(g, '[offer backpack with contents] [' + offer + ']');
+  assert.equal(g.love, quoted[1] + 3);
+  assert.equal(ragLink()?.held, false);
+  act(g, { type: 'gained', key });
+  assert.equal(g.page, null);
+  assert.ok(!g.items.includes(pack));
+  assert.ok(guide.bought.includes(pack));
+  assert.deepEqual(contents(pack), [staff, rag]);
+
+  steps(g, '31 n');
+  assert.equal(g.room, 3);
+  steps(g, 's 42');
+  assert.equal(g.room, 6);
+  assert.ok(!options().some((o) => o.startsWith('take rag') || o.startsWith('take large backpack')));
+  steps(g, 'back inventory [flesh mace] [equip] back*2 wait*24 42 [set jaw trap] 42*3');
+  assert.equal(guide.hp, 0);
+  const remains = g.dungeon.levels[11].rooms[6].features.find((f) => f.kind === 'lordRemains');
+  assert.deepEqual(guide.bought, []);
+  assert.equal(remains.items.filter((it) => it === pack).length, 1);
+  steps(g, 'abilities [search the remains]');
+  assert.ok(lines(g).includes('remains of the impersonal guide'));
+  steps(g, 'back*2 42 [backpack] back');
+  assert.ok(g.items.includes(pack));
+  assert.ok(!remains.items.includes(pack));
+  assert.deepEqual(contents(pack), [staff, rag]);
+  assert.equal(ragLink()?.held, true);
+  act(g, { type: 'gained', key });
+  assert.equal(g.page.item, pack);
+});
+
+test('a flesh dose steeped with a nightmare stone prevents the Guide from paying for goods or a stat', () => {
+  const g = reachDomain(3);
+  steps(g, 'n*2 41 [backpack] back 33 s*3 e 52 43 e*2 abilities [take ditimo] 22 31 n [clear rubble] wait*13 n e 54 n*2 e 22 31 n e 54 63 abilities [descend]');
+  steps(g, 'wait*6 22 e*2 53 e*2 34 45 [climb down]');
+  steps(g, '34 43 [steel shield] back inventory [steel shield] [put on] back*2 s*2 e 52 s wait*12 e 22 31 [vial] back s wait*33 14 [put in hopper] [ditimo] [squeeze to liquid] [vial]');
+  const vial = g.items.find((it) => it.name === 'vial');
+  assert.equal(vial.doses[0].color, 'flesh');
+  steps(g, '34 w 13 w*2 44 35 s e*2 [climb down] s*2 e s [climb down] wait*10 23 32 n*3 44 e 63 abilities [descend]');
+  steps(g, '22 e*2 53 e*2 34 s wait*12 s 22 [climb down · slope] 13 w 42 31 n*7 33 e*3 n 21 e [climb down]');
+  steps(g, 'e 52 wait*12 s e n 21 e abilities [take nightmare stone] inventory [vial] [steep nightmare stone] wait*6 inventory [can of fish] [eat can of fish] w 12 s 24 [climb down]');
+  steps(g, '35 s 22 13 w*2 wait*12 w*4 44 35 s inventory [vial] [drink flesh]');
+  assert.ok(g.effects.repressed.left > 0);
+  const rope = g.items.find((it) => it.name === 'rope'), purse = g.love;
+  for (const bargain of ['sell a thing', 'sell a point']) {
+    steps(g, '32 [' + bargain + ']');
+    assert.ok(lines(g).includes('repressed · you cannot receive love'));
+    assert.deepEqual(view(g).event.options.map((o) => o.label), ['back']);
+    steps(g, 'back*2');
+  }
+  assert.ok(g.items.includes(rope));
+  assert.deepEqual(g.lords[1].bought ?? [], []);
+  assert.equal(g.love, purse);
+  steps(g, 'wait*99 32 [sell rope · 1 love]');
+  assert.deepEqual(g.lords[1].bought, [rope]);
+  assert.equal(g.love, purse + 1);
+});
+
+test('each stat has a permanent price and a consequence, and the Guide leaves the final point alone', () => {
+  const g = reachDomain(), purse = g.love;
+  steps(g, '41 wait*12 42 [sell a point]');
+  assert.deepEqual(view(g).event.options.map((it) => it.label), [...bodyStats, 'back']);
+  const turn = g.turn;
+  steps(g, '[strength] back');
+  assert.deepEqual([g.turn, g.love, baseStat(g, 'strength')], [turn, purse, 10]);
+  for (const stat of bodyStats) {
+    if (stat !== 'strength') steps(g, '42 [sell a point]');
+    play(g, '[' + stat + ']');
+    assert.ok(lines(g).includes('one point of ' + stat + ' is lost for good'));
+    play(g, '[sell one point of ' + stat + ' · 8 love]');
+    assert.equal(baseStat(g, stat), 9);
+  }
+  assert.equal(g.love, purse + 32);
+  assert.equal(effectiveWill(g), effectiveWill({ ...g, will: 10 }) - 1);
+  assert.equal(incomingHitChance(g, 60), 0.65);
+  assert.equal(outgoingDamage({ ...g, energy: 8 }, 8), 7);
+  assert.equal(stepTime({ ...g, groundSteps: 9 }), stepTime({ ...g, groundSteps: 9, speed: 10 }) + 1);
+  const animal = g.dungeon.levels[9].animals[0], observer = { ...g, x: animal.x + 2, y: animal.y, animalNames: {} };
+  const light = Array(49).fill(true);
+  recognizeNearby(observer, { animals: [animal] }, light, light);
+  assert.equal(observer.animalNames[animal.name], undefined);
+  observer.x--;
+  recognizeNearby(observer, { animals: [animal] }, light, light);
+  assert.equal(observer.animalNames[animal.name], true);
+
+  for (let n = 9; n > 1; n--)
+    steps(g, '42 [sell a point] [will] [sell one point of will · 8 love]');
+  const paid = g.love;
+  steps(g, '42 [sell a point] [will]');
+  assert.ok(lines(g).includes('the guide will not take your last point'));
+  assert.deepEqual(view(g).event.options.map((it) => it.label), ['back']);
+  assert.deepEqual([g.love, g.will], [paid, 1]);
+});
+
+test('the price of a stat stays paid after the dark dog kills the player and the player returns', () => {
+  const g = reachDomain(9);
+  steps(g, '13 w 42 31 n 44 53 e [raise bars] wait*16 e wait*22 inventory [can of fish] [eat can of fish] abilities [sleep]');
+  assert.equal(g.bed.depth, 9);
+  steps(g, 'w 42 31 n*2 44 53 e n 21 e [climb down] e 52 s e 24 [climb down] 35 s 22 13 w*5 wait*12 w 44 35 s 32');
+  const guide = g.page.entity;
+  steps(g, '[sell a point] [will] [sell one point of will · 8 love]');
+  assert.deepEqual([g.will, g.love], [9, 18]);
+  steps(g, '42 53 e 24 e 44 [strike]');
+  let died = false;
+  for (let n = 0; n < 8; n++) died ||= act(g, { type: 'wait' }).some((e) => e.type === 'death');
+  assert.ok(died);
+  assert.deepEqual([g.depth, g.room, g.will, g.love], [9, 4, 9, 17]);
+  steps(g, 'wait*60 w 42 31 n*2 44 53 e n 21 e [climb down] e 52 s e 24 [jump down] 35 s 22 13 wait*12 w*6 44 35 s 32');
+  assert.equal(g.page.entity, guide);
+  steps(g, '[sell a point] [will] [sell one point of will · 8 love]');
+  assert.deepEqual([g.will, g.love], [8, 25]);
 });

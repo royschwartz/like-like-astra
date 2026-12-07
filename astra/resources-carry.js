@@ -421,7 +421,7 @@ export function fromContainer(g, container, it, wear = false) {
   return 0;
 }
 export function canPutBack(g, container) {
-  return ['chest', 'closet'].includes(container.kind) || container.items.length < (container.capacity ?? 8);
+  return container.items.length < (container.capacity ?? 8);
 }
 export function intoContainer(g, container, it) {
   if (!g.items.includes(it) || !canPutBack(g, container)) return 0;

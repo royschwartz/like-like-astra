@@ -23,6 +23,7 @@ import { addDose, applyDose, doseAnimal, materials, squeezeable } from './resour
 import { readingRefusal, readingActions, spellActions } from './resources-magic.js';
 import { canWork, cicadaSong, countDanceStep, infect } from './resources-conditions.js';
 import { visibleHostile } from './perception.js';
+import { fixtureBlocks } from './map.js';
 import { bodies, distance, occupies } from './life-space.js';
 import { douseLantern, receiveLordDose, touches } from './life-domain.js';
 
@@ -377,7 +378,7 @@ const BASE_GEAR = new Set([
   'belt + holster',
   'golden key',
 ]);
-// Lighting a held torch is a map ability, as it is in the original chamber.
+// The star and the held light's page use the same flame or dry match.
 function lightChoice(g) {
   const it = hand(g);
   if (it?.kind !== 'light' || it.lit || it.fuel <= 0 || it.wear >= 3 || it.dampUntil > g.turn) return null;
@@ -401,7 +402,7 @@ function lightChoice(g) {
       if (!flame) finishUse(g, match);
       it.lit = true;
       g.logLine?.('[you light the ' + it.name + ']');
-      return 1;
+      return { turns: 1, effect: { type: 'light' } };
     }),
     color: 'light-yellow',
   };
@@ -428,8 +429,10 @@ export function resourceActions(
   for (const f of r.features) {
     if (distance(g, f) > 1 || (target && !same(f, target))) continue;
     if (f.kind === 'item') {
-      const onLid = r.features.some((h) => h.hatch?.shut && h.kind === 'hole' && same(h, f));
-      if (same(g, f) || onLid || !BASE_GEAR.has(f.item.name))
+      const onFixture = r.features.some(
+        (other) => same(other, f) && (fixtureBlocks(other) || (other.kind === 'hole' && other.hatch?.shut)),
+      );
+      if (same(g, f) || onFixture || !BASE_GEAR.has(f.item.name))
         a.push(...getItemActions(g, f, f.item, () => r.features.splice(r.features.indexOf(f), 1)));
     }
     if (includeStorage && f.items) a.push(...containerActions(g, f));
@@ -725,21 +728,25 @@ function vesselActions(g, it) {
       );
   return a;
 }
+function needsOil(it) {
+  return ['lantern', 'safety lamp'].includes(it.name) && it.fuel < goods[it.name].fuel && !(it.wear >= 3);
+}
+function fillLamp(g, lamp, oil) {
+  return duration(2, 'tend', () => {
+    lamp.fuel = goods[lamp.name].fuel;
+    finishUse(g, oil);
+    g.logLine?.('[you fill the ' + lamp.name + ']');
+  });
+}
 function toolActions(g, it) {
   const a = [];
-  if (it.name === 'lamp oil')
-    for (const lamp of g.items.filter(
-      (i) => ['lantern', 'safety lamp'].includes(i.name) && i.fuel < goods[i.name].fuel && !(i.wear >= 3),
-    ))
-      a.push(
-        action('fill ' + lamp.name, () =>
-          duration(2, 'tend', () => {
-            lamp.fuel = goods[lamp.name].fuel;
-            finishUse(g, it);
-            g.logLine?.('[you fill the ' + lamp.name + ']');
-          }),
-        ),
-      );
+  if (it.name === 'lamp oil' && it.uses > 0)
+    for (const lamp of g.items.filter(needsOil))
+      a.push(action('fill ' + lamp.name, () => fillLamp(g, lamp, it)));
+  if (needsOil(it)) {
+    const oil = g.items.find((i) => i.name === 'lamp oil' && i.uses > 0);
+    if (oil) a.push({ ...action('fill it', () => fillLamp(g, it, oil)), keepPage: true });
+  }
   if (['bandage', 'rag', 'tape'].includes(it.name) && !visibleHostile(g)) {
     const sticks = g.items.filter(
       (i) => ['staff', 'club', 'torch', 'spear', 'wooden spear'].includes(i.name) && !(i.wear >= 3),
@@ -853,6 +860,10 @@ export function inventoryActions(g, it, includeCarry = true) {
     );
   if (it.kind === 'book') a.push(...readingActions(g, it));
   if (it.kind === 'vessel' && !(it.wear >= 3)) a.push(...vesselActions(g, it));
+  if (it.kind === 'light' && it.slot === 'hand' && !it.lit) {
+    const ignition = lightChoice(g);
+    if (ignition) a.push({ ...ignition, label: 'light it' });
+  }
   if (it.kind === 'light' && it.lit)
     a.push(
       action('put out ' + it.name, () => {
@@ -1181,7 +1192,7 @@ export function describeItem(g, it) {
     lines.push(it.uses <= 0 || brokenWord(it) ? 'broken' : TEXT.inCondition(condition));
   } else if (
     it.name === 'torch' ||
-    ['weapon', 'clothing', 'armour', 'pack', 'bag', 'book', 'ladder', 'tool'].includes(it.kind)
+    ['weapon', 'ammo', 'clothing', 'armour', 'pack', 'bag', 'book', 'ladder', 'tool'].includes(it.kind)
   )
     lines.push(brokenWord(it) || TEXT.inCondition(wearWords[it.wear ?? 0]));
   else if (brokenWord(it)) lines.push(brokenWord(it));

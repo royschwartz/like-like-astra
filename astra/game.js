@@ -10,7 +10,7 @@ import { flight, release } from './missiles.js';
 import { inventoryPage, storagePage, squeezerPage, gainedItem } from './inventory.js';
 import { menuPage, menuSettings, hudStats, abilityColor, abilityRow, senseControl, waitColor } from './menu.js';
 import { firstEncounter, firstGroundActions } from './life-first.js';
-import { lordPageLines, treeAtPassage, rootTollPage } from './life-domain.js';
+import { guideTradePage, lordPageLines, treeAtPassage, rootTollPage } from './life-domain.js';
 import { animalName } from './life-watch.js';
 import { sensedRoom, worthSensing, visibleCreatures, visibleHostile, observeSquare } from './perception.js';
 import { collectGround } from './resources-carry.js';
@@ -310,7 +310,7 @@ function exposed(g, target) {
     room.features.some((f) => (f.kind === 'closet' || f.kind === 'chest') && at(f, target))
   );
 }
-function localActions(g, target) {
+export function localActions(g, target) {
   const room = roomOf(g);
   return [
     ...travelActions(g, target),
@@ -426,6 +426,9 @@ function pageContent(g) {
     return { event, options };
   }
   switch (p.id) {
+    case 'guideTrade':
+      ({ title, lines, options } = guideTradePage(g, p));
+      break;
     case 'roots':
       ({ title, lines, options } = rootTollPage(g, p.lord));
       break;
@@ -481,7 +484,7 @@ function pageContent(g) {
       ({ title, lines, options } = squeezerPage(g, p, to));
       break;
     case 'feature': {
-      const f = featureAt(room, p.target);
+      const f = p.remains ?? featureAt(room, p.target);
       title = squareDescription(g, p.target.x, p.target.y);
       options = localActions(g, p.target);
       if (f?.kind === 'hole') id = 'hole';
@@ -625,7 +628,7 @@ function entityName(g, e) {
 }
 
 function planTravel(g, target) {
-  if (!inside(target)) return { path: [] };
+  if (!inside(target)) return { path: [], trail: [] };
   const room = roomOf(g),
     index = target.y * 7 + target.x,
     shown = vision(g);
@@ -673,7 +676,11 @@ function planTravel(g, target) {
   }
   path ??= [];
   const firstUnknown = path.findIndex(p => !room.seen?.[p.y * 7 + p.x] && !shown[p.y * 7 + p.x]);
-  return { path: firstUnknown < 0 ? path : path.slice(0, firstUnknown + 1), blocked, atRim: rim?.some(p => at(g, p)) };
+  if (firstUnknown >= 0) path = path.slice(0, firstUnknown + 1);
+  // Bumping furniture or a shaft activates it from the last square of ground.
+  // Its destination corners stay under the finger; only walked squares get a trail.
+  const bump = ['bed', 'chest', 'closet', 'hole'].includes(known[index]) && at(path.at(-1), target);
+  return { path, trail: bump ? path.slice(0, -1) : path, blocked, atRim: rim?.some(p => at(g, p)) };
 }
 function cross(g, edge, dir, events) {
   const dest = passageDestination(g.dungeon, { ...pos(g), ...edge }, dir, g.crowns.filter(Boolean).length);
@@ -748,7 +755,8 @@ function move(g, target, events, explicit = false) {
     return false;
   }
   if (f?.kind === 'bed') {
-    const choices = resourceActions(g, f).filter(option => option.at === f);
+    const choices = resourceActions(g, f).filter(option =>
+      option.at === f || (option.at?.kind === 'item' && at(option.at, f)));
     if (choices.some(option => option.label !== 'sleep')) interact(g, x, y);
     else if (choices.length) {
       g.logLine(TEXT.log.sleep, 'good');
@@ -759,7 +767,7 @@ function move(g, target, events, explicit = false) {
   // A tap on ordinary ground is a step. Open a walkable fixture only
   // when it actually offers a choice; arrows can walk under a hanging rope.
   if (f && (fixtureBlocks(f) || (f.kind === 'hole' && !f.hatch?.shut) ||
-      (explicit && f.kind !== 'item' && localActions(g, target).length))) {
+      (explicit && f.kind !== 'item' && ((f.kind === 'lordRemains' && f.items?.length) || localActions(g, target).length)))) {
     interact(g, x, y);
     return false;
   }
@@ -795,7 +803,7 @@ export function act(g, a) {
   }
   if (a.type === 'look')
     return !g.page && inside(a)
-      ? [{ type: 'look', x: a.x, y: a.y, path: g.aiming?.kind === 'spell' ? [pos(g), { x: a.x, y: a.y }] : g.aiming ? flight(g, a) : planTravel(g, a).path }]
+      ? [{ type: 'look', x: a.x, y: a.y, path: g.aiming?.kind === 'spell' ? [pos(g), { x: a.x, y: a.y }] : g.aiming ? flight(g, a) : planTravel(g, a).trail }]
       : [];
   if (a.type === 'stop') {
     g.going = null;
@@ -896,6 +904,7 @@ export function act(g, a) {
             } else if (g.going) {
               const now = visibleCreatures(g);
               if (now.some(e => e.hostile || (!wasVisible.includes(e) && !at(e, target)))) g.going = null;
+              else events.push({ type: 'travel', x: target.x, y: target.y, path: planTravel(g, target).trail });
             }
           } else {
             g.going = null;

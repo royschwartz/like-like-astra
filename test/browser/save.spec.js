@@ -87,6 +87,16 @@ test('the first visit can reload offline with the player and both ends of the ti
     await expect.poll(async () => ({ ready: await tile(page, 'you').isVisible(), failed }), { timeout: 12_000 })
       .toEqual({ ready: true, failed: [] });
     expect(await position(page)).toEqual(before);
+    const missingArt = await page.evaluate(async () => {
+      const { dungeonArtUrls } = await import('./astra/map.js');
+      return (await Promise.all(dungeonArtUrls().map(async url => {
+        const image = new Image();
+        image.src = url;
+        try { await image.decode(); } catch { return url; }
+        return null;
+      }))).filter(Boolean);
+    });
+    expect(missingArt).toEqual([]);
     await page.locator('#btn-act').tap();
     await choose(page, 'climb up');
     await expect(page.locator('#log')).toContainText('level 0 · chamber');

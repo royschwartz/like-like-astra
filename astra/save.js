@@ -5,22 +5,144 @@ import { restoreCarrying } from './resources-deal.js';
 import { restoreFirstFloor } from './world.js';
 import { restoreChamberLedge } from './chamber.js';
 import { restoreStairLanding } from './travel.js';
-import { act, attachLog } from './game.js';
+import { act, attachLog, view } from './game.js';
+import { legacyFixtureChoices, legacyFixtureMoveUnsafe } from './save-fixtures.js';
+import { legacyGuideChoices, legacyMapAbility } from './save-guide.js';
 
 const VERSION = 1;
+const CHOICE_FORMAT = 1;
 const JOURNAL = 'likelike.astra.uncommitted';
 const PENDING = JOURNAL + '.';
 const headOf = (entry) => ({ revision: entry?.revision ?? 0, writer: entry?.writer ?? null });
 const sameHead = (a, b) => a.revision === b.revision && a.writer === b.writer;
 
-function restore(world) {
+function gearId(g, item) {
+  if (!item) return null;
+  if (item.gainKey) return item.gainKey;
+  const peers = g.items.filter(i => i.name === item.name && i.slot === item.slot);
+  return [item.name, item.slot ?? null, peers.indexOf(item), peers.length];
+}
+
+function pageId(g) {
+  const p = g.page;
+  return [p.id, g.depth, g.room, p.target?.x, p.target?.y, p.stage, p.name,
+    gearId(g, p.item), gearId(g, p.holder), p.entity?.name, p.lord?.name];
+}
+
+const rowMatches = (a, b) =>
+  a.label === b.label && a.kind === b.kind && a.place === b.place && a.color === b.color;
+
+// Capture the option the player saw, before its callback moves the item or closes its page.
+export function journalInput(g, action, event, abilities) {
+  if (action.type === 'travel' && g.aiming) return { ...action, aimed: true };
+  if (!g.page && !g.activity && action.type === 'context' && action.id !== 'sense')
+    return { ...action, shortcut: (abilities ?? view(g).abilities).find(a => a.place === 0)?.id ?? null };
+  if (!event && action.type === 'choose') return { ...action, choice: null };
+  if (!event || !['context', 'choose'].includes(action.type)) return action;
+  const options = event.options;
+  const index = action.type === 'choose' ? action.index : Math.min(g.page.cursor ?? 0, options.length - 1);
+  const row = options[index];
+  if (!row) return { ...action, choice: null };
+  const peers = options.filter(o => rowMatches(o, row));
+  return {
+    ...action,
+    choice: { page: pageId(g), label: row.label, kind: row.kind, place: row.place, color: row.color, key: row.itemKey,
+      ordinal: peers.indexOf(row), count: peers.length },
+  };
+}
+
+function selectedIndex(g, choice, options) {
+  if (!choice || JSON.stringify(choice.page) !== JSON.stringify(pageId(g))) return -1;
+  if (choice.key) return options.findIndex(row =>
+    row.kind === choice.kind && row.label === choice.label && row.itemKey === choice.key);
+  const matches = options.map((row, i) => rowMatches(row, choice) ? i : -1).filter(i => i >= 0);
+  return matches.length === choice.count ? matches[choice.ordinal] ?? -1 : -1;
+}
+
+// V8 already offered lighting in the star, putting out a lit light, and refilling from the oil
+// bottle. Only these two new actions on the light's own page displaced old indices (including Back).
+function legacyRows(g, options) {
+  if (g.page.id === 'item' && g.page.item?.kind === 'light')
+    return options.flatMap((o, i) => o.label === 'light it' || o.label === 'fill it' ? [] : [i]);
+  return legacyFixtureChoices(g, options) ?? legacyGuideChoices(g, options);
+}
+
+function translateCursor(g) {
+  if (!g.page || !['item', 'feature', 'putBack', 'entity', 'abilities'].includes(g.page.id)) return;
+  const rows = legacyRows(g, view(g).event.options);
+  if (rows) g.page.cursor = rows[Math.min(g.page.cursor ?? 0, rows.length - 1)] ?? -1;
+}
+
+// A false result ends this pending sequence at the last known action. Its next tap may have
+// been a target for a throw, a purchase confirmation, or a choice inside the missing page.
+export function replayInput(g, action, format) {
+  if (action.type === 'resume') {
+    g.going = null;
+    g.aiming = null;
+    g.activity = null;
+    return true;
+  }
+  if (format !== undefined && format !== CHOICE_FORMAT) return false;
+  if (format === undefined && legacyFixtureMoveUnsafe(g, action)) return false;
+  if (action.type === 'travel' && (action.aimed || (format === undefined && action.paced)) && !g.aiming)
+    return false;
+  if (format === CHOICE_FORMAT && Object.hasOwn(action, 'shortcut')) {
+    if (g.page || (action.shortcut && !view(g).abilities.some(o => o.id === action.shortcut))) return false;
+    action = { ...action, type: 'ability', id: action.shortcut };
+  } else if (format === undefined && !g.page && !g.activity && action.type === 'context' && action.id !== 'sense') {
+    const label = legacyMapAbility(g);
+    if (label === null) return false;
+    action = { ...action, type: 'ability', id: label ?? null };
+  }
+  if (format === CHOICE_FORMAT && Object.hasOwn(action, 'choice')) {
+    if (!g.page) return false;
+    const options = view(g).event.options;
+    const index = selectedIndex(g, action.choice, options);
+    if (index < 0 || options[index].disabled) return false;
+    act(g, { ...action, type: 'choose', index });
+    return true;
+  }
+  const previous = g.page;
+  const oldStack = format === undefined ? g.stack.slice() : [];
+  if (format === undefined && previous && ['move', 'choose', 'context'].includes(action.type)) {
+    const options = view(g).event.options;
+    const rows = legacyRows(g, options);
+    if (rows) {
+      const cursor = rows.indexOf(previous.cursor ?? 0);
+      if (action.type === 'move') {
+        if (cursor < 0 || previous.cursor < 0 || !rows.length) return false;
+        const delta = ['n', 'w'].includes(action.dir) ? -1 : 1;
+        act(g, action);
+        previous.cursor = rows[(cursor + delta + rows.length) % rows.length];
+        return true;
+      }
+      const index = rows[action.type === 'choose' ? action.index : cursor];
+      if (index == null || index < 0 || options[index].disabled) return false;
+      action = { ...action, type: 'choose', index };
+    }
+  }
+  act(g, action);
+  if (format === undefined && g.page && g.page !== previous && !oldStack.includes(g.page)) translateCursor(g);
+  return true;
+}
+
+function restore(world, choiceFormat) {
   if (world.reading) world.activity = { ...world.reading, kind: 'read' };
   delete world.reading;
   restoreFirstFloor(world);
   restoreChamberLedge(world);
   restoreStairLanding(world);
   restoreCarrying(world);
-  return attachLog(world);
+  const g = attachLog(world);
+  if (choiceFormat === undefined) {
+    const active = g.page;
+    for (const page of [...g.stack, active]) {
+      g.page = page;
+      translateCursor(g);
+    }
+    g.page = active;
+  }
+  return g;
 }
 
 export async function openSave(indexedDB, journalStore, onConflict, durableStore) {
@@ -42,7 +164,7 @@ export async function openSave(indexedDB, journalStore, onConflict, durableStore
   let resume = false;
 
   function updateJournal() {
-    const record = actions.length ? JSON.stringify({ base, writer, actions }) : null;
+    const record = actions.length ? JSON.stringify({ choiceFormat: CHOICE_FORMAT, base, writer, actions }) : null;
     for (const [store, key] of [[journalStore, JOURNAL], [durableStore, PENDING + writer]]) {
       try {
         if (record) store?.setItem(key, record);
@@ -106,7 +228,7 @@ export async function openSave(indexedDB, journalStore, onConflict, durableStore
         if (conflict) tx.abort();
       };
       const { logLine, ...world } = game;
-      store.put({ version: VERSION, ...next, world }, 'current');
+      store.put({ version: VERSION, choiceFormat: CHOICE_FORMAT, ...next, world }, 'current');
       tx.oncomplete = () => ok(true);
       tx.onabort = () => conflict ? ok(false) : fail(tx.error ?? new Error('checkpoint interrupted'));
     });
@@ -148,30 +270,28 @@ export async function openSave(indexedDB, journalStore, onConflict, durableStore
   }
 
   return {
+    journalInput,
     async load(fullscreen) {
       const saved = await read();
       base = headOf(saved);
       if (!saved) return null;
       if (saved.version !== VERSION) throw new Error('Unknown Astra save version');
-      let g = restore(saved.world);
+      let g = restore(saved.world, saved.choiceFormat);
       const records = pending();
       for (;;) {
         const journal = records.filter(j => follows(base, j) && j.base.revision <= base.revision && endOf(j) > base.revision)
           .sort((a, b) => endOf(b) - endOf(a))[0];
         if (!journal) break;
         const offset = base.revision - journal.base.revision;
-        for (const action of journal.actions.slice(offset)) {
-          if (action.type === 'resume') { g.going = null; g.aiming = null; g.activity = null; }
-          else act(g, action);
-        }
-        const next = { writer: journal.writer, revision: endOf(journal) };
+        const complete = journal.actions.slice(offset).every(action => replayInput(g, action, journal.choiceFormat));
+        const next = { writer: complete ? journal.writer : writer, revision: endOf(journal) };
         if (await checkpoint(g, base, next)) base = next;
         else {
           // The live tab may have committed a shorter prefix while we were
           // replaying. Start from its checkpoint and recover the remainder.
           const newer = await read();
           if (newer.version !== VERSION) throw new Error('Unknown Astra save version');
-          g = restore(newer.world);
+          g = restore(newer.world, newer.choiceFormat);
           base = headOf(newer);
         }
       }
@@ -183,6 +303,7 @@ export async function openSave(indexedDB, journalStore, onConflict, durableStore
       }
       updateJournal();
       resume = !!(g.going || g.aiming || g.activity);
+      for (const page of [...g.stack, g.page]) if (page?.cursor < 0) page.cursor = 0;
       g.going = null;
       g.aiming = null;
       g.activity = null;
@@ -199,7 +320,7 @@ export async function openSave(indexedDB, journalStore, onConflict, durableStore
       }
       const saved = await read();
       base = headOf(saved);
-      return restore(saved.world);
+      return restore(saved.world, saved.choiceFormat);
     },
     write(g, action) {
       if (stale) return;

@@ -24,7 +24,8 @@ import {
 } from './resources.js';
 
 const location = (it) => TEXT.menu.at[it.slot] ?? (it.slot === 'strap' ? 'on a strap' : '');
-const state = (it) => [location(it), brokenWord(it)].filter(Boolean).join(', ');
+const state = (it) =>
+  [location(it), brokenWord(it), it.kind === 'light' && it.lit ? 'lit' : ''].filter(Boolean).join(', ');
 export function gainedItem(g, key) {
   if (!key) return null;
   const contains = (it, matches) =>
@@ -46,6 +47,7 @@ function entry(it, action, place = state(it)) {
     ...action,
     label: itemName(it),
     kind: 'item',
+    ...(it.gainKey && { itemKey: it.gainKey }),
     ...(place && { place }),
     ...(color && { color: color.replaceAll(' ', '-') }),
   };
@@ -206,11 +208,13 @@ export function squeezerPage(g, p, to) {
 export function storagePage(g, p, fixture, to) {
   const title = fixture?.name ?? fixture?.kind ?? '';
   if (!fixture || !Array.isArray(fixture.items)) return { title, lines: [], options: [] };
+  const hasRoom = canPutBack(g, fixture);
+  const full = 'the ' + title + ' is full';
   if (p.id === 'putBack') {
     return {
       title,
-      lines: [TEXT.menu.putWhich],
-      options: canPutBack(g, fixture)
+      lines: [hasRoom ? TEXT.menu.putWhich : full],
+      options: hasRoom
         ? g.items.map((it) => entry(it, { run: () => intoContainer(g, fixture, it) }))
         : [],
     };
@@ -218,7 +222,13 @@ export function storagePage(g, p, fixture, to) {
   const options = fixture.items.map((it) =>
     entry(it, { run: () => fromContainer(g, fixture, it) }, brokenWord(it)),
   );
-  if (g.items.length && canPutBack(g, fixture))
+  if (fixture.kind === 'lordRemains')
+    return {
+      title: 'remains of ' + title.toLowerCase(),
+      lines: options.length ? [] : ['nothing left'],
+      options,
+    };
+  if (g.items.length && hasRoom)
     options.push(to(TEXT.menu.putBack, { id: 'putBack', target: p.target }));
-  return { title, lines: [], options };
+  return { title, lines: hasRoom ? [] : [full], options };
 }

@@ -1,7 +1,7 @@
 import { CONFIG } from '../src/config.js';
 import { worthSensing } from './perception.js';
 import { TEXT } from '../src/text.js';
-import { attributes, mirrorReadings, revivalCost } from './resources-body.js';
+import { attributes, mirrorReadings, revivalCost, status } from './resources-body.js';
 import { effectiveWill } from './resources.js';
 
 export const waitColor = CONFIG.abilityColors.wait;
@@ -17,7 +17,12 @@ export function menuSettings(look, outlines) {
 }
 
 export function hudStats(g) {
-  return { bar: ['love', 'hp'], hp: g.hp, maxHp: g.maxHp, love: g.turn < g.selfUntil ? g.love : null };
+  return {
+    bar: ['love', 'hp'],
+    hp: status(g, 'repressed') ? null : g.hp,
+    maxHp: g.maxHp,
+    love: g.turn < g.selfUntil ? g.love : null,
+  };
 }
 
 export function senseControl(g) {
@@ -116,7 +121,7 @@ export function menuPage(g, { actions = [], row = [], sense, wait, close, back, 
     const stats = [
       `${TEXT.stat.love} ${love ?? TEXT.stat.unknown}`,
       ...(love === null ? [] : ['waking ' + revivalCost(g)]),
-      `${TEXT.stat.hp} ${hp}/${maxHp}`,
+      TEXT.stat.hp + ' ' + (hp === null ? TEXT.stat.unknown : hp + '/' + maxHp),
       ...(!overview && love !== null ? [TEXT.stat.will + ' ' + effectiveWill(g)] : []),
       ...shown,
     ];

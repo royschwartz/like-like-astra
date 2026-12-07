@@ -36,6 +36,112 @@ const walking = (g, x, y) => {
   act(g, { type: 'travel', x, y });
   for (let i = 0; g.going && i < 15; i++) act(g, { type: 'continue' });
 };
+test('only the held dry light offers ignition, and lighting identifies it in the inventory', () => {
+  const g = start();
+  const held = newItem('torch', { slot: 'hand' });
+  const spare = newItem('torch', { slot: 'holster' });
+  g.items = [held, spare, newItem('belt + holster', { slot: 'worn' })];
+  const options = () => event(g).options.map((option) => option.label);
+  act(g, { type: 'menu', id: 'inv' });
+  act(g, { type: 'choose', index: 1 });
+  assert.ok(!options().includes('light it'));
+  choose(g, 'back');
+  choose(g, 'torch');
+  held.dampUntil = g.turn + 5;
+  assert.ok(!options().includes('light it'));
+  delete held.dampUntil;
+  const turn = g.turn;
+  const sparks = act(g, { type: 'choose', index: options().indexOf('light it') });
+  assert.ok(sparks.some((e) => e.type === 'light'));
+  assert.equal(g.turn, turn + 1);
+  assert.equal(event(g), null);
+  act(g, { type: 'menu', id: 'inv' });
+  assert.deepEqual(event(g).options.slice(0, 2).map((o) => o.place), ['in hand, lit', 'in holster']);
+});
+test('filling a lamp from its own page uses the last oil on that lamp alone', () => {
+  const g = start();
+  const first = newItem('safety lamp', { slot: 'hand', fuel: 1 });
+  const second = newItem('safety lamp', { slot: 'holster', fuel: 2 });
+  const oil = newItem('lamp oil', { slot: 'pocket', uses: 1 });
+  g.items = [first, second, oil, newItem('belt + holster', { slot: 'worn' })];
+  act(g, { type: 'menu', id: 'inv' });
+  act(g, { type: 'choose', index: 1 });
+  choose(g, 'fill it');
+  assert.equal(g.page.item, second);
+  assert.equal(second.fuel, 400);
+  assert.equal(first.fuel, 1);
+  assert.equal(g.turn, 2);
+  assert.ok(!g.items.includes(oil));
+  assert.ok(!event(g).options.some((o) => o.label === 'fill it'));
+});
+
+test('dry glass scatters distinct contents onto recoverable ground beside a crowded kitchen table', () => {
+  const g = start();
+  Object.assign(g, { depth: 1, room: 3, x: 3, y: 2 });
+  const kitchen = room(g);
+  const key = newItem('golden key');
+  const rag = newItem('rag');
+  const stone = { ...materials['moon stone'] };
+  const jar = newItem('jar', { stone, contents: [{ item: key }, { item: rag }] });
+  for (const it of [newItem('pants'), newItem('backpack'), jar]) assert.ok(takeItem(g, it));
+  const occupied = [[5, 2], [4, 3], [3, 2]].map(([x, y]) => {
+    const item = newItem('pills', { uses: 1 });
+    kitchen.features.push({ kind: 'item', name: item.name, item, x, y });
+    return item;
+  });
+  act(g, { type: 'menu', id: 'inv' });
+  choose(g, 'jar');
+  choose(g, 'throw');
+  walking(g, 4, 2);
+  assert.equal(jar.wear, 3);
+  const locate = (it) => kitchen.features.find((f) => f.item === it);
+  const objects = [jar, key, rag, stone, ...occupied];
+  const squares = objects.map(locate);
+  assert.ok(squares.every(Boolean));
+  assert.equal(new Set(squares.map((f) => f.y * 7 + f.x)).size, objects.length);
+  const table = kitchen.features.find((f) => f.kind === 'table');
+  assert.ok(squares.every((f) => f.x !== table.x || f.y !== table.y));
+  for (const it of objects) {
+    const f = locate(it);
+    if (f) {
+      // Re-enter if the last untouched item is underfoot.
+      if (g.x === f.x && g.y === f.y) walking(g, 4, 2);
+      // A different pickup on the way can stop automatic travel.
+      for (let n = 0; locate(it) && n < 5; n++) walking(g, f.x, f.y);
+    }
+    assert.ok(g.items.includes(it), it.name);
+    assert.ok(!locate(it));
+  }
+});
+
+test('a filled vial cast down the bedroom hole leaves its fitting and broken glass below a crowded landing', () => {
+  const g = start();
+  const hole = room(g).features.find((f) => f.kind === 'hole');
+  const lower = g.dungeon.levels[hole.to.depth].rooms[hole.to.room];
+  const stone = { ...materials['moon stone'] };
+  const vial = newItem('vial', { stone, doses: [{ color: 'white', weight: 3, source: 'white petals' }] });
+  const waiting = newItem('golden key');
+  lower.features.push({ kind: 'item', name: waiting.name, item: waiting, x: hole.to.x, y: hole.to.y });
+  for (const it of [newItem('pants'), newItem('backpack'), newItem('rope'), vial]) assert.ok(takeItem(g, it));
+  act(g, { type: 'menu', id: 'inv' });
+  choose(g, 'vial');
+  choose(g, 'throw');
+  walking(g, hole.x, hole.y);
+  assert.ok(lower.features.some((f) => f.kind === 'pool' && f.x === hole.to.x && f.y === hole.to.y));
+  const pieces = [stone, vial, waiting];
+  const landed = pieces.map((it) => lower.features.filter((f) => f.item === it));
+  assert.ok(landed.every((features) => features.length === 1));
+  assert.equal(new Set(landed.map(([f]) => f.y * 7 + f.x)).size, pieces.length);
+  assert.equal(vial.wear, 3);
+  assert.equal(vial.stone, undefined);
+  walking(g, hole.x, hole.y);
+  choose(g, 'climb down');
+  assert.equal(g.depth, hole.to.depth);
+  for (const [i, it] of pieces.entries()) {
+    if (!g.items.includes(it)) walking(g, landed[i][0].x, landed[i][0].y);
+    assert.ok(g.items.includes(it), it.name);
+  }
+});
 test('the gain link follows a magic stone inside a vial, box, pouch and sack', () => {
   const g = start();
   const stone = { ...materials['moon stone'] };
@@ -232,6 +338,34 @@ test('chest rows transfer the very item, exchange a full hand and remember the p
   );
   assert.equal(event(g).lines[1].bracket, true);
   assert.equal(g.turn, turn);
+});
+test('an oversized chest keeps every old item and permits a full-hand exchange, then accepts deposits up to eight', () => {
+  const g = start();
+  Object.assign(g, { depth: 2, room: 6, x: 3, y: 2 });
+  const chest = room(g).features.find((f) => f.kind === 'chest');
+  const original = chest.items.slice();
+  assert.equal(original.length, 10);
+  const spare = newItem('wooden spear');
+  assert.ok(takeItem(g, spare));
+  walking(g, chest.x, chest.y);
+  const has = (label) => event(g).options.some((option) => option.label === label);
+  assert.ok(!has(TEXT.menu.putBack));
+  assert.ok(event(g).lines.some((line) => line.text === 'the chest is full'));
+  choose(g, 'rope');
+  assert.equal(chest.items.length, 10);
+  assert.equal(chest.items[0], spare);
+  assert.ok(original.every((item) => chest.items.includes(item) || g.items.includes(item)));
+  assert.ok(takeItem(g, newItem('pants')));
+  for (const label of ['chocolate', 'chocolate', 'bandage']) choose(g, label);
+  assert.equal(chest.items.length, 7);
+  choose(g, TEXT.menu.putBack);
+  choose(g, 'chocolate');
+  assert.equal(chest.items.length, 8);
+  assert.deepEqual(event(g).options.map((o) => o.label), ['back']);
+  assert.ok(event(g).lines.some((line) => line.text === 'the chest is full'));
+  choose(g, 'back');
+  assert.ok(!has(TEXT.menu.putBack));
+  assert.ok(original.every((item) => chest.items.includes(item) || g.items.includes(item)));
 });
 test('inventory shows broken or ruined in brackets and equip trades the hand for the vacated holster', () => {
   const g = start();
@@ -632,20 +766,21 @@ test('a holstered tool swaps with the held torch and keeps its working edge', as
 
 test('the pickup link opens the selected stack while both bundles are held', () => {
   const g = start(),
-    one = newItem('arrows', { count: 2 }),
-    two = newItem('arrows', { count: 5 });
+    one = newItem('arrows', { count: 2, wear: 2 }),
+    two = newItem('arrows', { count: 5, wear: 1 });
   takeItem(g, newItem('pants'));
   takeItem(g, one);
   const firstLink = g.log.at(-1).item;
   g.logLine('you wait');
   takeItem(g, two);
   const secondLink = g.log.at(-1).item;
-  for (const [key, count] of [
-    [secondLink, 5],
-    [firstLink, 2],
+  for (const [key, count, condition] of [
+    [secondLink, 5, 'fair condition'],
+    [firstLink, 2, 'poor condition'],
   ]) {
     act(g, { type: 'gained', key });
     assert.ok(event(g).lines.some((line) => line.text.includes(count + ' shafts')));
+    assert.ok(event(g).lines.some((line) => line.text === condition));
     choose(g, 'back');
   }
 });

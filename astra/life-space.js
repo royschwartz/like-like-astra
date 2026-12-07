@@ -1,3 +1,4 @@
+import { receiveLove } from './resources-body.js';
 import { shuffle } from '../src/rng.js';
 
 export const POINTS = { small: 1, medium: 2, large: 4 };
@@ -161,15 +162,12 @@ export function animalDeath(g, animal, byPlayer = false) {
     room.phoenixAsh = { x: animal.x, y: animal.y, due: level.lifeTurn + 320 };
   } else room.features.push(corpse);
   if (byPlayer) {
-    g.love += animal.love;
     const shell = g.lords.find(
       (l) => living(l) && l.id === 3 && l.depth === animal.depth && l.state !== 'asleep',
     );
-    if (shell) {
-      const tithe = Math.floor(animal.love / 2);
-      g.love -= tithe;
-      shell.taken += tithe;
-    }
+    const tithe = shell ? Math.floor(animal.love / 2) : 0;
+    if (shell) shell.taken += tithe;
+    receiveLove(g, animal.love - tithe);
   }
   updateHealth(g, level);
 }
