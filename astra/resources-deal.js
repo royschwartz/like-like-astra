@@ -1,5 +1,6 @@
 import { goods, newItem, normalizeItem, wasPocketSupply } from './resources-catalog.js';
 import { materials } from './resources-matter.js';
+import { usesPreFormat15Rules } from './save-legacy.js';
 import { book } from './resources-magic.js';
 
 // Supplies lie on particular routes. The lockers by water, the workbenches and the beds are
@@ -9,24 +10,7 @@ const CHESTS = [
   [1, 5, 4, 2, ['wooden ladder', 'pants', 'club', 'jar', 'jar of honey']],
   [1, 2, 2, 3, ['hard hat', 'whetstone', 'dagger']],
   [1, 7, 1, 4, ['boots', 'rag', 'work gloves']],
-  [
-    2,
-    6,
-    4,
-    2,
-    [
-      'rope',
-      'satchel',
-      'can of beans',
-      'coat',
-      'bandage',
-      'can of fish',
-      'crackers',
-      'chocolate',
-      'chocolate',
-      'fishing line',
-    ],
-  ],
+  [2, 6, 4, 2, ['rope', 'satchel', 'can of beans', 'coat', 'bandage', 'can of fish', 'crackers', 'chocolate']],
   [2, 5, 4, 1, ['vial', 'jar', 'bottle', 'sickle', book('vital magic', 0)]],
   [2, 8, 2, 2, ['cloth mask', 'sewing kit', 'candle', 'flute']],
   [3, 3, 4, 1, ['torch', 'bandage', 'pills', 'backpack', 'lantern']],
@@ -235,7 +219,7 @@ export function restoreCarrying(g) {
   });
   g.carryRevision = 4;
 }
-export function populateResources(g) {
+export function populateResources(g, rulesFrom = g) {
   for (const level of Object.values(g.dungeon.levels))
     if (level)
       for (const r of Object.values(level.rooms)) {
@@ -271,6 +255,14 @@ export function populateResources(g) {
   for (const [d, id, x, y, stock] of CHESTS) {
     const room = g.dungeon.levels[d].rooms[id];
     room.features.push({ kind: 'chest', x, y, items: stock.map(make) });
+  }
+  const bedroom = g.dungeon.levels[2].rooms[6];
+  const bedsideSupplies = ['chocolate', 'fishing line'].map(make);
+  if (usesPreFormat15Rules(rulesFrom)) {
+    // Before the footlocker, these were the last two rows of the main chest.
+    bedroom.features.find(f => f.kind === 'chest').items.push(...bedsideSupplies);
+  } else {
+    bedroom.features.push({ kind: 'chest', name: 'footlocker', x: 5, y: 1, back: 'n', items: bedsideSupplies });
   }
   for (const [d, id, x, y, name] of WEAPONS)
     g.dungeon.levels[d].rooms[id].features.push({ kind: 'item', name, x, y, item: newItem(name) });

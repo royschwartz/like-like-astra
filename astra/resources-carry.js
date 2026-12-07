@@ -517,6 +517,10 @@ function tooLargeForFridge(g, it) {
   g.logLine?.('the ' + itemName(it) + ' is too large for the refrigerator');
   return 0;
 }
+function storageName(container) {
+  return container.kind === 'chest' ? (container.name ?? container.kind) : container.kind;
+}
+
 export function fromContainer(g, container, it, wear = false) {
   const index = container.items.indexOf(it);
   if (index < 0) return 0;
@@ -538,7 +542,7 @@ export function fromContainer(g, container, it, wear = false) {
     if (!fitsContainer(g, container, held)) return tooLargeForFridge(g, held);
     stowItem(g, held);
     container.items.splice(index, 1, held);
-    g.logLine?.(TEXT.log.putIn(itemName(held), container.kind));
+    g.logLine?.(TEXT.log.putIn(itemName(held), storageName(container)));
   }
   takeItem(g, it);
   return 0;
@@ -553,7 +557,7 @@ export function intoContainer(g, container, it) {
   closePack(g, it);
   stowItem(g, it);
   container.items.push(it);
-  g.logLine?.(TEXT.log.putIn(itemName(it), container.kind));
+  g.logLine?.(TEXT.log.putIn(itemName(it), storageName(container)));
   if (worn) resettle(g);
   return 0;
 }
