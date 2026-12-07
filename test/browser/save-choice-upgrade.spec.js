@@ -24,7 +24,7 @@ const v17 = 'fca35c52a8f66d6a6ef437db9d68957b669396b0';
 const v18 = '2d4acf7cd99e6021109ffae39ce1d11f898c2132';
 const v19 = '40cf106203946d6d4c49cee8b7256c83dd22bd11';
 const v20 = 'f36c7153e1c24c9e4daf2e2b1da39db6d3e8c6c1';
-const v21 = 'c1b47d275b33b7877d3d85318d75fa5c2582e464';
+const v21 = 'b3bec19a5a4b55e7d0268787294c3ce41e364cb5';
 const types = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.woff2': 'font/woff2', '.png': 'image/png' };
 
 async function oldFile(file, revision) {
