@@ -6,7 +6,7 @@ A hand-built dungeon for a phone. You wake beside a bed with empty hands. Twelve
 
 Tap to move or interact. Hold a square to observe it. Tap your own sign for inventory, the stat row for attributes, the star for abilities, or the three dots for settings and restart. On a keyboard, the arrow keys move. Tab to your sign and press Enter or Space to open inventory. Enter chooses and Escape goes back. Your browser keeps your run on this device.
 
-Walk onto a loose item to pick it up. Tap the chest or closet to take something or put it back. Carry the rope down a hole to keep it with you, or secure it above if you want to climb back. Sense gives you clues about nearby passages.
+Walk onto a loose item to pick it up. Tap the chest or closet to take something or put it back. Carry the rope down a hole to keep it with you, or secure it above if you want to climb back. Below the bedroom, put a dagger or torch away before climbing a rope. If your hands are full, you can still jump down an open shaft. Sense gives you clues about nearby passages.
 
 A large item slips from your hand when you swim. You can take a floating item from the bank. For something that sank, swim onto its square and choose “dive for” from the star.
 

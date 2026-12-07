@@ -35,7 +35,7 @@ import { canWork, cicadaSong, countDanceStep, infect } from './resources-conditi
 import { visibleHostile } from './perception.js';
 import { gearUnderWater, setGearImmersion, usableMatches, waterPosition } from './resources-water.js';
 import { fixtureBlocks } from './map.js';
-import { usesOldClimbingRules, usesPreFormat6Rules, usesPreFormat8Rules, usesPreFormat10Rules, usesPreFormat11Rules, usesPreFormat14Rules } from './save-legacy.js';
+import { usesOldClimbingRules, usesPreFormat6Rules, usesPreFormat8Rules, usesPreFormat10Rules, usesPreFormat11Rules, usesPreFormat14Rules, usesPreFormat16Rules } from './save-legacy.js';
 import { bodies, distance, occupies } from './life-space.js';
 import { douseLantern, receiveLordDose, touches } from './life-domain.js';
 
@@ -317,20 +317,23 @@ function machineActions(g, f, compactMachines) {
         f,
       ),
     );
-  else
-    for (const it of g.items.filter((i) => i.kind === 'battery'))
-      a.push(
-        action(
-          'insert battery · ' + it.charges + '/8',
-          () => {
-            removeItem(g, it);
-            f.battery = it;
-            f.charges = it.charges;
-            return 1;
-          },
-          f,
-        ),
-      );
+  else {
+    const batteries = g.items.filter(it => it.kind === 'battery');
+    for (const battery of batteries) {
+      const label = 'insert battery · ' + battery.charges + '/8';
+      const peers = batteries.filter(other => other.charges === battery.charges);
+      const place = usesPreFormat16Rules(g) ? '' : choiceLocation(battery, peers, itemLocation);
+      a.push({
+        ...action([label, place].filter(Boolean).join(' · '), () => {
+          removeItem(g, battery);
+          f.battery = battery;
+          f.charges = battery.charges;
+          return 1;
+        }, f),
+        battery: { x: f.x, y: f.y, kind: f.kind, key: actionItemKey(g, battery), label },
+      });
+    }
+  }
   if (!b) return a;
   if (
     f.kind === 'healingMachine' &&

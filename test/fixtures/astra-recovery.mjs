@@ -7,7 +7,12 @@ import { expandJourney, journeyAction } from './astra-journeys.js';
 // The first campaign ends at the Guide. The second begins with the actual
 // restart button, so it uses the seed derived by the game from the original 7.
 const liftRope = ' abilities [take rope]';
-const journey = (swimming, paidPackStow, footlocker) => [
+// The belt has a free holster on the return trip. Put the mace there before
+// using a plain rope, then draw it again on the next floor.
+const climbWithMace = (square, freeHands) => freeHands
+  ? `inventory [flesh mace] [unequip] back*2 ${square} [climb down] inventory [flesh mace] [equip] back*2`
+  : square + ' [climb down]';
+const journey = (swimming, paidPackStow, footlocker, freeHands) => [
   // Wake, descend, suffer the spider bite and dance it out.
   "next*4 [rise from your bed] [rise!] e 31 [pants] [belt + holster] [rope] back wait*3 s 34 [climb down] 43",
   `e*2 24 35 s*2 43 [climb down] 32 n wait*12 n w 14 n w${swimming ? liftRope : ''} 44 w*2 13 w*2 34 s*2 [open door] wait*${swimming ? 12 : 13} s 42`,
@@ -157,11 +162,11 @@ const journey = (swimming, paidPackStow, footlocker) => [
   "34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back",
   "34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back",
   "34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 [step here] 23 w*2 42 31 n 24",
-  "13 w 43 34 s*2 42 [rope] back n wait*25 44 [climb down] 53 e 22 31 n 44 53 e*5 wait*20 e 22 e*2 53 e s 25",
+  `13 w 43 34 s*2 42 [rope] back n wait*25 ${climbWithMace('44', freeHands)} 53 e 22 31 n 44 53 e*5 wait*20 e 22 e*2 53 e s 25`,
   "e s e 52 s 44 35 s 22 13 w [open door] w 42 31 [jar of honey] [crackers] back w 23 14 back inventory",
   "[jar of honey] [eat jar of honey] wait*35 34 43 e*2 22 31 n 43 e*2 w e w e w e w e w e w e w e w e w e w",
-  "e w e w psy back abilities [shout] wait*8 psy back psy back 41 w n wait*32 45 [climb down] 34 23 w*2 44",
-  "35 s 42 53 e*2 24 35 s e wait*18 51 [climb down] s*2 e wait*18 14 [climb down] 23 32 n*3 44 53 e 22",
+  `e w e w psy back abilities [shout] wait*8 psy back psy back 41 w n wait*32 ${climbWithMace('45', freeHands)} 34 23 w*2 44`,
+  `35 s 42 53 e*2 24 35 s e wait*18 ${climbWithMace('51', freeHands)} s*2 e wait*18 ${climbWithMace('14', freeHands)} 23 32 n*3 44 53 e 22`,
   `${swimming ? '31 42 53 e*2' : '33 e*4'} 32 43 e*2 [open door] e 22 [can of beans] back w 44 35 s wait*20 22 [climb down · slope] 13 w 42 31 n`,
   "44 53 e [raise bars] e 12 back inventory [can of beans] [eat can of beans] 12 [sleep] w 44 35 s 42 53 e",
   "24 e*2 wait*3 psy back wait*90 w 42 31 n*2 44 53 e*3 42 53 e [open door] e*2 32 [rope] back 34 e 53",
@@ -192,8 +197,8 @@ const journey = (swimming, paidPackStow, footlocker) => [
   "[drop] 22 13 w 42 31 n*4 31 [use computer]",
 ];
 // Earlier editions keep both their recorded inputs and the rules that accepted them.
-export function replayRecovery(format = 15) {
-  if (format >= 15) return playRecovery(newGame({ seed: 7 }), format);
+export function replayRecovery(format = 16) {
+  if (format >= 16) return playRecovery(newGame({ seed: 7 }), format);
   const rules = {};
   const g = withLegacyRules(rules, format, () => newGame({ seed: 7 }, rules));
   return withLegacyRules(g, format, () => playRecovery(g, format));
@@ -205,7 +210,7 @@ function playRecovery(g, format) {
   const deaths = [];
   const seen = new Set();
   let restart, fallenRope, inputs = 0;
-  for (const token of expandJourney(journey(swimming, paidPackStow, format >= 15))) {
+  for (const token of expandJourney(journey(swimming, paidPackStow, format >= 15, format >= 16))) {
     const event = token.startsWith('[') ? view(g).event : null;
     const depth = g.depth;
     const before = g.nextLogId;
@@ -238,7 +243,7 @@ function playRecovery(g, format) {
     for (const line of g.log) if (line.id >= before) seen.add(line.text);
     inputs++;
   }
-  assert.equal(inputs, format >= 15 ? 4984 : paidPackStow ? 4986 : swimming ? 4988 : 4938);
+  assert.equal(inputs, format >= 16 ? 5024 : format >= 15 ? 4984 : paidPackStow ? 4986 : swimming ? 4988 : 4938);
   assert.deepEqual(deaths, [
     [6, 1283, 2], [11, 1694, 2], [11, swimming ? 473 : 468, 0],
     [9, swimming ? 1136 : 1132, 9], [11, swimming ? 1369 : 1365, 9],
@@ -255,5 +260,5 @@ function playRecovery(g, format) {
 }
 
 if (process.argv.includes('--replay')) {
-  for (const format of [10, 11, 12, 13, 14, 15]) console.log({ format, ...replayRecovery(format) });
+  for (const format of [10, 11, 12, 13, 14, 15, 16]) console.log({ format, ...replayRecovery(format) });
 }
