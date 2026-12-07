@@ -2,6 +2,7 @@ import { TEXT } from '../src/text.js';
 import { directionFrom } from '../src/grid.js';
 import { CONFIG } from '../src/config.js';
 import { chance } from '../src/rng.js';
+import { directionFrom } from '../src/grid.js';
 import { goods, newItem } from './resources-catalog.js';
 import {
   actionItemKey,
@@ -475,6 +476,39 @@ function soakLights(g, room) {
     it.dampUntil = g.turn + 60;
   }
 }
+// The same pool can fill a vessel in either pocket or pack. Give matching
+// vessels their visible locations, and number them only if those still match.
+function poolFillActions(g, room, pool, target) {
+  const vessels = g.items.filter(v => v.kind === 'vessel' && !(v.wear >= 3) && !v.gas &&
+    !v.contents?.length && !v.specimen && v.doses.length < v.capacity);
+  const otherPool = !target && room.features.some(f =>
+    f !== pool && f.kind === 'pool' && f.dose && distance(g, f) <= 1);
+  const describe = v => [vesselLocation(v), v.vented && 'lid with holes'].filter(Boolean).join(', ');
+  return vessels.map(v => {
+    const label = 'fill ' + v.name;
+    const parts = [];
+    if (!usesOldGroundChoices(g)) {
+      const sameName = vessels.filter(other => other.name === v.name);
+      if (sameName.length > 1) {
+        const place = describe(v);
+        const peers = sameName.filter(other => describe(other) === place);
+        parts.push([place, peers.length > 1 && String(peers.indexOf(v) + 1)].filter(Boolean).join(' '));
+      }
+      if (otherPool) parts.push(directionFrom(g, pool));
+    }
+    return {
+      label: [label, ...parts].join(' · '),
+      at: pool,
+      pool: { x: pool.x, y: pool.y, key: actionItemKey(g, v), label },
+      run() {
+        addDose(v, drawFromPool(room, pool));
+        g.logLine?.('you fill the ' + v.name);
+        return 1;
+      },
+    };
+  });
+}
+
 export function resourceActions(
   g,
   target,
@@ -560,27 +594,7 @@ export function resourceActions(
           ),
         );
     }
-    if (f.kind === 'pool' && f.dose)
-      for (const v of g.items.filter(
-        (i) =>
-          i.kind === 'vessel' &&
-          !(i.wear >= 3) &&
-          !i.contents?.length &&
-          !i.specimen &&
-          !i.gas &&
-          i.doses.length < i.capacity,
-      ))
-        a.push(
-          action(
-            'fill ' + v.name,
-            () => {
-              addDose(v, drawFromPool(r, f));
-              g.logLine?.('you fill the ' + v.name);
-              return 1;
-            },
-            f,
-          ),
-        );
+    if (f.kind === 'pool' && f.dose) a.push(...poolFillActions(g, r, f, target));
     if (f.kind === 'pool' && f.dose)
       a.push(
         action(
