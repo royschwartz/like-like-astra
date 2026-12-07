@@ -20,6 +20,8 @@ function kitchen() {
   const spear = chest.items.find(i => i.name === 'wooden spear');
   fromContainer(g, chest, spear);
   const fridge = g.dungeon.levels[1].rooms[3].features.find(f => f.kind === 'refrigerator');
+  // A V45 refrigerator held this loaf and two sandwiches, including in saved runs.
+  fridge.items = ['bread', 'sandwich', 'sandwich'].map(name => newItem(name));
   Object.assign(g, { depth: 1, room: 3, x: fridge.x, y: fridge.y + 1 });
   act(g, { type: 'travel', x: fridge.x, y: fridge.y });
   return { g, fridge, chest, spear };
