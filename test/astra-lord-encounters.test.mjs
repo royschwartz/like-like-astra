@@ -3,6 +3,7 @@ import test from 'node:test';
 import { baseStat, bodyStats, effectiveWill, incomingHitChance, outgoingDamage, stepTime } from '../astra/resources-body.js';
 import { recognizeNearby } from '../astra/life-watch.js';
 import { act, newGame, view } from '../astra/game.js';
+import { withLegacyRules } from '../astra/save-legacy.js';
 import { journeyAction, journeyTokens } from './fixtures/astra-journeys.js';
 
 function play(g, token) {
@@ -180,7 +181,13 @@ test('The Guide pays for pocket goods and keeps a loaded pack intact until its r
 });
 
 test('a flesh dose steeped with a nightmare stone prevents the Guide from paying for goods or a stat', () => {
-  const g = reachDomain(3);
+  for (const format of [19, 20]) {
+    const g = reachDomain(3);
+    withLegacyRules(g, format, () => visitGuideWithDose(g, format));
+  }
+});
+
+function visitGuideWithDose(g, format) {
   steps(g, 'n*2 41 [backpack] back 33 s*3 e 52 43 e*2 abilities [take ditimo] 22 31 n [clear rubble] wait*13 n e 54 n*2 e 22 31 n e 54 63 abilities [descend]');
   steps(g, 'wait*6 22 e*2 53 e*2 34 45 [climb down]');
   steps(g, '34 43 [steel shield] back inventory [steel shield] [put on] back*2 s*2 e 52 s wait*12 e 22 31 [vial] back s wait*33 14 [put in hopper] [ditimo] [squeeze to liquid] [vial]');
@@ -199,7 +206,12 @@ test('a flesh dose steeped with a nightmare stone prevents the Guide from paying
   steps(g, 'abilities [take rope]');
   assert.ok(g.items.includes(rope));
   assert.ok(!landing.features.some((f) => f.item === rope));
-  steps(g, '35 s 22 13 w*2 wait*12 w*4 44 35 s inventory [vial] [drink flesh]');
+  if (format === 20) {
+    assert.ok(landing.features.some(f => f.item === vial && vial.wear === 3));
+    assert.ok(g.effects.repressed.left > 0, 'splashed by the steeped dose when the rope parted');
+  }
+  steps(g, '35 s 22 13 w*2 wait*12 w*4 44 35 s');
+  steps(g, format === 19 ? 'inventory [vial] [drink flesh]' : 'wait');
   assert.ok(g.effects.repressed.left > 0);
   const purse = g.love;
   for (const bargain of ['sell a thing', 'sell a point']) {
@@ -216,7 +228,7 @@ test('a flesh dose steeped with a nightmare stone prevents the Guide from paying
   assert.equal(g.lords[1].bought[0], rope);
   assert.ok(!g.items.includes(rope));
   assert.equal(g.love, purse + 1);
-});
+}
 
 test('each stat has a permanent price and a consequence, and the Guide leaves the final point alone', () => {
   const g = reachDomain(), purse = g.love;
