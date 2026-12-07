@@ -2,6 +2,8 @@ import { TEXT } from '../src/text.js';
 import { CONFIG } from '../src/config.js';
 import { NEIGHBOURS } from '../src/path.js';
 import { fixtureBlocks } from './map.js';
+import { wasPocketSupply } from './resources-catalog.js';
+import { usesPreFormat9Rules } from './save-legacy.js';
 
 export const here = (g) => g.dungeon.levels[g.depth].rooms[g.room];
 // Most gear already has a pickup-log key. Finds on the floor and older carried
@@ -25,11 +27,21 @@ export const itemName = (it) => (it.name === 'stained shirt' ? TEXT.thing.staine
 export const itemLocation = (it) => TEXT.menu.at[it.slot] ?? (it.slot === 'strap' ? 'on a strap' : '');
 export const vesselLocation = (it) =>
   [itemLocation(it), it.doses?.map((d) => d.color).join(' + ')].filter(Boolean).join(', ');
-const bulk = (it) => (it.size === 'tiny' ? 1 : CONFIG.carry.tinyPerPocket);
+const bulk = (g, it) => (carrySize(g, it) === 'tiny' ? 1 : CONFIG.carry.tinyPerPocket);
 const handBag = (items) => items.find((i) => i.slot === 'hand' && i.bag);
 export const isHolder = (it) => it?.kind === 'pack' || !!it?.holds;
 
-function roomIn(holder, it) {
+export function carrySize(g, it) {
+  if (usesPreFormat9Rules(g)) {
+    if (it.name === 'plastic bag') return 'large';
+    if (wasPocketSupply(it)) return 'small';
+  }
+  return it.size;
+}
+
+export const isFoldedBag = (g, it) => it.name === 'plastic bag' && carrySize(g, it) === 'tiny';
+
+function roomIn(g, holder, it) {
   if (
     !isHolder(holder) ||
     holder.wear >= 3 ||
@@ -38,36 +50,37 @@ function roomIn(holder, it) {
     holder === it ||
     it.name === holder.name ||
     it.kind === 'pack' ||
-    it.bag
+    (it.bag && !isFoldedBag(g, it))
   )
     return false;
   const h = holder.holds ?? { count: holder.capacity, upTo: 'medium' };
   const rank = ['tiny', 'small', 'medium', 'large', 'extra large'];
-  const size = (t) => (foldable(t) ? 'medium' : t.size);
+  const size = (t) => (foldable(t) ? 'medium' : carrySize(g, t));
   if (rank.indexOf(size(it)) > rank.indexOf(h.upTo)) return false;
   const cost = (t) =>
     size(t) === 'tiny' ? (h.upTo === 'tiny' ? 6 : 1) : size(t) === 'medium' ? 6 * (h.mediumCost ?? 1) : 6;
   return (holder.contents ?? []).reduce((sum, entry) => sum + cost(entry.item), 0) + cost(it) <= 6 * h.count;
 }
 const foldable = (it) => it.kind === 'clothing' || (it.place && !it.cover && it.kind !== 'pack');
-const canHolster = (it) =>
-  it.size === 'medium' &&
+const canHolster = (it, size) =>
+  size === 'medium' &&
   (it.kind === 'weapon' ||
     it.name === 'torch' ||
     it.name === 'wine bottle' ||
     ['sickle', 'crowbar', 'hand net'].includes(it.name));
-function canFit(others, it, slot) {
+function canFit(g, others, it, slot, keepPocket = false) {
   const worn = others.filter((i) => i.slot === 'worn' && !(i.wear >= 3));
   const used = others.filter((i) => i.slot === slot);
   const pack = worn.find((i) => i.kind === 'pack');
+  const size = carrySize(g, it);
   switch (slot) {
     case 'worn':
       return it.place && !others.some((i) => i.slot === 'worn' && i.place === it.place);
     case 'hand':
-      return it.size !== 'extra large' && used.length === 0;
+      return size !== 'extra large' && used.length === 0;
     case 'holster':
       return (
-        canHolster(it) &&
+        canHolster(it, size) &&
         used.length <
           worn.reduce(
             (n, i) => n + (i.holsters ?? Number(i.name === 'belt + holster' || i.name === 'tool belt')),
@@ -75,7 +88,9 @@ function canFit(others, it, slot) {
           )
       );
     case 'pocket': {
-      if (!['tiny', 'small'].includes(it.size) || it.name === 'broken bottle') return false;
+      // An old item already pocketed can stay while its pocket still exists.
+      const pocketSize = keepPocket && wasPocketSupply(it) ? 'small' : size;
+      if (!['tiny', 'small'].includes(pocketSize) || it.name === 'broken bottle') return false;
       const capacity = worn.reduce(
         (c, i) => {
           const n = Number(i.pockets) || 0;
@@ -85,7 +100,7 @@ function canFit(others, it, slot) {
         },
         { small: 0, tiny: 0 },
       );
-      const small = [...used, it].filter((i) => i.size !== 'tiny').length;
+      const small = [...used, it].filter((i) => carrySize(g, i) !== 'tiny').length;
       const tiny = used.length + 1 - small;
       return small <= capacity.small && tiny <= capacity.tiny + (capacity.small - small) * 6;
     }
@@ -93,42 +108,43 @@ function canFit(others, it, slot) {
       return (
         pack &&
         it.kind !== 'pack' &&
-        !it.bag &&
-        it.size !== 'extra large' &&
-        (it.size !== 'large' || foldable(it)) &&
-        used.reduce((n, i) => n + bulk(i), 0) + bulk(it) <= pack.capacity * 6
+        (!it.bag || isFoldedBag(g, it)) &&
+        size !== 'extra large' &&
+        (size !== 'large' || foldable(it)) &&
+        used.reduce((n, i) => n + bulk(g, i), 0) + bulk(g, it) <= pack.capacity * 6
       );
     case 'strap':
       return (
         pack &&
         it.kind !== 'pack' &&
         !it.bag &&
-        it.size === 'large' &&
+        size === 'large' &&
         !foldable(it) &&
         !(it.kind === 'ladder' && it.material !== 'rope') &&
         used.length < pack.straps
       );
     case 'bag':
-      return roomIn(handBag(others), it);
+      return roomIn(g, handBag(others), it);
     case 'kept':
       return true;
     default:
       return false;
   }
 }
-function destinations(it) {
-  if (it.size === 'extra large') return [];
+function destinations(g, it) {
+  const size = carrySize(g, it);
+  if (size === 'extra large') return [];
   const slots = [];
   if (it.place && it.kind !== 'armour') slots.push('worn');
-  if (['tiny', 'small'].includes(it.size)) slots.push('pocket');
+  if (['tiny', 'small'].includes(size)) slots.push('pocket');
   slots.push('hand');
-  if (it.size === 'medium') slots.push('holster');
-  if (it.kind !== 'pack' && !it.bag) slots.push('pack', 'strap', 'bag');
+  if (size === 'medium') slots.push('holster');
+  if (it.kind !== 'pack' && (!it.bag || isFoldedBag(g, it))) slots.push('pack', 'strap', 'bag');
   return slots;
 }
 function firstFit(g, it, slots, free = null) {
   const others = g.items.filter((i) => i !== it && i !== free);
-  return slots.find((slot) => canFit(others, it, slot));
+  return slots.find((slot) => canFit(g, others, it, slot));
 }
 function setSlot(it, slot) {
   if (it.lit && slot !== 'hand') it.lit = false;
@@ -161,7 +177,7 @@ function gained(g, it, wording) {
   }
 }
 export function pickupSlot(g, it) {
-  return it && !g.items.includes(it) ? firstFit(g, it, destinations(it)) : undefined;
+  return it && !g.items.includes(it) ? firstFit(g, it, destinations(g, it)) : undefined;
 }
 export function takeItem(g, it, wording = TEXT.log.take) {
   const slot = pickupSlot(g, it);
@@ -248,7 +264,7 @@ export function resettle(g) {
   const fixed = g.items.filter((it) => it.slot === 'worn' || it.slot === 'hand');
   const displaced = [];
   for (const it of g.items.filter((i) => i.slot !== 'worn' && i.slot !== 'hand')) {
-    if (canFit(fixed, it, it.slot)) fixed.push(it);
+    if (canFit(g, fixed, it, it.slot, true)) fixed.push(it);
     else {
       delete it.slot;
       displaced.push(it);
@@ -258,7 +274,7 @@ export function resettle(g) {
     const to = firstFit(
       g,
       it,
-      destinations(it).filter((s) => s !== 'worn'),
+      destinations(g, it).filter((s) => s !== 'worn'),
     );
     if (to === 'bag') {
       stowItem(g, it);
@@ -325,14 +341,14 @@ function takeOffTo(g, it) {
   return firstFit(
     g,
     it,
-    destinations(it).filter((slot) => slot !== 'worn'),
+    destinations(g, it).filter((slot) => slot !== 'worn'),
   );
 }
 function stow(g, it, free) {
   return firstFit(
     g,
     it,
-    destinations(it).filter((s) => s !== 'hand' && s !== 'worn'),
+    destinations(g, it).filter((s) => s !== 'hand' && s !== 'worn'),
     free,
   );
 }
@@ -391,7 +407,7 @@ export function readyActions(g, it) {
     const to = firstFit(
       g,
       it,
-      destinations(it).filter((s) => ['pocket', 'holster', 'hand'].includes(s)),
+      destinations(g, it).filter((s) => ['pocket', 'holster', 'hand'].includes(s)),
     );
     if (to && (to !== 'hand' || !options.some((o) => o.label === TEXT.item.equip)))
       options.push({
@@ -420,7 +436,7 @@ export function fromContainer(g, container, it, wear = false) {
     }
     return 0;
   }
-  if (firstFit(g, it, destinations(it))) {
+  if (firstFit(g, it, destinations(g, it))) {
     container.items.splice(index, 1);
   } else {
     const held = hand(g);
@@ -458,7 +474,7 @@ export function canStore(g, holder, it) {
   if (!g.items.includes(holder) || !g.items.includes(it) || it === holder || it.slot === 'worn') return false;
   if (holder.kind === 'pack' && holder.slot === 'worn')
     return !['pack', 'strap'].includes(it.slot) && !!firstFit(g, it, ['pack', 'strap']);
-  return roomIn(holder, it);
+  return roomIn(g, holder, it);
 }
 export function storeCarried(g, holder, it) {
   if (!canStore(g, holder, it)) return 0;
@@ -473,7 +489,7 @@ export function storeCarried(g, holder, it) {
 export function retrieveCarried(g, holder, it) {
   const index = (holder.contents ?? []).findIndex((entry) => entry.item === it);
   if (index < 0 || !g.items.includes(holder)) return 0;
-  const place = firstFit(g, it, destinations(it));
+  const place = firstFit(g, it, destinations(g, it));
   if (!place || (place === 'bag' && hand(g) === holder)) {
     g.logLine?.(TEXT.log.handsFull);
     return 0;

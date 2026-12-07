@@ -146,20 +146,20 @@ define('flute', 'tool', 'small', {});
 define('hand net', 'tool', 'medium', { wear: 0 });
 define('dynamite', 'dynamite', 'small', {});
 define('battery', 'battery', 'medium', { charges: 8 });
-for (const [name, capacity, gas] of [
-  ['vial', 1, false],
-  ['flask', 3, false],
-  ['jar', 2, false],
-  ['bottle', 3, false],
-  ['wine bottle', 3, false],
-  ['canister', 1, true],
-  ['tank', 4, true],
-  ['pot', 3, false],
+for (const [name, size, capacity, gas] of [
+  ['vial', 'tiny', 1, false],
+  ['flask', 'small', 3, false],
+  ['jar', 'small', 2, false],
+  ['bottle', 'small', 3, false],
+  ['wine bottle', 'medium', 3, false],
+  ['canister', 'medium', 1, true],
+  ['tank', 'large', 4, true],
+  ['pot', 'medium', 3, false],
 ])
   define(
     name,
     'vessel',
-    name === 'vial' ? 'tiny' : name === 'tank' ? 'large' : name === 'wine bottle' ? 'medium' : 'small',
+    size,
     {
       capacity,
       gas,
@@ -216,7 +216,7 @@ for (const [name, meals, keeps] of [
   ['pulp', 0.25, 150],
   ['meat', 1, 150],
 ])
-  define(name, name === 'meat' ? 'meat' : 'food', name === 'chocolate' ? 'tiny' : 'small', {
+  define(name, name === 'meat' ? 'meat' : 'food', { chocolate: 'tiny', bread: 'medium' }[name] ?? 'small', {
     meals,
     keeps,
     age: 0,
@@ -345,6 +345,9 @@ const originalText = {
 export function isGlassContainer(item) {
   return ['jar', 'jar of honey', 'vial', 'flask', 'wine bottle'].includes(item.name);
 }
+
+// These three were recorded as small before choice format 9.
+export const wasPocketSupply = (it) => it.name === 'pot' || it.name === 'canister' || it.name === 'bread';
 
 export function newItem(name, patch = {}) {
   const source = goods[name] ?? { name, kind: 'tool', size: 'small' };

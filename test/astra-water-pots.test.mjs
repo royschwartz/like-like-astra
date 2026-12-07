@@ -14,36 +14,38 @@ const pots = g => g.items.filter(i => i.name === 'pot');
 
 test('both authored pots can be filled separately, and washing draws from the chosen pot', () => {
   const g = kit();
-  const [pocket, pack] = pots(g);
-  assert.deepEqual([g.depth, g.room, g.x, g.y, g.turn], [8, 1, 4, 2, 227]);
-  assert.deepEqual([pocket.slot, pack.slot], ['pocket', 'pack']);
+  const [held, pack] = pots(g);
+  assert.deepEqual([g.depth, g.room, g.x, g.y, g.turn], [8, 1, 4, 2, 228]);
+  assert.deepEqual([held.slot, pack.slot], ['hand', 'pack']);
   act(g, { type: 'menu', id: 'act' });
   const fills = view(g).event.options.filter(o => o.water);
   assert.deepEqual(fills.map(o => [o.label, o.water.key]), [
-    ['fill pot · in pocket', pocket.gainKey], ['fill pot · in pack', pack.gainKey],
+    ['fill pot · in hand', held.gainKey], ['fill pot · in pack', pack.gainKey],
   ]);
   choose(g, 'fill pot · in pack');
   assert.equal(pack.water && pack.foul, true);
-  assert.ok(!pocket.water);
+  assert.ok(!held.water);
   act(g, { type: 'menu', id: 'act' });
   choose(g, 'fill pot');
-  assert.equal(pocket.water && pocket.foul, true);
+  assert.equal(held.water && held.foul, true);
   act(g, { type: 'gained', key: pack.gainKey });
   choose(g, 'wash scratch');
   assert.equal(pack.water, false);
-  assert.equal(pocket.water, true);
+  assert.equal(held.water, true);
   assert.equal(g.injuries.find(w => w.name === 'scratch').festering, true);
 });
 
 test('pots sharing one carrying location use visible ordinals', () => {
   const g = kit();
   const [first, second] = pots(g);
-  act(g, { type: 'gained', key: second.gainKey });
-  choose(g, 'take out');
+  act(g, { type: 'menu', id: 'inv' });
+  choose(g, 'backpack');
+  choose(g, 'put a thing in');
+  choose(g, 'pot');
   while (g.page) act(g, { type: 'back' });
   assert.equal(second.slot, first.slot);
   act(g, { type: 'menu', id: 'act' });
-  choose(g, 'fill pot · in pocket, 2 of 2');
+  choose(g, 'fill pot · in pack, 2 of 2');
   assert.equal(second.water, true);
   assert.ok(!first.water);
 });
@@ -65,7 +67,7 @@ test('newly queued fills need the original pot and water and survive a change of
       if (change === 'water changed') g.dungeon.levels[g.depth].rooms[g.room].tiles[g.y * 7 + g.x] = 'shallow water';
       const turn = g.turn;
       const accepted = change === 'other filled';
-      assert.equal(replayInput(g, input, 8), accepted);
+      assert.equal(replayInput(g, input, 9), accepted);
       assert.equal(g.turn, turn + Number(accepted));
       assert.equal(!!first.water, accepted);
     }
@@ -73,17 +75,18 @@ test('newly queued fills need the original pot and water and survive a change of
 });
 
 test('two wet pots at a fire can each receive the herb, with one 20-turn boil', () => {
-  for (const slot of ['pocket', 'pack']) {
+  for (const index of [0, 1]) {
     const { g } = reachCookingFire({ newGame, act, view });
     const [first, second] = pots(g);
     const rows = view(g).event.options.filter(o => o.water?.kind === 'boil');
     assert.deepEqual(rows.map(o => o.water.key), [first.gainKey, second.gainKey]);
     assert.equal(g.turn, 299);
-    choose(g, 'boil desert herb · in ' + slot);
+    const selected = [first, second][index];
+    choose(g, 'boil desert herb · in pack, ' + (index + 1) + ' of 2');
     assert.equal(g.turn, 319);
     assert.ok(!g.items.some(i => i.name === 'desert herb'));
     for (const pot of [first, second])
-      assert.deepEqual(pot.doses.map(d => d.color), pot.slot === slot ? ['light yellow'] : []);
+      assert.deepEqual(pot.doses.map(d => d.color), pot === selected ? ['light yellow'] : []);
   }
 });
 
@@ -99,7 +102,7 @@ test('a single wet pot keeps its original boil action and a queued choice refuse
   choose(g, 'drop');
   act(g, { type: 'gained', key: herb.gainKey });
   const turn = g.turn;
-  assert.equal(replayInput(g, input, 8), false);
+  assert.equal(replayInput(g, input, 9), false);
   assert.equal(g.turn, turn);
   assert.ok(g.items.includes(herb));
   assert.deepEqual(view(g).event.options.filter(o => o.water).map(o => o.label), ['boil desert herb']);
