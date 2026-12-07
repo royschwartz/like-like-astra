@@ -26,6 +26,7 @@ const v19 = '40cf106203946d6d4c49cee8b7256c83dd22bd11';
 const v20 = 'f36c7153e1c24c9e4daf2e2b1da39db6d3e8c6c1';
 const v21 = 'b3bec19a5a4b55e7d0268787294c3ce41e364cb5';
 const v44 = '739f2f4790e28cf2b580b453c37922dfc3a77d7a';
+const v45 = '71760410390fad9901e0181dc587b45714f1ae3d';
 const types = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.woff2': 'font/woff2', '.png': 'image/png' };
 
 async function oldFile(file, revision) {
@@ -45,6 +46,7 @@ async function oldFile(file, revision) {
     [v20]: process.env.ASTRA_V20_DIR,
     [v21]: process.env.ASTRA_V21_DIR,
     [v44]: process.env.ASTRA_V44_DIR,
+    [v45]: process.env.ASTRA_V45_DIR,
   }[revision];
   if (directory) return readFile(resolve(directory, file));
   const result = await git('git', ['show', revision + ':' + file], { cwd: root, encoding: 'buffer', maxBuffer: 16 * 1024 * 1024 });
@@ -1405,4 +1407,75 @@ test('a V44 jar keeps its accepted moths and the original row still takes those 
   await choose(current, 'poor moths');
   expect(await state(current)).toEqual({ ...accepted, turn: 14, age: 12 });
   await expect(event(current).getByRole('button', { name: 'take poor moths' })).toBeVisible();
+});
+
+test('a V45 fishing line picked from the ten-item House of Dream chest is recovered from its pending row', async ({ page, context }) => {
+  await oldClient(page, v45);
+  const journey = await openJourneySetup(page);
+  await page.evaluate(async journey => {
+    const { act, newGame, view } = await import('./astra/game.js');
+    const { openSave } = await import('./astra/save.js');
+    const { expandJourney, journeyAction } = await import(journey);
+    const g = newGame({ seed: 1360516139 });
+    // From bed, descend through the lantern room into the workshop. Go south
+    // around the floodgate and open the door into the House of Dream.
+    const steps = [
+      'next*4 [rise from your bed] [rise!] 31 [pants] [belt + holster] [rope] back 34 [climb down]',
+      '63 33 [climb down] 36 03 30 03 36 36 [open door] 36 42',
+    ];
+    for (const token of expandJourney(steps)) {
+      act(g, journeyAction(token, g.page && view(g).event));
+      while (g.going) act(g, { type: 'continue' });
+    }
+    await (await openSave(indexedDB, sessionStorage)).start(g);
+  }, journey);
+  await page.goto('/');
+  await page.waitForFunction(() => !!window.__likelike);
+  const stock = ['rope', 'satchel', 'can of beans', 'coat', 'bandage', 'can of fish', 'crackers', 'chocolate', 'chocolate', 'fishing line'];
+  const chest = tab => tab.evaluate(() => {
+    const { game: g, view } = window.__likelike;
+    const chests = g.dungeon.levels[g.depth].rooms[g.room].features.filter(f => f.kind === 'chest');
+    const rows = view(g).event?.options.map(option => option.label);
+    return {
+      turn: g.turn, position: [g.depth, g.room, g.x, g.y], target: g.page?.target,
+      stock: chests.map(f => [f.x, f.y, f.items.map(it => it.name)]), rows,
+      selected: rows?.[g.page.cursor],
+      lines: g.items.filter(it => it.name === 'fishing line').map(it => [it.gainKey, it.slot]),
+    };
+  });
+  expect(await chest(page)).toMatchObject({
+    turn: 31, position: [2, 6, 3, 1], target: { x: 4, y: 2 },
+    stock: [[4, 2, stock]], rows: [...stock, 'back'], lines: [],
+  });
+  for (let index = 1; index <= 8; index++) {
+    await page.waitForFunction(() => !window.__likelike.renderer.busy());
+    await page.keyboard.press('ArrowDown');
+    await expect(event(page).locator('[data-choose="' + index + '"]')).toHaveClass(/cursor/);
+  }
+  expect(await chest(page)).toMatchObject({ selected: 'chocolate' });
+  await page.waitForFunction(() => !sessionStorage.getItem('likelike.astra.uncommitted'));
+
+  const holder = await context.newPage();
+  await holdDatabase(holder);
+  await choose(page, 'fishing line');
+  const accepted = await chest(page);
+  expect(accepted).toMatchObject({
+    turn: 31, selected: 'back', stock: [[4, 2, stock.slice(0, -1)]], lines: [['item-14', 'pocket']],
+  });
+  const journal = await pendingJournal(page);
+  expect(journal.choiceFormat).toBe(14);
+  const choice = journal.actions.at(-1).choice;
+  expect(choice).toMatchObject({ label: 'fishing line', kind: 'item', ordinal: 0 });
+  expect(choice.page.slice(0, 5)).toEqual(['feature', 2, 6, 4, 2]);
+  await page.close();
+  await holder.evaluate(() => window.releaseGameStore());
+
+  const current = await context.newPage();
+  await current.goto('/');
+  await current.waitForFunction(() => !!window.__likelike);
+  expect(await chest(current)).toEqual(accepted);
+  await choose(current, 'back');
+  await expect(event(current)).toBeHidden();
+  await openTile(current, 'chest', 'chest');
+  expect(await chest(current)).toEqual({ ...accepted, selected: 'rope' });
 });
