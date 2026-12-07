@@ -8,6 +8,8 @@ Tap to move or interact. Hold a square to observe it. Tap your own sign for inve
 
 Walk onto a loose item to pick it up. Tap the chest or closet to take something or put it back. Carry the rope down a hole to keep it with you, or secure it above if you want to climb back. Sense gives you clues about nearby passages.
 
+A large item slips from your hand when you swim. You can take a floating item from the bank. For something that sank, swim onto its square and choose “dive for” from the star.
+
 <details>
 <summary>Finding level two</summary>
 
