@@ -2,7 +2,7 @@ import { TEXT } from '../src/text.js';
 import { directionFrom } from '../src/grid.js';
 import { CONFIG } from '../src/config.js';
 import { chance } from '../src/rng.js';
-import { goods, isGlassContainer, newItem } from './resources-catalog.js';
+import { goods, isGlassContainer, isGlassGear, newItem } from './resources-catalog.js';
 import {
   actionItemKey,
   ageCarriedBags,
@@ -36,7 +36,7 @@ import { canWork, cicadaSong, countDanceStep, infect } from './resources-conditi
 import { visibleHostile } from './perception.js';
 import { gearUnderWater, setGearImmersion, usableMatches, waterPosition } from './resources-water.js';
 import { fixtureBlocks } from './map.js';
-import { usesOldClimbingRules, usesPreFormat6Rules, usesPreFormat8Rules, usesPreFormat10Rules, usesPreFormat11Rules, usesPreFormat14Rules, usesPreFormat16Rules } from './save-legacy.js';
+import { usesOldClimbingRules, usesPreFormat6Rules, usesPreFormat8Rules, usesPreFormat10Rules, usesPreFormat11Rules, usesPreFormat14Rules, usesPreFormat16Rules, usesPreFormat20Rules } from './save-legacy.js';
 import { bodies, distance, occupies } from './life-space.js';
 import { douseLantern, receiveLordDose, touches } from './life-domain.js';
 
@@ -963,6 +963,7 @@ function toolActions(g, it) {
     const targets = g.items.filter(w => {
       if (!(w.wear > 0) || (w.element && w.wear >= 3)) return false;
       if (w.name === 'matches' && w.wear >= 3 && !usesPreFormat11Rules(g)) return false;
+      if (!usesPreFormat20Rules(g) && w.wear >= 3 && isGlassGear(w)) return false;
       if (it.name === 'whetstone') return w.blade && w.wear < 3;
       if (it.name === 'sewing kit')
         return ['clothing', 'book', 'pack'].includes(w.kind) || (!formerMenu && isSoftHolder(w));
@@ -1524,6 +1525,11 @@ export function observedDetails(g, p, entity, feature) {
 export function splashVessel(g, vessel, end) {
   if (!g.items.includes(vessel) || !vessel.doses?.length) return false;
   removeItem(g, vessel);
+  spillVesselContents(g, vessel, end);
+  return true;
+}
+
+export function spillVesselContents(g, vessel, end) {
   const depth = end.depth ?? g.depth;
   const roomId = end.room ?? g.room;
   const room = g.dungeon.levels[depth].rooms[roomId];
@@ -1570,7 +1576,6 @@ export function splashVessel(g, vessel, end) {
   }
   if (!hit.size && !(sameRoom && same(g, end))) poolAt(room, end, doses);
   if (stone) layDown(room, stone, end.x, end.y);
-  return true;
 }
 export function giveCreatureDose(g, creature, dose) {
   doseAnimal(creature, dose);

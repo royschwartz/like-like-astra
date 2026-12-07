@@ -2,6 +2,7 @@ import { chamberLedge } from './chamber.js';
 import { fixtureBlocks, landingDescription, lighting } from './map.js';
 import { bodies, occupies } from './life-space.js';
 import { carrySize, collectGround, hand, loose, pickupSlot, releaseOnStroke, removeItem, wearingProtection, wearWorn } from './resources-carry.js';
+import { carriedFragiles, impactGear } from './resources-falls.js';
 import { chance } from '../src/rng.js';
 import { directionFrom } from '../src/grid.js';
 import { CONFIG } from '../src/config.js';
@@ -208,19 +209,24 @@ function landingSurface(g, place = g) {
   return 'ordinary';
 }
 
-function land(g) {
+function land(g, carried) {
+  // A liquid released on impact can change the water or the body. The fall
+  // itself lands in the ground and protection that were there on arrival.
+  const ground = environmentAt(roomOf(g), g.x, g.y);
+  const openEarth = status(g, 'open earth');
+  const light = status(g, 'light');
+  impactGear(g, carried);
   wearWorn(g, CONFIG.wears.landing, ['legs', 'feet']);
-  if (status(g, 'open earth')) {
+  if (openEarth) {
     delete g.effects['open earth'];
     return;
   }
-  if (status(g, 'light')) return;
-  const ground = environmentAt(roomOf(g), g.x, g.y);
+  if (light) return;
   if (ground.fire && !status(g, 'fireproof')) {
     g.hp--;
     g.logLine('the fire burns you');
   }
-  const surface = landingSurface(g);
+  const surface = ground.water >= 2 ? 'deep water' : landingSurface(g);
   if (surface === 'deep water') {
     affect(g, 'wet', 60);
     g.logLine('you land in deep water');
@@ -254,8 +260,9 @@ function jumpDown(g, hole) {
         g.logLine('the landing is occupied');
         return;
       }
+      const carried = carriedFragiles(g);
       enter(g, landing);
-      land(g);
+      land(g, carried);
     },
   };
 }
@@ -504,6 +511,7 @@ export function travelActions(g, target) {
               if (other) delete other.way;
               g.logLine('the slope gives way');
             }
+            const carried = parted || slide ? carriedFragiles(g) : null;
             // A rope parting on the ascent drops you back to its foot.
             if ((!parted && !slide) || below) {
               if (!clear) {
@@ -529,7 +537,7 @@ export function travelActions(g, target) {
                 loose(g, attachedHook);
               }
             }
-            if (parted || slide) land(g);
+            if (carried) land(g, carried);
           },
         };
       });
