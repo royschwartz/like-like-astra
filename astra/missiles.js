@@ -7,7 +7,8 @@ import { isGlassContainer, newItem } from './resources-catalog.js';
 import { usesPreFormat8Rules } from './save-legacy.js';
 import { roomOf } from './travel.js';
 import { fixtureBlocks } from './map.js';
-import { balks, splashVessel, spillWater, giveCreatureDose } from './resources.js';
+import { breakGlass, scatterGlassContents } from './resources-falls.js';
+import { balks, spillWater, giveCreatureDose } from './resources.js';
 
 export function aimActions(g, item) {
   if (!g.items.includes(item) || item.slot === 'worn') return [];
@@ -105,7 +106,7 @@ export function release(g, to, events = []) {
       projectile.coat = { ...missile.coat, uses: 1 };
       if (--missile.coat.uses === 0) delete missile.coat;
     }
-  } else if (!glass) removeItem(g, missile);
+  } else removeItem(g, missile);
   const initialWear = projectile.wear ?? 0;
   const room = roomOf(g);
   const onSquare = room.features.filter((f) => f.x === end.x && f.y === end.y);
@@ -117,14 +118,7 @@ export function release(g, to, events = []) {
     end.x === to.x &&
     end.y === to.y &&
     !onSquare.some((f) => ['bridge', 'chest', 'closet'].includes(f.kind));
-  if (glass) {
-    if (missile.doses?.length) {
-      splashVessel(g, missile, down ? hole.to : end);
-      delete missile.stone;
-    } else removeItem(g, missile);
-    if (missile.name !== 'jar of honey') missile.doses = [];
-    missile.wear = 3;
-  }
+  if (glass) breakGlass(g, missile, down ? hole.to : end);
   if (!shot && missile.name === 'pot' && missile.water) spillWater(g, missile, body);
   const onTarget = body && (!shot || chance(g.rng, weapon.name.endsWith('bow') ? 0.75 : 0.7));
   if (onTarget) {
@@ -161,14 +155,7 @@ export function release(g, to, events = []) {
   const landing = down ? hole.to : end;
   const landingRoom = down ? g.dungeon.levels[landing.depth].rooms[landing.room] : room;
   const position = layDown(landingRoom, projectile, landing.x, landing.y);
-  if (glass) {
-    const contents = (projectile.contents ?? []).map((e) => e.item);
-    contents.push(...[projectile.specimen, projectile.stone].filter(Boolean));
-    for (const stored of contents) layDown(landingRoom, stored, position.x, position.y);
-    delete projectile.contents;
-    delete projectile.specimen;
-    delete projectile.stone;
-  }
+  if (glass) scatterGlassContents(landingRoom, projectile, position);
   if (down) {
     g.logLine(TEXT.log.throwsDown(name));
   } else {

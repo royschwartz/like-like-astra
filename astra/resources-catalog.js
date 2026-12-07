@@ -346,6 +346,10 @@ export function isGlassContainer(item) {
   return ['jar', 'jar of honey', 'vial', 'flask', 'wine bottle'].includes(item.name);
 }
 
+export function isGlassGear(item) {
+  return isGlassContainer(item) || ['lantern', 'safety lamp', 'alcohol'].includes(item.name);
+}
+
 // These three were recorded as small before choice format 9.
 export const wasPocketSupply = (it) => it.name === 'pot' || it.name === 'canister' || it.name === 'bread';
 

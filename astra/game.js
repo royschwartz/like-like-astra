@@ -14,7 +14,7 @@ import { guideTradePage, lordPageLines, treeAtPassage, rootTollPage } from './li
 import { animalName } from './life-watch.js';
 import { creatureTarget } from './life-space.js';
 import { sensedRoom, worthSensing, visibleCreatures, visibleHostile, observeSquare } from './perception.js';
-import { collectGround, releaseOnStroke, wearingProtection } from './resources-carry.js';
+import { collectGround, releaseOnStroke, thornExposure, wearingProtection } from './resources-carry.js';
 import { affect } from './resources-body.js';
 import { sides } from './world-environment.js';
 import { setGearImmersion } from './resources-water.js';
@@ -51,7 +51,7 @@ import {
   observedDetails,
   climbingCondition,
 } from './resources.js';
-import { usesOldClimbingRules, usesOldCreatureChoices, usesPreFormat11Rules } from './save-legacy.js';
+import { usesOldClimbingRules, usesOldCreatureChoices, usesPreFormat11Rules, usesPreFormat20Rules } from './save-legacy.js';
 import {
   near,
   at,
@@ -205,10 +205,11 @@ function wakingPlace(g) {
 
 const wearsLifeVest = g => wearingProtection(g, it => it.name === 'life vest');
 
-function hazards(g, effort, diving = false) {
+function hazards(g, effort, { diving, thornPassage }, firstTurn) {
   if (!g.depth) return;
+  const oldThorns = usesPreFormat20Rules(g);
   const room = roomOf(g),
-    h = environmentAt(room, g.x, g.y);
+    h = environmentAt(room, g.x, g.y, !oldThorns);
   const bridge = room.features.some((f) => f.kind === 'bridge' && at(f, g));
   // Water can drain or change around a player who stayed still.
   const swimming = !bridge && h.water >= 2 && !status(g, 'solid water');
@@ -238,9 +239,16 @@ function hazards(g, effort, diving = false) {
       g.logLine('you cannot breathe', 'bad');
     }
   } else g.breathless = false;
-  if ((effort === 'move' || effort === 'hardStep') && !bridge && h.thorns && chance(g.rng, h.thorns)) {
+  if (effort !== 'move' && effort !== 'hardStep') return;
+  if (!oldThorns && !firstTurn) return; // A slow step only brushes the thorns once.
+  const chanceOfScratch = thornPassage ? 0.5 : bridge ? 0 : h.thorns;
+  if (!chanceOfScratch) return;
+  const catches = chance(g.rng, chanceOfScratch);
+  const inThicket = thornPassage || h.terrain === 'thorns' || h.terrain === 'brambles';
+  const place = oldThorns ? 'scratch' : thornExposure(g, inThicket);
+  if (place && catches) {
     g.hp--;
-    wound(g, 'scratch', 1);
+    wound(g, oldThorns ? place : 'scratched ' + place, 1);
     g.logLine('the thorns cut you', 'bad');
   }
 }
@@ -268,7 +276,7 @@ function spend(g, result, events) {
     job.progress?.();
     if (g.depth > 0) stepEnvironment(g.dungeon.levels[g.depth], g.dungeon);
     tickLife(g, events);
-    hazards(g, effort, job.diving);
+    hazards(g, effort, job, i === 0);
     tickFuse(g);
     reportBreath(g, energy);
     g.mood = Math.max(0, g.mood - 0.002);
@@ -737,11 +745,13 @@ function cross(g, edge, dir, events) {
     affect(g, 'wet', 60);
     if (!status(g, 'holding breath')) g.energy = Math.max(0, g.energy - 1);
   }
-  if (passage.kind === 'thorns' && chance(g.rng, 0.25)) {
+  const thornPassage = passage.kind === 'thorns' && !usesPreFormat20Rules(g);
+  if (passage.kind === 'thorns' && !thornPassage && chance(g.rng, 0.25)) {
     wound(g, 'scratch', 1);
     g.hp--;
   }
-  spend(g, { turns: Math.max(stepTime(g), submerged ? 2 : 1), effort: submerged ? 'hardStep' : 'move', floodedPassage }, events);
+  spend(g, { turns: Math.max(stepTime(g), submerged || thornPassage ? 2 : 1),
+    effort: submerged ? 'hardStep' : 'move', floodedPassage, thornPassage }, events);
 }
 function move(g, target, events, explicit = false) {
   const room = roomOf(g);
@@ -811,10 +821,12 @@ function footfall(g, target) {
   releaseOnStroke(g, room);
   collectGround(g);
   tread(g);
-  const wading = g.depth > 0 && environmentAt(room, target.x, target.y).water >= 2 &&
-    !room.features.some((p) => p.kind === 'bridge' && at(p, target)) &&
+  const bridge = room.features.some(p => p.kind === 'bridge' && at(p, target));
+  const ground = room.tiles[target.y * 7 + target.x];
+  const thicket = !bridge && !usesPreFormat20Rules(g) && (ground === 'thorns' || ground === 'brambles');
+  const wading = !bridge && g.depth > 0 && environmentAt(room, target.x, target.y).water >= 2 &&
     !status(g, 'solid water') && !wearsLifeVest(g);
-  return { turns: Math.max(wading ? 2 : 1, stepTime(g)), effort: wading ? 'hardStep' : 'move' };
+  return { turns: Math.max(wading || thicket ? 2 : 1, stepTime(g)), effort: wading ? 'hardStep' : 'move' };
 }
 function shortcuts(g) {
   return abilityRow(localActions(g), g.row);
