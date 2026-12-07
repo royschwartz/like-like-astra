@@ -21,6 +21,7 @@ import {
   layDown,
   removeItem,
   reportHolderCondition,
+  brokenWord,
   resettle,
   storeCarried,
   takeItem,
@@ -55,6 +56,7 @@ export {
   outgoingDamage,
 } from './resources-body.js';
 export { applyDose };
+export { brokenWord };
 export { filtersAir } from './resources-conditions.js';
 export { danceStep, mustDance } from './resources-conditions.js';
 const action = (label, run, at) => ({ label, run, at });
@@ -1360,9 +1362,6 @@ export function climbingCondition(it) {
   return wear >= 3 ? 'broken' : TEXT.inCondition(wearWords[wear]);
 }
 
-export function brokenWord(it) {
-  return it.wear >= 3 ? (['pack', 'clothing', 'bag', 'book'].includes(it.kind) || it.name === 'matches' ? 'ruined' : 'broken') : '';
-}
 function fuelWord(left, total) {
   if (left <= 0) return TEXT.burn.out;
   if (left <= Math.round(total * CONFIG.torch.low)) return TEXT.burn.low;
