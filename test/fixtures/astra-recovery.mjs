@@ -196,15 +196,14 @@ const forageJourney = [
 ];
 
 // Earlier editions keep both their recorded inputs and the rules that accepted them.
-export function replayRecovery(format = 18) {
-  if (format >= 18) return playForageJourney();
+export function replayRecovery(format = 19) {
+  if (format >= 19) return playForageJourney(newGame({ seed: 7 }));
   const rules = {};
   const g = withLegacyRules(rules, format, () => newGame({ seed: 7 }, rules));
-  return withLegacyRules(g, format, () => playRecovery(g, format));
+  return withLegacyRules(g, format, () => format === 18 ? playForageJourney(g) : playRecovery(g, format));
 }
 
-function playForageJourney() {
-  const g = newGame({ seed: 7 });
+function playForageJourney(g) {
   const seen = new Set(), depths = new Set(), deaths = [], crowns = [], fishing = [];
   let inputs = 0, restart, rope;
   for (const token of expandJourney(forageJourney)) {
@@ -337,5 +336,5 @@ function playRecovery(g, format) {
 }
 
 if (process.argv.includes('--replay')) {
-  for (const format of [10, 11, 12, 13, 14, 15, 16, 17, 18]) console.log({ format, ...replayRecovery(format) });
+  for (const format of [10, 11, 12, 13, 14, 15, 16, 17, 18, 19]) console.log({ format, ...replayRecovery(format) });
 }
