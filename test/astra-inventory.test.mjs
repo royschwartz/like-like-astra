@@ -975,7 +975,7 @@ test('matching pocket jars and nearby pools each have a distinct fill action', (
   act(g, { type: 'menu', id: 'act' });
   const choices = event(g).options.filter(o => o.pool);
   assert.equal(new Set(choices.map(o => o.label)).size, 4);
-  choose(g, 'fill jar · in pocket 2 · east');
+  choose(g, 'fill jar · in pocket, 2 of 2 · east');
   assert.deepEqual(jars.map(v => v.doses.map(d => d.color)), [[], ['red']]);
   assert.ok(room(g).features.includes(west));
   assert.ok(!room(g).features.includes(east));

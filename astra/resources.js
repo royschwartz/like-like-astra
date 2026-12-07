@@ -27,7 +27,7 @@ import { readingRefusal, readingActions, spellActions } from './resources-magic.
 import { canWork, cicadaSong, countDanceStep, infect } from './resources-conditions.js';
 import { visibleHostile } from './perception.js';
 import { fixtureBlocks } from './map.js';
-import { usesOldClimbingRules, usesOldGroundChoices } from './save-legacy.js';
+import { usesOldClimbingRules, usesPreFormat6Rules } from './save-legacy.js';
 import { bodies, distance, occupies } from './life-space.js';
 import { douseLantern, receiveLordDose, touches } from './life-domain.js';
 
@@ -486,12 +486,13 @@ function poolFillActions(g, room, pool, target) {
   return vessels.map(v => {
     const label = 'fill ' + v.name;
     const parts = [];
-    if (!usesOldGroundChoices(g)) {
+    if (!usesPreFormat6Rules(g)) {
       const sameName = vessels.filter(other => other.name === v.name);
       if (sameName.length > 1) {
         const place = describe(v);
         const peers = sameName.filter(other => describe(other) === place);
-        parts.push([place, peers.length > 1 && String(peers.indexOf(v) + 1)].filter(Boolean).join(' '));
+        const number = peers.length > 1 ? (peers.indexOf(v) + 1) + ' of ' + peers.length : '';
+        parts.push([place, number].filter(Boolean).join(', '));
       }
       if (otherPool) parts.push(directionFrom(g, pool));
     }
@@ -677,7 +678,7 @@ export function resourceActions(
       );
   }
   if (!target) a.push(...spellActions(g, aimSpells));
-  if (!usesOldGroundChoices(g)) nameLooseChoices(g, a, target);
+  if (!usesPreFormat6Rules(g)) nameLooseChoices(g, a, target);
   return a;
 }
 function takeFitting(g, vessel, field) {
