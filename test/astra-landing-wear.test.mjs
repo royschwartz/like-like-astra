@@ -133,26 +133,43 @@ test('ruined pants remain worn: retained pockets and spilled gear keep their exa
   assert.ok(!roomOf(g).features.some(f => f.item === jar));
 });
 
-test('safe climbs and fully cushioned falls leave clothing untouched; soft ordinary ground can still wear it', () => {
+test('a safe rope descent spends no clothing wear roll', () => {
   const climb = atBedroomHole(27, { rope: true });
   choose(climb, 'climb down');
   assert.equal(climb.depth, 1);
   assert.equal(item(climb, 'pants').wear, 0);
   assert.equal(climb.wearRng, undefined);
+  assert.deepEqual(climb.injuries, []);
+});
 
-  for (const cushion of ['deep water', 'light', 'open earth', 'straw']) {
-    const g = atBedroomHole(27);
-    if (cushion === 'deep water' || cushion === 'straw') {
-      const landing = g.dungeon.levels[1].rooms[4];
-      landing.tiles[4 * 7 + 3] = cushion;
-    } else g.effects[cushion] = { left: 40, power: 1 };
-    choose(g, 'jump down');
-    assert.equal(g.depth, 1);
-    assert.equal(item(g, 'pants').wear, cushion === 'straw' ? 1 : 0, cushion);
-    assert.equal(!!g.wearRng, cushion === 'straw', cushion);
-    if (cushion === 'deep water') {
-      assert.ok(g.log.some(l => l.text === 'you land in deep water'));
-      assert.deepEqual(g.injuries, []);
+test('a jump wears clothing before water or magic protects the body; accepted V50 jumps retain their old outcome', () => {
+  // Without protection this seed both wears the pants and sprains the ankle.
+  for (const format of [18, 19]) {
+    for (const surface of ['ordinary', 'straw', 'deep water', 'light', 'open earth']) {
+      const g = atBedroomHole(3);
+      const pants = item(g, 'pants');
+      if (surface === 'deep water' || surface === 'straw') {
+        g.dungeon.levels[1].rooms[4].tiles[4 * 7 + 3] = surface;
+      } else if (surface === 'light' || surface === 'open earth') {
+        g.effects[surface] = { left: 40, power: 1 };
+      }
+      const action = journalInput(g, choice(g, 'jump down'), view(g).event);
+      assert.ok(replayInput(g, action, format));
+      assert.equal(g.depth, 1);
+      assert.equal(item(g, 'pants'), pants);
+      assert.equal(pants.wear, format === 19 ? 1 : 0, surface);
+      assert.equal(!!g.wearRng, format === 19, surface);
+      if (surface === 'ordinary') assert.equal(g.injuries[0]?.name, 'sprained ankle');
+      if (surface === 'deep water' || surface === 'light' || surface === 'open earth') {
+        assert.deepEqual(g.injuries, [], surface);
+        assert.equal(g.hp, g.maxHp, surface);
+      }
+      if (surface === 'deep water') {
+        assert.ok(g.effects.wet);
+        assert.ok(g.log.some(l => l.text === 'you land in deep water'));
+      }
+      if (surface === 'open earth') assert.equal(g.effects['open earth'], undefined);
+      if (surface === 'light') assert.ok(g.effects.light);
     }
   }
 });

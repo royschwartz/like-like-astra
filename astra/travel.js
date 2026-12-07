@@ -209,6 +209,7 @@ function landingSurface(g, place = g) {
 }
 
 function land(g) {
+  wearWorn(g, CONFIG.wears.landing, ['legs', 'feet']);
   if (status(g, 'open earth')) {
     delete g.effects['open earth'];
     return;
@@ -225,7 +226,6 @@ function land(g) {
     g.logLine('you land in deep water');
     return;
   }
-  wearWorn(g, CONFIG.wears.landing, ['legs', 'feet']);
   if (ground.terrain === 'shards' && !wearingProtection(g, it => it.place === 'feet')) {
     wound(g, 'bleeding feet', 1);
     g.logLine('the shards cut your feet');
