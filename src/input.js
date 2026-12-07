@@ -58,9 +58,14 @@ export function bindInput(root, dispatch, timing = {}, size = CONFIG.roomSize, t
     // When tab focus is on a choice, arrow navigation must move that focus with
     // the visible cursor so the next native Enter/Space activates the same choice.
     if (action.type === 'move' && e.target.closest?.('button')) {
-      root.querySelector('#event:not([hidden]) :is(#event-links, #event-items, .part-links) .cursor, #controls[data-menu] .opt.cursor')?.focus({ preventScroll: true });
+      root.querySelector('#event:not([hidden]) :is(#event-links, #event-items, .part-links) .cursor, #controls[data-menu] .opt.cursor')?.focus({ preventScroll: !scrollChoice(e.target) });
     }
   }
+
+  // Long lists of supplies can run past the bottom of a phone. A native
+  // click fires on release and the browser cancels it when the gesture scrolls.
+  const scrollChoice = el => doc.documentElement?.dataset.fork === 'astra' &&
+    el?.closest?.('#event[data-id^="astra-"] button[data-choose]');
 
   function onPointerDown(e) {
     if (e.button != null && e.button !== 0) return;
@@ -77,6 +82,7 @@ export function bindInput(root, dispatch, timing = {}, size = CONFIG.roomSize, t
       }
     }
     const el = target?.closest?.('.btn, .link, [data-cell], [data-pick], [data-item], [data-memory]') ?? null;
+    if (scrollChoice(el)) return;
     const cell = el && root.contains(el) ? cellOf(el, size) : null;
     if (cell) {
       e.preventDefault(); // no focus, no emulated mouse events, no selecting
@@ -223,8 +229,8 @@ export function bindInput(root, dispatch, timing = {}, size = CONFIG.roomSize, t
   // Keyboard activation and assistive technologies dispatch click without pointerdown.
   // Pointer actions already run on press, so their later click must not run twice.
   root.addEventListener('click', (e) => {
-    if (e.detail !== 0) return;
     const el = e.target.closest?.('button');
+    if (e.detail !== 0 && !scrollChoice(el)) return;
     if (!el || !root.contains(el) || el.disabled) return;
     const action = elementAction(el);
     if (action) dispatch(action);

@@ -1,0 +1,965 @@
+import { chance } from '../src/rng.js';
+import { newItem } from './resources-catalog.js';
+import {
+  carryActions,
+  canWear,
+  hand,
+  here,
+  loose,
+  removeItem,
+  takeItem,
+  wornOrTake,
+  weaponInHand,
+} from './resources-carry.js';
+import { affect, eat, stateOfMind, status, tickPhysiology } from './resources-body.js';
+import { addDose, applyDose, doseAnimal, materials, squeezeable } from './resources-matter.js';
+import { readingActions, spellActions } from './resources-magic.js';
+import { canWork, infect } from './resources-conditions.js';
+import { bodies, distance, occupies } from './life-space.js';
+
+export { populateResources } from './resources-deal.js';
+export { takeItem, weaponInHand };
+export {
+  initBody,
+  attributes,
+  revivalCost,
+  stepTime,
+  wound,
+  status,
+  playerLight,
+  incomingDamage,
+  outgoingDamage,
+} from './resources-body.js';
+export { applyDose };
+const action = (label, run, at) => ({ label, run, at });
+const duration = (turns, effort, complete) => ({ turns, effort, complete });
+const same = (p, q) => p.x === q.x && p.y === q.y;
+function finishUse(g, it) {
+  if (it.uses != null && --it.uses <= 0) removeItem(g, it);
+}
+function getItemActions(g, at, it, remove) {
+  const collect = (worn) => {
+    if (!wornOrTake(g, it, worn)) {
+      g.logLine?.('hands full');
+      return 0;
+    }
+    remove();
+    return 1;
+  };
+  const choices = [action('take ' + it.name, () => collect(false), at)];
+  if (canWear(g, it)) choices.push(action('wear ' + it.name, () => collect(true), at));
+  return choices;
+}
+function materialAt(g, s) {
+  const m = { ...materials[s.name], meals: s.meals, weight: s.weight };
+  if (!takeItem(g, m)) {
+    g.logLine?.('hands full');
+    return 0;
+  }
+  s.count--;
+  return duration(1, s.kind === 'small' ? 'work' : 'move');
+}
+function machineActions(g, f) {
+  const a = [],
+    b = f.battery;
+  if (b)
+    a.push(
+      action(
+        'take battery · ' + b.charges + '/8',
+        () => {
+          if (!takeItem(g, b)) {
+            g.logLine?.('hands full');
+            return 0;
+          }
+          f.battery = null;
+          f.charges = 0;
+          return 1;
+        },
+        f,
+      ),
+    );
+  else
+    for (const it of g.items.filter((i) => i.kind === 'battery'))
+      a.push(
+        action(
+          'insert battery · ' + it.charges + '/8',
+          () => {
+            removeItem(g, it);
+            f.battery = it;
+            f.charges = it.charges;
+            return 1;
+          },
+          f,
+        ),
+      );
+  if (!b) return a;
+  if (
+    f.kind === 'healingMachine' &&
+    b.charges >= 3 &&
+    (g.hp < g.maxHp || g.injuries.some((i) => i.grade < 4) || g.bleeding)
+  ) {
+    const choices = g.injuries.filter((i) => i.grade < 4);
+    if (!choices.length) choices.push(null);
+    for (const w of choices)
+      a.push(
+        action(
+          'treat' + (w ? ' ' + w.name : '') + ' · 3 charges',
+          () => {
+            b.charges -= 3;
+            f.charges = b.charges;
+            return duration(50, 'tend', () => {
+              g.hp = g.maxHp;
+              g.bleeding = 0;
+              g.blood = Math.max(0, g.blood - 1);
+              if (w) g.injuries = g.injuries.filter((x) => x !== w);
+            });
+          },
+          f,
+        ),
+      );
+  }
+  if (f.kind === 'squeezer' && canWork(g))
+    for (const it of g.items.filter((i) => i.slot !== 'worn' && i.kind !== 'pack' && i !== b)) {
+      for (const gas of [false, true]) {
+        const cost = gas ? 3 : 1;
+        if (b.charges < cost) continue;
+        const vessels = g.items.filter(
+          (v) =>
+            v.kind === 'vessel' && !v.specimen && v.gas === gas && v.doses.length < v.capacity && v !== it,
+        );
+        for (const v of [...vessels, null])
+          a.push(
+            action(
+              ['squeeze ' + it.name, gas ? 'gas' : 'liquid', v?.name ?? 'floor'].join(' · '),
+              () => {
+                b.charges -= cost;
+                f.charges = b.charges;
+                return duration(Math.ceil((gas ? 15 : 5) * (g.mood >= 0.25 ? 1.5 : 1)), 'tend', () => {
+                  if (!squeezeable(it)) {
+                    g.logLine?.('empty');
+                    return;
+                  }
+                  let weight = it.weight ?? 1;
+                  if (it.kind !== 'small' && it.keeps && it.age >= it.keeps)
+                    weight = weight === 1 ? 0 : weight === 3 ? 1 : 3;
+                  removeItem(g, it);
+                  loose(g, newItem('pulp'), f.x, f.y);
+                  if (weight === 0) return;
+                  const d = { source: it.name, color: gas ? (it.vapour ?? it.color) : it.color, weight };
+                  if (v) addDose(v, d);
+                  else if (gas) here(g).essenceGas = { ...d, left: 50 };
+                  else
+                    here(g).features.push({
+                      kind: 'pool',
+                      name: d.color + ' essence',
+                      dose: d,
+                      x: f.x,
+                      y: f.y,
+                    });
+                });
+              },
+              f,
+            ),
+          );
+      }
+    }
+  return a;
+}
+function containerActions(g, f) {
+  const out = [];
+  for (const it of f.items)
+    out.push(...getItemActions(g, f, it, () => f.items.splice(f.items.indexOf(it), 1)));
+  if (f.items.length < 8)
+    for (const it of g.items.filter((i) => i.slot !== 'worn'))
+      out.push(
+        action(
+          'put in ' + it.name,
+          () => {
+            removeItem(g, it);
+            f.items.push(it);
+            return 1;
+          },
+          f,
+        ),
+      );
+  return out;
+}
+function bedActions(g, f) {
+  if (
+    g.awake < 300 ||
+    g.illnesses.dance ||
+    ['enraged', 'crisis'].includes(stateOfMind(g)) ||
+    bodies(g, g.depth, g.room).some((e) => e.hostile && e.state !== 'asleep')
+  )
+    return [];
+  return [
+    action(
+      'sleep',
+      () =>
+        duration(g.residue[1] >= 8 ? 150 : 100, 'sleep', () => {
+          g.bed = { depth: g.depth, room: g.room, x: g.x, y: g.y };
+          g.awake = 0;
+          g.mood = 0;
+          g.blood = Math.max(0, g.blood - 1);
+          if (f.fleas && !g.items.some((i) => i.name === 'tedorixe')) infect(g, 'fleas');
+          if (g.illnesses.fleas) f.fleas = true;
+          g.hp = g.illnesses.fleas ? Math.min(g.maxHp, g.hp + Math.ceil((g.maxHp - g.hp) / 2)) : g.maxHp;
+          g.energy = g.illnesses.fleas ? Math.min(8, g.energy + 4) : 8;
+          if (g.nightmares > 0) g.nightmares--;
+          if (bodies(g, g.depth, g.room).some((e) => e.friend))
+            g.residue[1] = Math.max(g.residueFloor[1], g.residue[1] - 2);
+          if (status(g, 'dream of health')) {
+            const dream = g.dreamOfHealth;
+            if (dream?.kind === 'injury') {
+              const w = g.injuries.find((w) => w.name === dream.name && w.grade < 4);
+              if (w) w.remaining /= 2;
+            }
+            if (dream?.kind === 'residue')
+              g.residue[dream.seat] = Math.max(g.residueFloor[dream.seat], g.residue[dream.seat] - 3);
+            if (dream?.kind === 'nightmares') g.nightmares = 0;
+            delete g.dreamOfHealth;
+            delete g.effects['dream of health'];
+          }
+          g.residue[2] = Math.max(g.residueFloor[2], g.residue[2] - 3);
+          g.logLine?.('awake');
+        }),
+      f,
+    ),
+  ];
+}
+export function resourceActions(g, target) {
+  const r = here(g),
+    a = [];
+  for (const f of r.features) {
+    if (distance(g, f) > 1 || (target && !same(f, target))) continue;
+    if (f.kind === 'item')
+      a.push(...getItemActions(g, f, f.item, () => r.features.splice(r.features.indexOf(f), 1)));
+    if (f.items) a.push(...containerActions(g, f));
+    if (f.moths?.count) {
+      if (!f.moths.found)
+        a.push(
+          action(
+            'search closet',
+            () => {
+              f.moths.found = true;
+              g.logLine?.('poor moths');
+              return 1;
+            },
+            f,
+          ),
+        );
+      else
+        a.push(
+          action(
+            'gather poor moths',
+            () => {
+              if (!takeItem(g, { ...materials['poor moths'] })) return 0;
+              f.moths.count = 0;
+              return 1;
+            },
+            f,
+          ),
+        );
+      if (hand(g)?.name === 'torch' && hand(g).lit)
+        a.push(
+          action(
+            'hold torch by closet',
+            () =>
+              duration(Math.max(1, 10 - f.moths.nearFlame), 'wait', () => {
+                f.moths.count = 0;
+              }),
+            f,
+          ),
+        );
+    }
+    if (['refrigerator', 'healingMachine', 'squeezer'].includes(f.kind)) a.push(...machineActions(g, f));
+    if (f.kind === 'bed') {
+      a.push(...bedActions(g, f));
+      if (g.depth && f.fleas && !f.searched)
+        a.push(
+          action(
+            'search bed',
+            () => {
+              f.searched = true;
+              g.logLine?.('fleas');
+              return 1;
+            },
+            f,
+          ),
+        );
+      if (f.fleas && f.searched && g.items.some((i) => i.name === 'tedorixe'))
+        a.push(
+          action(
+            'clear fleas',
+            () => {
+              f.fleas = false;
+              return 1;
+            },
+            f,
+          ),
+        );
+    }
+    if (f.kind === 'pool' && f.dose)
+      for (const v of g.items.filter(
+        (i) => i.kind === 'vessel' && !i.specimen && !i.gas && i.doses.length < i.capacity,
+      ))
+        a.push(
+          action(
+            'fill ' + v.name,
+            () => {
+              addDose(v, f.dose);
+              r.features.splice(r.features.indexOf(f), 1);
+              return 1;
+            },
+            f,
+          ),
+        );
+    if (f.kind === 'pool' && f.dose)
+      a.push(
+        action(
+          'drink ' + f.name,
+          () => {
+            applyDose(g, f.dose);
+            r.features.splice(r.features.indexOf(f), 1);
+            return 1;
+          },
+          f,
+        ),
+      );
+  }
+  for (const s of r.stocks ?? []) {
+    if (s.underChest && r.features.some((f) => f.kind === 'chest' && same(f, s))) continue;
+    if (distance(g, s) > 1 || (target && !same(s, target)) || s.count <= 0) continue;
+    if (s.name === 'fish' && s.found && g.items.some((i) => i.name === 'fishing line') && s.count > 0) {
+      a.push(
+        action(
+          'fish',
+          () =>
+            duration(10, 'tend', () => {
+              if (chance(g.bodyRng, 0.6)) materialAt(g, s);
+            }),
+          s,
+        ),
+      );
+      continue;
+    }
+    if (s.kind === 'small' && !s.found) {
+      if (same(g, s))
+        a.push(
+          action(
+            'inspect ' + r.tiles[g.y * 7 + g.x],
+            () => {
+              s.found = true;
+              g.logLine?.(s.name);
+              return 1;
+            },
+            s,
+          ),
+        );
+    } else if (s.name !== 'fish')
+      a.push(action((s.kind === 'small' ? 'gather ' : 'take ') + s.name, () => materialAt(g, s), s));
+  }
+  const terrain = r.tiles[g.y * 7 + g.x];
+  if ((!target || same(target, g)) && terrain.includes('water')) {
+    for (const pot of g.items.filter((i) => i.name === 'pot' && !i.water && !i.doses.length))
+      a.push(
+        action(
+          'fill pot',
+          () => {
+            pot.water = true;
+            return 1;
+          },
+          g,
+        ),
+      );
+    for (const w of g.injuries.filter((w) => !w.washed && w.grade < 4))
+      a.push(
+        action(
+          'wash ' + w.name,
+          () =>
+            duration(5, 'tend', () => {
+              if (terrain.includes('foul') || terrain.includes('black')) {
+                w.festering = true;
+                infect(g, 'wound-fever');
+              } else {
+                w.washed = true;
+                w.festering = false;
+                if (g.illnesses['wound-fever']) g.illnesses['wound-fever'].washed = 1;
+              }
+            }),
+          g,
+        ),
+      );
+    if (!g.effects.drinking)
+      a.push(
+        action(
+          'drink water',
+          () => {
+            affect(g, 'drinking', 50);
+            if (terrain.includes('foul') || terrain.includes('black')) {
+              infect(g, 'flux');
+              infect(g, 'surfeit', 0.3);
+            }
+            return 1;
+          },
+          g,
+        ),
+      );
+  }
+  if (!target) a.push(...spellActions(g));
+  return a;
+}
+function vesselActions(g, it) {
+  const a = [];
+  if (it.doses.length) {
+    const color = it.doses.map((d) => d.color).join(' + ');
+    if (it.gas)
+      a.push(
+        action('release ' + color, () => {
+          here(g).essenceGas = { ...it.doses.shift(), left: 50 };
+          return 1;
+        }),
+      );
+    else {
+      a.push(
+        action('drink ' + color, () => {
+          const mixture = new Set(it.doses.map((d) => d.color)).size > 1;
+          for (const d of it.doses.splice(0, mixture ? it.doses.length : 1))
+            applyDose(g, modifiedDose(d, it.stone), it.stone?.name);
+          return 1;
+        }),
+      );
+      for (const w of g.items.filter((i) => i.kind === 'weapon' && i.wear < 3))
+        a.push(
+          action('coat ' + w.name, () => {
+            w.coat = { ...it.doses.shift(), uses: 3 };
+            return 1;
+          }),
+        );
+      for (const v of g.items.filter(
+        (i) => i !== it && i.kind === 'vessel' && !i.specimen && !i.gas && i.doses.length < i.capacity,
+      ))
+        a.push(
+          action('pour into ' + v.name, () => {
+            addDose(v, it.doses.shift());
+            return 1;
+          }),
+        );
+      for (const e of bodies(g, g.depth, g.room).filter((e) => distance(e, g) <= 1))
+        a.push(
+          action('pour on ' + e.name, () => {
+            doseAnimal(e, it.doses.shift());
+            return 1;
+          }),
+        );
+    }
+  }
+  if (it.stone)
+    a.push(
+      action('take ' + it.stone.name, () => {
+        if (!takeItem(g, it.stone)) return 0;
+        delete it.stone;
+        return 1;
+      }),
+    );
+  else
+    for (const s of g.items.filter((i) => i.kind === 'stone'))
+      a.push(
+        action('steep ' + s.name, () => {
+          removeItem(g, s);
+          it.stone = s;
+          return 1;
+        }),
+      );
+  return a;
+}
+function toolActions(g, it) {
+  const a = [];
+  if (['bandage', 'rag', 'tape'].includes(it.name)) {
+    for (const w of g.injuries.filter((i) => !i.tended && i.grade < 4)) {
+      const broken = w.name.includes('broken');
+      if (broken && !g.items.some((i) => ['staff', 'club', 'torch'].includes(i.name))) continue;
+      if (!broken && it.name === 'tape') continue;
+      const method = broken ? 'set' : 'bandage';
+      a.push(
+        action(method + ' ' + w.name, () =>
+          duration(5, 'tend', () => {
+            w.tended = broken ? 'set' : 'bandaged';
+            w.remaining /= 2;
+            g.bleeding = 0;
+            finishUse(g, it);
+          }),
+        ),
+      );
+    }
+  }
+  if (it.name === 'pills' && g.injuries.length)
+    a.push(
+      action('take pill', () => {
+        affect(g, 'painless', 200);
+        finishUse(g, it);
+        return 1;
+      }),
+    );
+  if (it.name === 'salt')
+    for (const m of g.items.filter((i) => i.kind === 'meat' && !i.salted))
+      a.push(
+        action('salt ' + m.name, () => {
+          m.salted = true;
+          m.keeps = (m.keeps ?? 150) * 4;
+          finishUse(g, it);
+          return 1;
+        }),
+      );
+  if (['whetstone', 'sewing kit', 'tape'].includes(it.name)) {
+    for (const w of g.items.filter((w) => w.wear > 0 && !(w.element && w.wear >= 3))) {
+      if (
+        (it.name === 'whetstone' && (!w.blade || w.wear >= 3)) ||
+        (it.name === 'sewing kit' && !['clothing', 'book', 'pack'].includes(w.kind)) ||
+        (it.name === 'tape' && (w.blade || w.kind === 'rope' || w.kind === 'book'))
+      )
+        continue;
+      a.push(
+        action('mend ' + w.name, () =>
+          duration(it.name === 'whetstone' ? 10 : it.name === 'sewing kit' ? 20 : 5, 'tend', () => {
+            w.wear--;
+            finishUse(g, it);
+          }),
+        ),
+      );
+    }
+  }
+  if (['snare', 'jaw trap'].includes(it.name))
+    a.push(
+      action('set ' + it.name, () =>
+        duration(it.name === 'snare' ? 3 : 5, 'tend', () => {
+          removeItem(g, it);
+          here(g).features.push({
+            kind: 'trap',
+            name: it.name,
+            x: g.x,
+            y: g.y,
+            hold: it.name === 'snare' ? 8 : 14,
+          });
+        }),
+      ),
+    );
+  return a;
+}
+export function inventoryActions(g, it) {
+  if (!g.items.includes(it)) return [];
+  const a = [];
+  if (it.meals > 0 && status(g, 'secret taste'))
+    a.push(
+      action('read the food', () => {
+        const line = observedDetails(g, g, null, { item: it });
+        return { report: { title: it.name, lines: [line] } };
+      }),
+    );
+  if (it.meals > 0 && g.belly < 1.999)
+    a.push(
+      action('eat ' + it.name, () => {
+        if (!eat(g, it)) return 0;
+        if (it.meals <= 0) removeItem(g, it);
+        return duration(1, 'eat');
+      }),
+    );
+  if (it.kind === 'book') a.push(...readingActions(g, it));
+  if (it.kind === 'vessel') a.push(...vesselActions(g, it));
+  if (it.kind === 'light' && it.fuel > 0) {
+    if (it.lit)
+      a.push(
+        action('put out ' + it.name, () => {
+          it.lit = false;
+          return 1;
+        }),
+      );
+    else if (
+      it.slot === 'hand' &&
+      (here(g).lights?.some((f) => distance(f, g) <= 2) ||
+        here(g).tiles[g.y * 7 + g.x] === 'fire' ||
+        g.items.some((i) => i.name === 'matches' && i.uses > 0))
+    )
+      a.push(
+        action('light ' + it.name, () => {
+          const match = g.items.find((i) => i.name === 'matches' && i.uses > 0);
+          if (match && !here(g).lights?.some((f) => distance(f, g) <= 2)) finishUse(g, match);
+          it.lit = true;
+          return 1;
+        }),
+      );
+  }
+  if (it.kind === 'rope' && it.yards >= 6 && g.items.some((i) => i.blade && i.wear < 3))
+    a.push(
+      action('cut rope', () => {
+        it.yards = 3;
+        const half = newItem('rope', { yards: 3, uses: it.uses });
+        if (!takeItem(g, half)) loose(g, half);
+        return 1;
+      }),
+    );
+  if (it.name === 'ditimo' && (g.illnesses.flux || g.injuries.some((w) => w.grade === 1)))
+    a.push(
+      action('chew ditimo', () => {
+        const i = g.injuries.findIndex((w) => w.grade === 1);
+        if (i >= 0) g.injuries.splice(i, 1);
+        delete g.illnesses.flux;
+        removeItem(g, it);
+        return 1;
+      }),
+    );
+  const remedy = { zinziana: 'ague', illioris: 'worms', tedorixe: 'fleas' };
+  if (g.illnesses[remedy[it.name]])
+    a.push(
+      action('use ' + it.name, () => {
+        delete g.illnesses[remedy[it.name]];
+        if (it.name === 'illioris') {
+          g.belly = Math.max(0, g.belly - 1);
+          g.residue[2] = Math.max(g.residueFloor[2], g.residue[2] - 3);
+        }
+        removeItem(g, it);
+        return 1;
+      }),
+    );
+  const room = here(g);
+  const flame = room.tiles.some(
+    (t, i) => t === 'fire' && distance(g, { x: i % 7, y: Math.floor(i / 7) }) <= 1,
+  );
+  const dryHerb = ['plant', 'fungus'].includes(it.kind);
+  if (dryHerb) {
+    if (!it.meals && !remedy[it.name] && it.name !== 'ditimo')
+      a.push(
+        action('chew ' + it.name, () => {
+          applyDose(g, { color: it.color, weight: it.weight });
+          if (it.vapour && it.vapour !== it.color) applyDose(g, { color: it.vapour, weight: it.weight });
+          removeItem(g, it);
+          return duration(1, 'eat');
+        }),
+      );
+    if (flame || hand(g)?.lit)
+      a.push(
+        action('burn ' + it.name, () => {
+          room.essenceGas = {
+            color: it.vapour ?? it.color,
+            weight: it.keeps && it.age >= 2 * it.keeps ? it.weight : it.weight >= 5 ? 3 : 1,
+            left: 30,
+          };
+          removeItem(g, it);
+          return 1;
+        }),
+      );
+    const pot = g.items.find((v) => v.name === 'pot' && v.water && v.doses.length < v.capacity);
+    if (flame && pot && canWork(g))
+      a.push(
+        action('boil ' + it.name, () =>
+          duration(20, 'tend', () => {
+            removeItem(g, it);
+            addDose(pot, { color: it.color, weight: it.weight >= 5 ? 3 : 1, source: it.name });
+            if (pot.doses.length === pot.capacity) pot.water = false;
+          }),
+        ),
+      );
+  }
+  if (it.kind === 'meat' && !it.cooked && flame)
+    a.push(
+      action('cook ' + it.name, () =>
+        duration(10, 'tend', () => {
+          it.cooked = true;
+          it.keeps = Math.max(300, it.keeps ?? 150);
+        }),
+      ),
+    );
+  if (it.name === 'jar of honey')
+    for (const meat of g.items.filter((v) => v.kind === 'meat' && v.keeps && it.meals >= 0.25))
+      a.push(
+        action('preserve ' + meat.name, () => {
+          meat.keeps = 0;
+          meat.preserved = true;
+          it.meals -= 0.25;
+          if (it.meals <= 0) removeItem(g, it);
+          return 1;
+        }),
+      );
+  if (it.name === 'jar' && !it.doses.length && !it.specimen) {
+    for (const m of g.items.filter((v) => v.kind === 'small' && !v.dead))
+      a.push(
+        action('put ' + m.name + ' in jar', () => {
+          removeItem(g, m);
+          it.specimen = m;
+          it.closedTurns = 0;
+          return 1;
+        }),
+      );
+  }
+  if (it.specimen)
+    a.push(
+      action('take ' + it.specimen.name, () => {
+        if (!takeItem(g, it.specimen)) return 0;
+        delete it.specimen;
+        return 1;
+      }),
+    );
+  if (it.name === 'jar' && !it.vented && g.items.some((v) => v.blade && v.wear < 3))
+    a.push(
+      action('pierce lid', () => {
+        it.vented = true;
+        return 1;
+      }),
+    );
+  if (it.name === 'flute' && g.illnesses.dance)
+    a.push(
+      action('play flute', () => {
+        delete g.illnesses.dance;
+        return 1;
+      }),
+    );
+  a.push(...toolActions(g, it), ...carryActions(g, it));
+  return a;
+}
+function age(g, item, carried = false) {
+  if (item.specimen) {
+    const m = item.specimen;
+    m.age = (m.age ?? 0) + 1;
+    item.closedTurns = (item.closedTurns ?? 0) + 1;
+    if (m.age >= m.keeps || (!item.vented && item.closedTurns >= 100)) m.dead = true;
+  }
+  if (item.kind === 'light' && item.lit) {
+    if (--item.fuel <= 0) {
+      item.lit = false;
+      item.fuel = 0;
+    }
+  }
+  if (item.keeps > 0 || item.kind === 'small') item.age = (item.age ?? 0) + 1;
+  if (item.kind === 'small' && item.age >= item.keeps) item.dead = true;
+  if (item.kind === 'meat' && item.keeps > 0 && item.age >= item.keeps * 4) {
+    Object.assign(item, {
+      name: 'bones',
+      kind: 'remains',
+      color: 'white',
+      size: 'small',
+      meals: 0,
+      keeps: 0,
+    });
+  }
+  if (item.kind === 'fungus' && item.keeps > 0 && item.age >= 2 * item.keeps) {
+    item.color = 'black';
+    item.weight = 1;
+  }
+  for (const stored of item.contents ?? []) if (stored.item) age(g, stored.item);
+  if (
+    carried &&
+    item.kind === 'small' &&
+    !item.dead &&
+    item.age % 50 === 0 &&
+    (item.slot === 'pocket' ||
+      (item.slot === 'pack' && g.items.some((i) => i.slot === 'worn' && i.name === 'satchel')))
+  ) {
+    removeItem(g, item);
+    here(g).stocks.push({ ...item, x: g.x, y: g.y, found: false, count: 1, capacity: 1, regrow: 0 });
+    g.logLine?.(item.name + ' · gone');
+  }
+}
+export function tickBody(g, effort) {
+  tickPhysiology(g, effort);
+  for (const scheduled of g.delayedDoses ?? []) if (scheduled.on === g.turn) applyDose(g, scheduled.dose);
+  if (g.delayedDoses) g.delayedDoses = g.delayedDoses.filter((s) => s.on > g.turn);
+  for (const i of [...g.items]) age(g, i, true);
+  const level = g.dungeon.levels[g.depth];
+  level.resourceTurns = (level.resourceTurns ?? 0) + 1;
+  for (const room of Object.values(level.rooms)) {
+    room.localTurn = (room.localTurn ?? 0) + 1;
+    for (const f of room.features) {
+      if (f.moths?.count) {
+        const lit = room === here(g) && distance(f, g) <= 1 && hand(g)?.name === 'torch' && hand(g).lit;
+        f.moths.nearFlame = lit ? f.moths.nearFlame + 1 : 0;
+        if (f.moths.nearFlame >= 10) f.moths.count = 0;
+      }
+      if (f.kind === 'item') {
+        age(g, f.item);
+        f.name = f.item.name;
+      }
+      if (f.stock && f.stock.count <= 0) f.depleted = true;
+      else if (f.depleted) delete f.depleted;
+      if (f.kind === 'refrigerator' && f.battery?.charges > 0) {
+        f.coldTurns = (f.coldTurns ?? 0) + 1;
+        if (f.coldTurns >= 250) {
+          f.battery.charges--;
+          f.charges = f.battery.charges;
+          f.coldTurns = 0;
+        }
+      } else for (const item of f.items ?? []) age(g, item);
+      if (f.kind === 'trap') {
+        const e = bodies(g, g.depth, room.id).find((a) => occupies(a, f.x, f.y) && (a.held ?? 0) <= 0);
+        if (e && (f.name === 'snare' ? e.size === 'small' : e.size !== 'small')) {
+          e.held = f.hold;
+          f.kind = 'sprung trap';
+        }
+      }
+    }
+    for (const s of room.stocks ?? []) {
+      if (
+        s.count < s.capacity &&
+        s.regrow &&
+        room.localTurn >= s.growAt &&
+        level.healthy !== false &&
+        (level.lifeRatio ?? 1) >= 0.5
+      ) {
+        s.count++;
+        s.growAt = room.localTurn + s.regrow;
+      }
+    }
+    if (room.essenceGas) {
+      if (room.essenceGas.left % 10 === 0) {
+        for (const e of bodies(g, g.depth, room.id)) doseAnimal(e, room.essenceGas);
+        if (room.id === g.room && !status(g, 'holding breath')) applyDose(g, room.essenceGas);
+      }
+      if (--room.essenceGas.left <= 0) delete room.essenceGas;
+    }
+  }
+  if (g.mood > 0 && effort !== 'attack') g.mood = Math.max(0, g.mood - 0.001);
+}
+export { balks } from './resources-conditions.js';
+const wearWords = ['good', 'fair', 'poor', 'broken'];
+export function describeItem(g, it) {
+  const lines = [];
+  if (it.description) lines.push(it.description);
+  if (it.name === 'rope') lines.push(it.yards + ' yards');
+  if (it.name === 'shirt' || it.name === 'pants')
+    lines.push(it.pockets ? it.pockets + ' ' + (it.pockets === 1 ? 'pocket' : 'pockets') : 'no pockets');
+  if (it.wear != null && ['weapon', 'clothing', 'armour', 'pack', 'book'].includes(it.kind))
+    lines.push(it.wear >= 3 && it.place ? 'ruined' : wearWords[Math.min(3, it.wear)]);
+  if (it.kind === 'battery') lines.push('■'.repeat(it.charges) + '□'.repeat(8 - it.charges));
+  if (it.kind === 'rope' || (it.kind === 'ladder' && it.uses != null)) lines.push(it.uses + ' climbs');
+  if (it.kind === 'pack')
+    lines.push(it.capacity + ' places' + (it.straps ? ' · ' + it.straps + ' straps' : ''));
+  if (it.kind === 'book')
+    lines.push(
+      it.color + ' cover',
+      ...it.acts.filter((n) => g.magic.learned[n]).map((n) => 'the ' + n + ' · ' + g.magic.learned[n]),
+    );
+  if (it.kind === 'light') lines.push(it.lit ? 'lit' : 'unlit', it.fuel + ' turns');
+  if (it.doses)
+    lines.push(
+      ...(it.doses.length
+        ? it.doses.map(
+            (d) => d.color + ' · ' + (['', 'slight', '', 'plain', '', 'heavy'][d.weight] ?? 'grave'),
+          )
+        : ['empty']),
+    );
+  if (it.specimen) lines.push(it.specimen.name + ' · ' + (it.specimen.dead ? 'dead' : 'living'));
+  if (it.name === 'jar' && it.vented) lines.push('lid with holes');
+  if (it.name === 'pot' && it.water) lines.push('water');
+  if (it.coat) lines.push(it.coat.color + ' · coated');
+  if (it.stone) lines.push(it.stone.name);
+  if (it.meals > 0 || it.keeps) {
+    const mature = it.keeps && it.age >= it.keeps,
+      expired = it.keeps && it.age >= it.keeps * 2;
+    const state =
+      it.kind === 'plant'
+        ? expired
+          ? 'dry'
+          : mature
+            ? 'wilted'
+            : 'fresh'
+        : expired
+          ? 'rotten'
+          : mature
+            ? 'stale'
+            : 'fresh';
+    lines.push(it.dead ? 'dead' : state);
+  }
+  if (it.element && it.knownPower) lines.push(it.element);
+  return lines;
+}
+export function observedDetails(g, p, entity, feature) {
+  const food = feature?.item ?? feature?.stock ?? feature;
+  const words = [];
+  if (food?.meals > 0 && status(g, 'secret taste')) {
+    words.push(
+      food.meals + ' meals',
+      food.color,
+      food.age >= food.keeps * 2 && food.keeps
+        ? 'rotten'
+        : food.age >= food.keeps && food.keeps
+          ? 'stale'
+          : 'fresh',
+    );
+    if (--g.effects['secret taste'].power === 0) delete g.effects['secret taste'];
+  }
+  if (status(g, 'aware gaze')) {
+    let extra = '';
+    if (entity && !entity.bane)
+      extra = [
+        entity.state,
+        entity.friend ? 'friendly' : entity.hostile ? 'hostile' : 'neutral',
+        entity.color,
+      ]
+        .filter(Boolean)
+        .join(', ');
+    else if (feature?.item) extra = describeItem(g, feature.item).join(', ');
+    else {
+      const stock = here(g).stocks?.find((s) => same(s, p) && s.count > 0);
+      if (stock) {
+        stock.found = true;
+        extra = stock.name;
+      }
+    }
+    if (extra) {
+      words.push(extra);
+      if (--g.effects['aware gaze'].power === 0) delete g.effects['aware gaze'];
+    }
+  }
+  return words.join(', ');
+}
+
+// All delivery routes use the same colors and residues. A pool counts as a
+// single dose; glass and its contents cannot be collected again after a splash.
+export function splashVessel(g, vessel, end) {
+  if (!g.items.includes(vessel) || !vessel.doses?.length) return false;
+  removeItem(g, vessel);
+  const room = here(g),
+    stone = vessel.stone;
+  const squares = [];
+  for (let y = 1; y < 6; y++)
+    for (let x = 1; x < 6; x++)
+      if (
+        ((x === end.x && y === end.y) || (stone?.name === 'fire stone' && distance({ x, y }, end) <= 1)) &&
+        room.tiles[y * 7 + x] !== 'wall'
+      )
+        squares.push({ x, y });
+  const hit = new Set();
+  const doses = vessel.doses.splice(0).map((d) => modifiedDose(d, stone));
+  for (const p of squares) {
+    const cell = p.y * 7 + p.x;
+    for (const d of doses) {
+      if (d.color === 'white' && room.fire?.[cell] !== undefined) {
+        delete room.fire[cell];
+        room.tiles[cell] = 'ash';
+      }
+      if (d.color === 'red' && ['straw', 'grass', 'web', 'brambles'].includes(room.tiles[cell])) {
+        room.fire[cell] = 6;
+        room.tiles[cell] = 'fire';
+      }
+      if (d.color === 'light yellow' && room.tiles[cell].includes('water'))
+        room.tiles[cell] = room.tiles[cell].includes('shallow') ? 'mud' : 'shallow water';
+      if (d.color === 'deep green' && room.tiles[cell] === 'dirt') room.tiles[cell] = 'grass';
+      const stock = (room.stocks ?? []).find((s) => same(s, p));
+      if (stock && d.color === 'violet' && stock.kind !== 'stone') stock.count = 0;
+      if (stock && ['light green', 'deep green'].includes(d.color))
+        stock.count = Math.min(stock.capacity, stock.count + 1);
+    }
+    if (same(g, p) && stone?.name !== 'guardian stone') for (const d of doses) applyDose(g, d, stone?.name);
+    for (const e of bodies(g, g.depth, g.room).filter((e) => occupies(e, p.x, p.y))) {
+      if (hit.has(e)) continue;
+      for (const d of doses) doseAnimal(e, d);
+      hit.add(e);
+    }
+  }
+  if (stone) loose(g, stone, end.x, end.y);
+  return true;
+}
+function modifiedDose(d, stone) {
+  if (!stone || stone.color !== d.color) return { ...d };
+  const weight = d.weight >= 5 ? 8 : d.weight >= 3 ? 5 : 3;
+  return { ...d, weight };
+}

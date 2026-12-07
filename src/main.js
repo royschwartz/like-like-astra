@@ -2,13 +2,14 @@
 // A press on the map is a gesture that input.js follows; here it becomes rules actions:
 // a tap goes there, a hold looks and then observes, a drag shows the way and letting go goes.
 
-import { newGame, act, view } from './game.js';
+const astra = document.documentElement.dataset.fork === 'astra';
+const { newGame, act, view } = astra ? await import('../astra/game.js') : await import('./game.js');
 import { createRenderer } from './render.js';
 import { bindInput } from './input.js';
 
 const esoteric = document.documentElement.dataset.edition === 'esoteric';
 const edition = esoteric ? await import('../esoteric/edition.js') : null;
-const preferenceKey = esoteric ? 'likelike.esoteric' : 'likelike';
+const preferenceKey = astra ? 'likelike.astra' : esoteric ? 'likelike.esoteric' : 'likelike';
 const LOOK_KEY = preferenceKey + '.look';
 const OUTLINES_KEY = preferenceKey + '.outlines';
 
@@ -59,7 +60,13 @@ if (esoteric && document.fonts) await document.fonts.load('1em "Crooked Hand"').
 const page = document.documentElement;
 const fullscreenEl = () => document.fullscreenElement ?? document.webkitFullscreenElement ?? null;
 const canFullscreen = esoteric && !!(document.fullscreenEnabled || document.webkitFullscreenEnabled);
-const game = newGame({ seed: readSeed(), look: readLook(), outlines: readOutlines(), edition: document.documentElement.dataset.edition, opening: esoteric, fullscreen: canFullscreen });
+// Explicit seed links start a reproducible run. Ordinary launches resume Astra.
+let saveStore = null;
+if (astra && !new URLSearchParams(location.search).has('seed')) {
+  try { saveStore = await (await import('../astra/save.js')).openSave(window.indexedDB); } catch {}
+}
+const previous = saveStore ? await saveStore.load(canFullscreen).catch(() => null) : null;
+const game = previous ?? newGame({ seed: readSeed(), look: readLook(), outlines: readOutlines(), edition: document.documentElement.dataset.edition, opening: esoteric, fullscreen: canFullscreen });
 const opening = view(game);
 const size = opening.room.size ?? Math.sqrt(opening.cells.length);
 // the square that means more, a new version of it each time one is made (esoteric)
@@ -68,7 +75,8 @@ const more = esoteric ? await import('../esoteric/more.js') : null;
 const stairs = esoteric ? await import('../esoteric/stairs.js') : null;
 // every drawing one bit, at the screen's own pixels ("keep it 1 bit", esoteric/pixels.js)
 const pixels = esoteric ? await import('../esoteric/pixels.js') : null;
-const renderer = createRenderer(document, { cellPainter: edition?.paintEsoteric, moreMark: more?.moreMark, dots: more?.threeDots, size, stairs: stairs?.createStairs, pixels: pixels?.pixelMask });
+const cellPainter = astra ? (await import('../astra/map.js')).paintAstra : edition?.paintEsoteric;
+const renderer = createRenderer(document, { cellPainter, moreMark: more?.moreMark, dots: more?.threeDots, size, stairs: stairs?.createStairs, pixels: pixels?.pixelMask });
 renderer.draw(opening);
 const timing = renderer.timing;
 
@@ -83,6 +91,9 @@ function run(action) {
     if (e && e.type === 'look' && typeof e.look === 'string') saveLook(e.look);
     if (e && e.type === 'outlines') save(OUTLINES_KEY, e.outlines);
     if (e && e.type === 'fullscreen') setFullscreen(e.on);
+  }
+  if (saveStore) {
+    try { saveStore.write(game); } catch { /* The current run is still playable. */ }
   }
   const v = view(game);
   renderer.draw(v, events);

@@ -1,0 +1,339 @@
+import { frame, light, litFov } from '../src/fov.js';
+import { paintEsoteric } from '../esoteric/edition.js';
+import { entitiesAt } from './life.js';
+import { playerLight, status } from './resources.js';
+import { featureAt, roomOf } from './travel.js';
+
+const palette = {
+  violet: '#b18cff',
+  white: '#fff',
+  'light blue': '#8fd8ff',
+  'deep blue': '#5b78ff',
+  'light yellow': '#fff7a0',
+  'deep yellow': '#f0b12c',
+  flesh: '#f3b49c',
+  red: '#ff5a48',
+  'light green': '#9cf06a',
+  'deep green': '#2fb35c',
+  black: '#8b8198',
+};
+const baseKinds = {
+  bed: 'bed',
+  closet: 'closet',
+  chest: 'chest',
+  hole: 'hole',
+  ceiling: 'holeAbove',
+  stairsUp: 'upstairs',
+  stairsDown: 'stairs',
+  passage: 'door',
+  wall: 'wall',
+  grass: 'grass',
+};
+const facilitySigns = {
+  refrigerator: 'r',
+  squeezer: 's',
+  healingMachine: '+',
+  computer: ':',
+  sluice: '=',
+  plant: '♣',
+  fungus: 'f',
+  stone: '*',
+  table: 'π',
+  rift: '|',
+};
+const animalSigns = { 1: 'b', 4: 'u', 25: 'c', 32: 's', 45: 't', 48: 'v' };
+const groundSigns = { ice: '=', thorns: '#', brambles: '#', roots: '|', seedlings: ',', nest: 'w' };
+const characters = { drain: 'o', carcass: '%', corpse: '%', bridge: 'H' };
+const solid = new Set([
+  'closet',
+  'chest',
+  'bed',
+  'table',
+  'computer',
+  'refrigerator',
+  'squeezer',
+  'healingMachine',
+]);
+const hiddenName = (e) => (e.kind === 'lord' && !e.known ? e.seenAs : e.name);
+const nameOf = (f) => f.name ?? f.item?.name ?? f.kind.replace(/([A-Z])/g, ' $1').toLowerCase();
+const markArt = (name, art, color) => ({ name, art, color });
+const markGlyph = (name, glyph, color) => ({ name, glyph, color });
+const mask = (name) => 'url("' + new URL('./art/' + name + '.png', import.meta.url).href + '")';
+const isWallLantern = (p, room) => p.kind === 'lantern' || (room.kind === 'chamber' && !p.kind);
+const gateSide = (x, y) =>
+  x === 3 && y === 0
+    ? 'n'
+    : x === 6 && y === 3
+      ? 'e'
+      : x === 3 && y === 6
+        ? 's'
+        : x === 0 && y === 3
+          ? 'w'
+          : null;
+const hasCrowns = (g) => g.crowns?.length === 3 && g.crowns.every(Boolean);
+
+export function fixtureBlocks(f) {
+  return f && solid.has(f.kind);
+}
+
+function featureMark(f, g) {
+  const name = nameOf(f),
+    it = f.item;
+  if (f.kind === 'crystal') return markGlyph(f.size + ' crystal', f.size === 'great' ? '✧' : '*', 'white');
+  if (f.kind === 'goldenDoor')
+    return f.locked
+      ? { name: 'golden door, shut', base: 'golddoor' }
+      : { name: 'golden door, open', base: 'door' };
+  if (f.kind === 'throneDoor')
+    return hasCrowns(g)
+      ? { name: 'great door, open', base: 'door', color: 'light yellow' }
+      : markGlyph('great door, shut', '≡', 'white');
+  if (f.kind === 'ceiling' && (f.gear || f.way === 'root'))
+    return { name: f.gear?.name ?? 'root', base: 'rope', color: f.way === 'root' ? 'deep green' : null };
+  if (f.way === 'wheel') return { name: 'wheel', glyph: '0', color: 'white' };
+  if (f.locked) return { name: 'stairs, locked', base: 'stairs' };
+  if (baseKinds[f.kind])
+    return { name: f.way ?? name, base: baseKinds[f.kind], back: f.back, open: !!f.open };
+  if (facilitySigns[f.kind]) {
+    const label = ['sluice', 'drain'].includes(f.kind) ? name + ', ' + (f.open ? 'open' : 'shut') : name;
+    return markGlyph(label, facilitySigns[f.kind], f.color ?? (f.battery ? 'light yellow' : 'white'));
+  }
+  if (it) {
+    const glyph = it.damage
+      ? '↑'
+      : ({ book: '?', armour: '[', clothing: 'c', rope: '~', pack: '%', battery: '=' }[it.kind] ?? '!');
+    return { name, glyph, color: it.color ?? 'light yellow' };
+  }
+  return {
+    name: f.kind === 'drain' ? name + ', ' + (f.open ? 'open' : 'shut') : name,
+    glyph: characters[f.kind] ?? name[0],
+    color: f.color ?? (f.kind === 'bridge' ? 'light yellow' : 'deep blue'),
+  };
+}
+function passageMark(g, room, dir) {
+  const p = room.passages[dir];
+  if (!p) return { name: 'passage', base: 'door' };
+  if (p.kind === 'great door') return featureMark({ kind: 'throneDoor' }, g);
+  if (p.kind === 'golden door') return featureMark({ kind: 'goldenDoor', locked: p.closed }, g);
+  if (p.closed) {
+    if (p.kind === 'bars') return markGlyph('bars, shut', '#', 'white');
+    if (p.kind === 'rubble') return { name: 'rubble, choked', glyph: ',', color: 'white' };
+    return markGlyph('door, shut', '+', 'white');
+  }
+  return {
+    name: p.kind === 'open' ? 'passage' : p.kind + ' passage, open',
+    base: 'door',
+    color: p.kind === 'flooded' ? 'deep blue' : p.kind === 'thorns' ? 'deep green' : null,
+  };
+}
+function groundMark(g, room, x, y, terrain) {
+  if (terrain === 'passage') return passageMark(g, room, gateSide(x, y));
+  if (terrain === 'wall') {
+    const wall = room.cutWall?.includes(y * 7 + x) ? 'cave' : room.wall;
+    const lamp = room.lights?.find((p) => p.x === x && p.y === y && isWallLantern(p, room));
+    if (lamp)
+      return {
+        name: lamp.radius ? 'lantern, lit' : 'lantern, cold',
+        base: 'wall',
+        lantern: true,
+        cold: !lamp.radius,
+      };
+    return {
+      name: wall ? wall + ' wall' : 'wall',
+      base: 'wall',
+      color: wall === 'thorny' ? 'deep green' : wall === 'crystalline' ? 'light blue' : null,
+    };
+  }
+  if (terrain.includes('grass'))
+    return { name: terrain, base: 'grass', grass: terrain === 'purplish grass' ? 'purple' : 'plain' };
+  if (terrain === 'fire' || terrain === 'burning water') return markGlyph(terrain, '^', 'red');
+  if (terrain.includes('water')) {
+    if (room.iceUntil > (room.localTurn ?? 0)) return markGlyph('ice', '=', 'light blue');
+    const color =
+      {
+        'strong water': 'light yellow',
+        'deep water': 'deep blue',
+        'under water': 'deep blue',
+        'black water': 'black',
+        'foul water': 'violet',
+      }[terrain] ?? 'light blue';
+    return markArt(terrain, 'water', color);
+  }
+  const chGround = groundSigns[terrain];
+  if (chGround) return markGlyph(terrain, chGround, terrain === 'ice' ? 'white' : 'deep green');
+  const ch = {
+    bones: ';',
+    rubble: ',',
+    shards: "'",
+    mud: '~',
+    'cracked mud': ':',
+    web: 'x',
+    salt: '.',
+    embers: '·',
+    straw: '"',
+  }[terrain];
+  if (ch)
+    return {
+      name: terrain,
+      glyph: ch,
+      color:
+        { mud: 'deep green', embers: 'red', shards: 'light blue', straw: 'light yellow' }[terrain] ?? 'white',
+    };
+  return {
+    name: terrain,
+    base: 'floor',
+    color: terrain === 'sand' ? 'light yellow' : terrain === 'ash' ? 'black' : null,
+  };
+}
+function livingMark(e, x, y) {
+  const name = hiddenName(e);
+  if (typeof e.icon === 'string' && e.icon.startsWith('lord:')) {
+    const part = e.width * e.height > 1 ? '-' + (x - e.x) + '-' + (y - e.y) : '';
+    return { ...markArt(name, 'lord-' + e.icon.slice(5) + part, e.color), dim: e.dim || e.jump };
+  }
+  if (e.icon === 'toad') return { name, base: 'toad' };
+  if (Number.isInteger(e.icon)) return markGlyph(name, animalSigns[e.icon] ?? name[0], e.color);
+  return { name, glyph: e.icon || name[0], color: e.color };
+}
+export function obstacles(room) {
+  const t = room.tiles.slice();
+  for (const f of room.features)
+    if (fixtureBlocks(f)) t[f.y * 7 + f.x] = ['bed', 'chest', 'closet'].includes(f.kind) ? f.kind : 'chest';
+  return t;
+}
+export function vision(g) {
+  const room = roomOf(g),
+    t = obstacles(room);
+  if (status(g, 'blind')) return t.map((_, i) => i === g.y * 7 + g.x);
+  const sources = (room.lights ?? []).filter((p) => p.radius > 0).map((p) => ({ ...p, reach: p.radius }));
+  for (const [i, terrain] of room.tiles.entries()) {
+    const reach = { 'glowing grass': 2, fire: 3.5, embers: 1, 'burning water': 3.5 }[terrain];
+    if (reach) sources.push({ x: i % 7, y: Math.floor(i / 7), reach });
+  }
+  for (const f of room.features)
+    if (f.item?.lit && (f.item.fuel ?? 1) > 0) sources.push({ x: f.x, y: f.y, reach: f.item.radius ?? 2.5 });
+  const reach = playerLight(g);
+  if (reach > 0) sources.push({ x: g.x, y: g.y, reach });
+  const horizon = status(g, 'dark gaze') ? 7 : status(g, 'night-eyed') ? 5 : 1;
+  const visible = frame(t, litFov(t, g.x, g.y, light(t, sources), horizon));
+  const obscured = Object.entries(room.gas ?? {}).some(
+    ([air, n]) => n >= 4 && ['smoke', 'steam', 'dust', 'fume'].includes(air),
+  );
+  if (!obscured) return visible;
+  return visible.map(
+    (v, i) => v && Math.max(Math.abs(g.x - (i % 7)), Math.abs(g.y - Math.floor(i / 7))) <= 1,
+  );
+}
+function roomMark(g, room, x, y) {
+  const f = featureAt(room, { x, y });
+  const m =
+    f && !f.depleted && !((f.stock?.count ?? 1) <= 0)
+      ? featureMark(f, g)
+      : groundMark(g, room, x, y, room.tiles[y * 7 + x]);
+  if (fixtureBlocks(f)) m.obstacle = true;
+  return m;
+}
+export function rememberRoom(g) {
+  const room = roomOf(g);
+  room.seen ??= Array(49).fill(false);
+  room.memory ??= Array(49).fill(null);
+  vision(g).forEach((v, i) => {
+    if (v) {
+      room.seen[i] = true;
+      room.memory[i] = roomMark(g, room, i % 7, Math.floor(i / 7));
+    }
+  });
+}
+function airOver(room, i, elapsed) {
+  const colors = {
+    smoke: 'black',
+    steam: 'white',
+    dust: 'light yellow',
+    fume: 'deep yellow',
+    'marsh air': 'light green',
+  };
+  const entries = Object.entries(room.gas ?? {}).filter(([gas, n]) => colors[gas] && n > 0);
+  if (room.essenceGas?.left > 0) entries.push(['essence gas', 4]);
+  const entry = entries.sort((a, b) => b[1] - a[1])[0];
+  if (!entry) return null;
+  const [gas, n] = entry;
+  if (gas === 'marsh air' && elapsed % 3 !== 0) return null;
+  const phase = (i * 17 + Math.floor(elapsed / 5)) % 9;
+  if (phase >= (n >= 4 ? 5 : 2)) return null;
+  return markGlyph(
+    (n >= 4 ? 'thick ' : 'thin ') + gas,
+    gas === 'marsh air' ? '·' : '~',
+    colors[gas] ?? room.essenceGas?.color,
+  );
+}
+export function squareDescription(g, x, y) {
+  const room = roomOf(g),
+    i = y * 7 + x;
+  const ground = roomMark(g, room, x, y);
+  if (room.tiles[i] !== 'wall' && room.tiles[i] !== 'passage') {
+    const air = airOver(room, i, g.dungeon.levels[g.depth].elapsed ?? 0);
+    if (air) return ground.name + ', ' + air.name;
+  }
+  return ground.name;
+}
+export function mapCells(g) {
+  const room = roomOf(g),
+    shown = vision(g);
+  return room.tiles.map((terrain, i) => {
+    const x = i % 7,
+      y = Math.floor(i / 7),
+      visible = shown[i],
+      seen = room.seen?.[i];
+    const player = x === g.x && y === g.y,
+      e = visible && entitiesAt(g, x, y)[0];
+    const m = visible ? roomMark(g, room, x, y) : (room.memory?.[i] ?? {});
+    const background =
+      visible && terrain !== 'wall' && terrain !== 'passage'
+        ? airOver(room, i, g.dungeon.levels[g.depth].elapsed ?? 0)
+        : null;
+    const mark = player
+      ? { base: 'player', name: 'you' }
+      : e
+        ? livingMark(e, x, y)
+        : background && !featureAt(room, { x, y }) && m.base === 'floor'
+          ? background
+          : m;
+    return {
+      t: !visible && !seen ? 'void' : (m.base ?? (terrain === 'wall' ? 'wall' : 'floor')),
+      state: visible ? 'visible' : seen ? 'remembered' : 'unknown',
+      astraMark: mark,
+      label: mark.name,
+      thing: player ? { kind: 'player' } : e ? { kind: e.icon === 'toad' ? 'toad' : e.kind } : null,
+      grass: m.grass,
+      open: m.open,
+      back: m.back,
+      lantern: m.lantern,
+    };
+  });
+}
+export function paintAstra(cell, x, y, env) {
+  if (!cell?.astraMark || cell.state === 'unknown') return paintEsoteric(cell, x, y, env);
+  const m = cell.astraMark,
+    fg = palette[m.color] ?? 'var(--chalk)',
+    bg = 'var(--unknown)';
+  const ink = cell.state === 'remembered' || m.dim ? 'color-mix(in srgb,' + fg + ' 44%,' + bg + ')' : fg;
+  let paint;
+  if (m.base) {
+    paint = paintEsoteric(
+      { ...cell, thing: ['player', 'toad'].includes(m.base) ? { kind: m.base } : null, t: m.base },
+      x,
+      y,
+      env,
+    );
+    if (m.color) paint.fg = ink;
+    if (m.cold && paint.glints) paint.glintInk = 'var(--stone)';
+  } else
+    paint = {
+      ch: m.art ? '' : (m.glyph ?? '.'),
+      fg: ink,
+      bg,
+      label: m.name,
+      mask: m.art ? mask(m.art) : undefined,
+    };
+  return paint;
+}

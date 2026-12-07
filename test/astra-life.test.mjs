@@ -1,0 +1,218 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { makeDungeon } from '../astra/world.js';
+import { initBody } from '../astra/resources-body.js';
+import { populateResources } from '../astra/resources-deal.js';
+import { newItem } from '../astra/resources-catalog.js';
+import { entitiesAt, lifeActions, populateLife, strike, tickLife } from '../astra/life.js';
+
+function game(seed = 27) {
+  const g = {
+    dungeon: makeDungeon(seed),
+    depth: 0,
+    room: 0,
+    x: 1,
+    y: 2,
+    seed,
+    turn: 0,
+    items: [],
+    logLine() {},
+  };
+  initBody(g);
+  populateLife(g);
+  populateResources(g);
+  return g;
+}
+const near = (g, e) => Object.assign(g, { depth: e.depth, room: e.room, x: e.x - 1, y: e.y });
+
+test('The authored inhabitants and three temple footprints are independent of the seed', () => {
+  const a = game(),
+    b = game(867);
+  const homes = (g) =>
+    g.dungeon.levels.slice(1).flatMap((l) => l.animals.map((e) => [e.name, e.depth, e.home]));
+  assert.deepEqual(homes(a), homes(b));
+  assert.equal(new Set(homes(a).map((e) => e[0])).size >= 35, true);
+  assert.deepEqual(
+    a.lords.map((l) => [l.id, l.depth, l.room]),
+    [
+      [7, 11, 2],
+      [11, 11, 6],
+      [9, 12, 8],
+    ],
+  );
+  for (const l of a.lords) {
+    near(a, l);
+    for (let dy = 0; dy < l.height; dy++)
+      for (let dx = 0; dx < l.width; dx++) assert.ok(entitiesAt(a, l.x + dx, l.y + dy).includes(l));
+  }
+});
+
+test('The golden key stays in the toad until it fits in the player inventory', () => {
+  const g = game(),
+    level = g.dungeon.levels[1],
+    toad = level.animals.find((a) => a.species === 1);
+  near(g, toad);
+  g.items = [newItem('torch', { slot: 'hand' })];
+  strike(g, toad, newItem('dagger', { damage: 20 }));
+  assert.equal(toad.state, 'dead');
+  assert.equal(g.love, 12);
+  let take = () => lifeActions(g, toad).find((a) => a.label === 'take golden key');
+  assert.equal(take().run(), 0);
+  g.items = [];
+  assert.equal(take().run(), 1);
+  assert.equal(take(), undefined);
+  assert.equal(g.items[0].name, 'golden key');
+  assert.ok(level.lifeRatio < 1);
+});
+
+test('An inactive level freezes, the active one feeds, and its killed animals stay dead', () => {
+  const g = game(),
+    a = g.dungeon.levels[1],
+    b = g.dungeon.levels[2];
+  const old = structuredClone(b.animals);
+  Object.assign(g, { depth: 1, room: 4, x: 3, y: 4 });
+  const stock = a.rooms[1].stocks.find((s) => s.name === 'worms');
+  for (let i = 0; i < 30; i++) {
+    g.turn++;
+    tickLife(g);
+  }
+  assert.ok(stock.count < stock.capacity);
+  assert.deepEqual(b.animals, old);
+  const toad = a.animals[0];
+  near(g, toad);
+  strike(g, toad, newItem('dagger', { damage: 20 }));
+  for (let i = 0; i < 350; i++) {
+    g.turn++;
+    tickLife(g);
+  }
+  assert.equal(toad.hp, 0);
+  assert.equal(a.animals.length, 5);
+});
+
+test('Only unbroken magic weapons damage lords, elemental colour changes harm, and crowns persist', () => {
+  const g = game();
+  const log = [];
+  g.logLine = (line) => log.push(line);
+  for (const l of g.lords) {
+    near(g, l);
+    l.held = 50;
+    const hp = l.hp;
+    strike(g, l, newItem('dagger', { damage: 100 }));
+    assert.equal(l.hp, hp);
+    strike(g, l, newItem('deep green staff', { damage: 100, wear: 3 }));
+    assert.equal(l.hp, hp);
+    strike(g, l, newItem('deep green staff', { damage: 4, color: l.color }));
+    assert.equal(l.hp, hp - 2);
+    strike(g, l, newItem('deep green staff', { damage: 4, color: l.bane }));
+    assert.equal(l.hp, hp - 10);
+    const blade = newItem('deep green staff', { damage: 100, color: l.bane });
+    strike(g, l, blade);
+    assert.equal(g.crowns[l.slot], true);
+    const love = g.love;
+    strike(g, l, blade);
+    assert.equal(love, g.love);
+  }
+  assert.deepEqual(g.crowns, [true, true, true]);
+  assert.equal(log.filter((line) => line === 'the great door opens').length, 1);
+  assert.equal(g.items.length, 0);
+  assert.ok(g.dungeon.levels[12].healthy);
+});
+
+test('Trading and finding the Guide’s goods draws from the same finite load', () => {
+  const g = game(),
+    guide = g.lords.find((l) => l.id === 11);
+  near(g, guide);
+  const trade = lifeActions(g, guide).find((a) => a.label === 'take battery · 6 love');
+  assert.equal(trade.run(), 1);
+  assert.equal(g.love, 4);
+  assert.equal(g.items[0].charges, 6);
+  assert.equal(
+    lifeActions(g, guide).some((a) => a.label.includes('take battery')),
+    false,
+  );
+  guide.held = 3;
+  strike(g, guide, newItem('flesh mace', { damage: 100 }));
+  const goods = g.dungeon.levels[11].rooms[6].features.find((f) => f.kind === 'lordRemains').items;
+  assert.ok(goods.some((i) => i.name === 'bread' && i.meals === 2));
+  assert.ok(goods.some((i) => i.name === 'rope' && i.uses === 8));
+  assert.ok(goods.some((i) => i.name === 'marrow' && i.meals === 3));
+  assert.ok(!goods.some((i) => i.name === 'battery'));
+});
+
+test('Playing earns an otter’s trust; a fish it gives you is taken from the water', () => {
+  const g = game(),
+    level = g.dungeon.levels[5],
+    otter = level.animals.find((a) => a.species === 51);
+  near(g, otter);
+  for (let i = 0; i < 3; i++) {
+    const play = lifeActions(g, otter).find((a) => a.label === 'play');
+    assert.ok(play);
+    play.run();
+    assert.ok(!lifeActions(g, otter).some((a) => a.label === 'play'));
+    level.lifeTurn += 20;
+  }
+  assert.equal(otter.friend, true);
+  const stock = { name: 'fish', kind: 'small', count: 1, capacity: 1, x: otter.x, y: otter.y };
+  level.rooms[otter.room].stocks = [stock];
+  assert.equal(
+    lifeActions(g, otter)
+      .find((a) => a.label === 'take fish')
+      .run(),
+    3,
+  );
+  assert.equal(stock.count, 0);
+  assert.equal(g.items[0].name, 'fish');
+  assert.ok(!lifeActions(g, otter).some((a) => a.label === 'take fish'));
+});
+
+test('A coat is consumed on contact, a trap releases its animal, and blunt force can spare it', () => {
+  const g = game(),
+    toad = g.dungeon.levels[1].animals[0];
+  near(g, toad);
+  toad.taint = 7;
+  const coat = newItem('dagger', { damage: 1, coat: { color: 'light blue', weight: 2, uses: 1 } });
+  strike(g, toad, coat);
+  assert.equal(toad.held, 10);
+  assert.ok(!coat.coat);
+  const trap = newItem('jaw trap', { slot: 'hand' });
+  g.items = [trap];
+  lifeActions(g, toad)
+    .find((a) => a.label === 'set jaw trap')
+    .run();
+  assert.equal(toad.trap, trap);
+  assert.equal(g.items.length, 0);
+  lifeActions(g, toad)
+    .find((a) => a.label === 'free golden toad')
+    .run();
+  assert.ok(!toad.trap && toad.hp > 0);
+  strike(g, toad, newItem('club', { damage: 20 }));
+  assert.equal(toad.state, 'knocked out');
+  assert.ok(toad.hp > 0);
+  assert.ok(g.dungeon.levels[1].rooms[toad.room].features.some((f) => f.item === trap));
+});
+
+test('The Lantern’s beam gives sight, then dryness, and a dose of water douses its light', () => {
+  const g = game(),
+    lord = g.lords.find((l) => l.id === 7);
+  near(g, lord);
+  lord.state = 'awake';
+  g.love = 80;
+  for (let i = 0; i < 21; i++) {
+    g.turn++;
+    tickLife(g);
+  }
+  assert.ok(g.effects.aware && g.effects.dry);
+  const jar = newItem('jar', { slot: 'hand', doses: [{ color: 'light blue', weight: 1 }] });
+  g.items = [jar];
+  lifeActions(g, lord)
+    .find((a) => a.label === 'douse the lantern')
+    .run();
+  g.turn++;
+  tickLife(g);
+  assert.equal(jar.doses.length, 0);
+  assert.ok(
+    !g.dungeon.levels[11].rooms[2].lights.some(
+      (l) => l.kind === 'creature' && l.x === lord.x && l.y === lord.y,
+    ),
+  );
+});

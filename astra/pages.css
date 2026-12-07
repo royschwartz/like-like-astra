@@ -1,0 +1,17 @@
+/* The small room stays in the same place. Long inventories and machine lists
+   can be scrolled with one finger, including on a short phone viewport. */
+#event[data-id^="astra-"] {
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  touch-action: pan-y;
+}
+#event[data-id^="astra-"] :is(#event-lines,#event-items,#event-links) {
+  flex: 0 0 auto;
+  min-height: 0;
+}
+#event[data-id^="astra-"] #event-lines { margin-top: auto; }
+#event[data-id^="astra-"] #event-links { margin-bottom: auto; }
+
+#event[data-id^="astra-"] button.link {
+  touch-action: pan-y;
+}

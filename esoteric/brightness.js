@@ -11,15 +11,16 @@ const screen = document.getElementById('screen');
 // (esoteric/font/make_thin.py: strokes 13, 11 and 9 fifteenths of the regular).
 const weightFor = (size) => (size >= 93 ? 400 : size >= 80 ? 300 : size >= 67 ? 200 : 100);
 
+const preference = document.documentElement.dataset.fork === 'astra' ? 'likelike.astra' : 'likelike.esoteric';
 const SLIDERS = [
   {
-    key: 'likelike.esoteric.textBrightness',
+    key: preference + '.textBrightness',
     label: TEXT.menu.textBrightness,
     min: 40,
     apply: (level) => screen.style.setProperty('--text-brightness', level + '%'),
   },
   {
-    key: 'likelike.esoteric.textSize',
+    key: preference + '.textSize',
     label: TEXT.menu.textSize,
     min: 60,
     apply: (level) => {

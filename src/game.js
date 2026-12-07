@@ -3071,7 +3071,7 @@ const WAKING = ['lines', 'title', 'stir', 'voice', 'open', 'dream', 'figure', 'a
 // tap to move, hold to observe"), close together, a paragraph.
 const TITLE_LOOKS = ['name', 'version', 'instructions', 'instructions'];
 const TITLE_PARAGRAPHS = [[0], [1], [2, 3]];
-function wakingPage(page, tried) {
+export function wakingPage(page, tried) {
   const w = TEXT.waking;
   // the figure, when you tried to escape: "so you can't escape" (November 30, "switch the
   // intro text ... if you try to take that option"), and when you fought back ("use can't
