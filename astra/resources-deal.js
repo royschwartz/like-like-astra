@@ -2,7 +2,7 @@ import { goods, newItem, normalizeItem, wasPocketSupply } from './resources-cata
 import { materials } from './resources-matter.js';
 import { DEEP_FORAGE_SITES } from './forage-deep.js';
 import { EARLY_FORAGE_SITES } from './forage-sites.js';
-import { usesPreFormat15Rules, usesPreFormat18Rules } from './save-legacy.js';
+import { usesPreFormat15Rules, usesPreFormat18Rules, usesPreFormat20Rules } from './save-legacy.js';
 import { book } from './resources-magic.js';
 
 // Supplies lie on particular routes. The lockers by water, the workbenches and the beds are
@@ -256,7 +256,10 @@ export function populateResources(g, rulesFrom = g) {
   }
   for (const [d, id, x, y, stock] of CHESTS) {
     const room = g.dungeon.levels[d].rooms[id];
-    room.features.push({ kind: 'chest', x, y, items: stock.map(make) });
+    const items = stock.map(make);
+    if (d === 1 && id === 5 && !usesPreFormat20Rules(rulesFrom))
+      items.find(it => it.name === 'pants').thick = true;
+    room.features.push({ kind: 'chest', x, y, items });
   }
   const bedroom = g.dungeon.levels[2].rooms[6];
   const bedsideSupplies = ['chocolate', 'fishing line'].map(make);

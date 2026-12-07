@@ -1395,6 +1395,7 @@ export function describeItem(g, it) {
   if (it.name === 'shirt' || it.name === 'pants') {
     const size = TEXT.slot.pocketSize[it.pocketSize];
     lines.push(it.pockets ? TEXT.slot.pockets(it.pockets, size ? size + ' ' : '') : TEXT.slot.noPockets);
+    if (it.thick) lines.push('thick cloth');
   }
   if ((it.kind === 'rope' || it.kind === 'ladder') && !usesOldClimbingRules(g)) {
     lines.push(climbingCondition(it));

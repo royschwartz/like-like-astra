@@ -1,3 +1,4 @@
+import { NEIGHBOURS } from '../src/path.js';
 import { chance, pick } from '../src/rng.js';
 import { bandOf, KINDS } from './world-kinds.js';
 
@@ -43,7 +44,7 @@ const gases = {
   'marsh air': [60, 'light'],
   dust: [30, 'level'],
 };
-export function environmentAt(room, x, y) {
+export function environmentAt(room, x, y, diagonalThorns = true) {
   const i = y * 7 + x,
     terrain = terrainAt(room, x, y);
   const activeGas = Object.entries(room.gas)
@@ -56,7 +57,9 @@ export function environmentAt(room, x, y) {
       );
     });
   const sharp = (ground) => ground === 'thorns' || ground === 'brambles';
-  const nextToThorns = Object.values(sides).some(({ dx, dy }) => {
+  const nextToThorns = NEIGHBOURS.some(([dx, dy]) => {
+    if (dx && dy && !diagonalThorns) return false;
+    if (diagonalThorns && (x + dx < 0 || x + dx > 6 || y + dy < 0 || y + dy > 6)) return false;
     const ground = terrainAt(room, x + dx, y + dy);
     return (
       sharp(ground) ||

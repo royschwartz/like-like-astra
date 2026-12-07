@@ -338,6 +338,10 @@ export function wearWorn(g, probability, places = null) {
   g.wearRng ??= makeRng((g.seed ^ 0xc107) >>> 0);
   if (!chance(g.wearRng, probability)) return;
   const item = pick(g.wearRng, worn);
+  wearGarment(g, item);
+}
+
+function wearGarment(g, item) {
   item.wear = (item.wear ?? item.ruin ?? 0) + 1;
   if (item.wear < 3) return;
 
@@ -348,6 +352,24 @@ export function wearWorn(g, probability, places = null) {
   }
   if (lines <= CONFIG.saysAtMost) g.logLine?.(line);
   resettle(g);
+}
+
+// In a thicket the leg brushes the thorns. Beside one, a bare arm or leg
+// can catch. Choose only among garments actually shielding the exposed places.
+export function thornExposure(g, inside) {
+  const covers = g.items.filter(it => it.slot === 'worn' && (it.wear ?? it.ruin ?? 0) < 3);
+  const legs = covers.filter(it => it.place === 'legs' || it.name === 'boots' || it.name === 'rubber boots');
+  const arms = inside ? [] : covers.filter(it => it.place === 'arm' || it.place === 'body' ||
+    ['jacket', 'coat', 'raincoat', 'leather armour', 'mail shirt'].includes(it.name));
+  if (!inside && !arms.length) return 'arm';
+  if (!legs.length) return 'leg';
+
+  g.thornWearRng ??= makeRng((g.seed ^ 0x7a09) >>> 0);
+  if (chance(g.thornWearRng, inside ? 0.2 : 0.1)) {
+    const item = pick(g.thornWearRng, legs.concat(arms));
+    if (!item.thick || chance(g.thornWearRng, 0.5)) wearGarment(g, item);
+  }
+  return null;
 }
 
 const holderConditions = [TEXT.condition.good, TEXT.condition.fair, TEXT.condition.poor];
