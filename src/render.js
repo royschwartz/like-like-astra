@@ -984,6 +984,7 @@ export function createRenderer(root = document, { marks: withMarks = true, cellP
         link.type = 'button';
         link.className = 'link';
         link.dataset.choose = String(i);
+        if (o.spell) link.dataset.spell = o.spell;
         link.dataset.kind = o.kind;
         // what you say aloud is set in capitals (controls.css)
         if (o.said) link.dataset.said = '';
@@ -1009,6 +1010,8 @@ export function createRenderer(root = document, { marks: withMarks = true, cellP
           link.title = o.label;
           link.textContent = o.glyph;
           link.toggleAttribute('data-here', !!o.current);
+          if (o.exits?.e) link.dataset.east = o.exits.e;
+          if (o.exits?.s) link.dataset.south = o.exits.s;
           link.style.gridArea = `${1 + Math.floor(o.roomIndex / 3)} / ${1 + o.roomIndex % 3}`;
         }
         (part ?? (o.kind === 'item' && eventItems ? eventItems : eventLinks)).appendChild(link);

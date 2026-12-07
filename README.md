@@ -8,6 +8,13 @@ Tap to move or interact. Hold a square to observe it. Tap your own sign for inve
 
 Walk onto a loose item to pick it up. Tap the chest or closet to take something or put it back. Carry the rope down a hole to keep it with you, or secure it above if you want to climb back. Sense gives you clues about nearby passages.
 
+<details>
+<summary>Finding level two</summary>
+
+From soft grass on level one, follow the east passage beside the wall lantern. The brown ring in the lantern room leads down to the workshop. Jump, or climb with a rope.
+
+</details>
+
 The rooms, routes, creatures, and supplies start in the same places each game. The water, air, animals, and lords change as you play. A level you leave keeps its state. A lord can visit another level and retreat to its temple.
 
 The eleven lord signs are cut from the original one-bit sheet in reading order. The signs span the squares a lord occupies. Water uses the original one-bit mesh. Other objects use the inherited drawings or characters from Crooked Hand.

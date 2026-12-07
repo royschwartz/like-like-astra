@@ -20,6 +20,7 @@ import {
 import { book } from '../astra/resources-magic.js';
 import { newItem } from '../astra/resources-catalog.js';
 import { applyDose } from '../astra/resources-matter.js';
+import { cicadaSong } from '../astra/resources-conditions.js';
 
 const fresh = () => newGame({ seed: 11, opening: false });
 const rooms = (g) => g.dungeon.levels.flatMap((l) => Object.values(l.rooms));
@@ -41,6 +42,49 @@ function finish(g, job) {
   tick(g, job.turns, job.effort);
   job.complete?.();
 }
+
+test('a net catches singing cicadas and their vented jar carries the cure into another room', () => {
+  const g = fresh();
+  go(g, 2, 8, 2, 3);
+  takeAction(resourceActions(g, { x: 2, y: 2 }), 'take hand net');
+  const net = g.items.find((i) => i.name === 'hand net');
+  assert.equal(net.slot, 'hand');
+  takeItem(g, newItem('pants'));
+  go(g, 5, 0, 2, 2);
+  assert.equal(cicadaSong(g), 'singing');
+  const room = g.dungeon.levels[5].rooms[0];
+  const colony = room.stocks.find((s) => s.name === 'cicadas');
+  const hunter = { depth: 5, room: 0, x: 5, y: 5, hp: 2, diet: 'hunter', state: 'awake' };
+  g.dungeon.levels[5].animals.push(hunter);
+  assert.equal(cicadaSong(g), 'silent');
+  hunter.state = 'sleeping';
+  g.illnesses.dance = { age: 5 };
+  g.belly = 0;
+  tick(g, 1);
+  assert.equal(g.illnesses.dance, undefined);
+  assert.ok(!attributes(g).includes('starving'));
+  for (let n = 0; n < 12 && colony.count === 2; n++) takeAction(resourceActions(g, colony), 'sweep the net');
+  assert.equal(colony.count, 1);
+  const specimen = g.items.find((it) => it.name === 'cicadas');
+  assert.equal(specimen.slot, 'pocket');
+  const jar = newItem('jar');
+  assert.ok(takeItem(g, jar));
+  takeAction(inventoryActions(g, jar), 'put cicadas in jar');
+  assert.equal(jar.specimen, specimen);
+  go(g, 0, 0, 2, 2);
+  assert.equal(cicadaSong(g), null);
+  assert.ok(takeItem(g, newItem('belt + holster')));
+  assert.ok(takeItem(g, newItem('dagger')));
+  takeAction(inventoryActions(g, jar), 'pierce lid');
+  assert.equal(cicadaSong(g), 'singing');
+  g.illnesses.dance = { age: 10 };
+  tick(g, 1);
+  assert.equal(g.illnesses.dance, undefined);
+  jar.specimen.dead = true;
+  tick(g, 1);
+  assert.equal(cicadaSong(g), null);
+  assert.ok(attributes(g).includes('starving'));
+});
 
 test('the fixed deal supports the three lords, and keeps 6 charges and two meals for the Guide', () => {
   const g = fresh(),
@@ -670,4 +714,59 @@ test('water poured from the pot douses the Lantern and a strong splash withers t
   assert.ok(splashVessel(g, flask, tree));
   assert.equal(tree.heldBy, 'withered');
   assert.equal(tree.taint, 16);
+});
+
+test('pouring onto the floor empties the bottle and lets a smaller vessel draw each remaining dose', () => {
+  const g = fresh(),
+    bottle = newItem('bottle', {
+      doses: [
+        { color: 'light green', weight: 3 },
+        { color: 'red', weight: 1 },
+      ],
+    }),
+    vial = newItem('vial');
+  for (const item of [newItem('pants'), newItem('rope'), bottle, vial]) takeItem(g, item);
+  takeAction(inventoryActions(g, bottle), 'pour out');
+  assert.deepEqual(bottle.doses, []);
+  const room = g.dungeon.levels[g.depth].rooms[g.room];
+  const pool = room.features.find((f) => f.kind === 'pool');
+  assert.deepEqual([pool.x, pool.y], [g.x, g.y]);
+  takeAction(inventoryActions(g, vial), 'fill here');
+  assert.equal(vial.doses[0].color, 'light green');
+  assert.equal(pool.name, 'red essence');
+  assert.ok(!inventoryActions(g, vial).some((a) => a.label === 'fill here'));
+  takeAction(inventoryActions(g, vial), 'drink light green');
+  assert.ok(status(g, 'vigorous'));
+  takeAction(resourceActions(g, pool), 'fill vial');
+  assert.equal(vial.doses[0].color, 'red');
+  assert.ok(!room.features.includes(pool));
+});
+
+test('glass that misses leaves a dose on the ground until the first step or the hundredth local turn', async () => {
+  const { splashVessel } = await import('../astra/resources.js');
+  const g = fresh(),
+    room = g.dungeon.levels[0].rooms[0],
+    ground = { x: 2, y: 3 };
+  function miss() {
+    const it = newItem('vial', { doses: [{ color: 'red', weight: 1 }] });
+    takeItem(g, it);
+    return splashVessel(g, it, ground);
+  }
+  assert.ok(miss());
+  assert.ok(room.features.some((f) => f.kind === 'pool'));
+  act(g, { type: 'travel', ...ground });
+  while (g.going) act(g, { type: 'continue' });
+  if (g.page) {
+    const index = view(g).event.options.findIndex((option) => option.label === 'step here');
+    assert.ok(index >= 0);
+    act(g, { type: 'choose', index });
+  }
+  assert.ok(status(g, 'strong'));
+  assert.ok(!room.features.some((f) => f.kind === 'pool'));
+  go(g, 0, 0, 1, 2);
+  assert.ok(miss());
+  tick(g, 99);
+  assert.ok(room.features.some((f) => f.kind === 'pool'));
+  tick(g, 1);
+  assert.ok(!room.features.some((f) => f.kind === 'pool'));
 });

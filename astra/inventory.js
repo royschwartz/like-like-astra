@@ -13,7 +13,15 @@ import {
   itemName,
   readyActions,
 } from './resources-carry.js';
-import { brokenWord, describeItem, inventoryActions } from './resources.js';
+import {
+  brokenWord,
+  describeItem,
+  inventoryActions,
+  hopperItems,
+  spoutVessels,
+  squeezeCost,
+  squeeze,
+} from './resources.js';
 
 const location = (it) => TEXT.menu.at[it.slot] ?? (it.slot === 'strap' ? 'on a strap' : '');
 const state = (it) => [location(it), brokenWord(it)].filter(Boolean).join(', ');
@@ -132,6 +140,48 @@ export function inventoryPage(g, p, to, back) {
   }
   options.push(...aimActions(g, it), dropAction(g, it));
   return { title: itemName(it), lines, options };
+}
+export function squeezerPage(g, p, to) {
+  const machine = p.machine;
+  const charges = machine?.battery?.charges ?? 0;
+  const input = p.input;
+  if (p.id === 'hopper')
+    return {
+      title: 'hopper',
+      lines: ['put which in'],
+      options: hopperItems(g).map((it) => entry(it, to(itemName(it), { id: 'squeeze', machine, input: it }))),
+    };
+  if (!input || !hopperItems(g).includes(input)) return { title: 'hopper', lines: ['empty'], options: [] };
+  if (p.id === 'squeeze')
+    return {
+      title: 'squeezer',
+      lines: [itemName(input), '■'.repeat(charges) + '□'.repeat(8 - charges)],
+      options: [false, true].map((gas) => {
+        const cost = squeezeCost(gas);
+        const label = gas ? 'squeeze to gas' : 'squeeze to liquid';
+        return {
+          ...to(label, { id: 'spout', machine, input, gas }),
+          place: cost + ' ' + (cost === 1 ? 'charge' : 'charges'),
+          disabled: charges < cost,
+        };
+      }),
+    };
+  const vessels = spoutVessels(g, input, p.gas);
+  const run = (v) => () => squeeze(g, machine, input, p.gas, v);
+  return {
+    title: 'spout',
+    lines: [itemName(input) + ' · ' + (p.gas ? 'gas' : 'liquid')],
+    options: [
+      ...vessels.map((v) =>
+        entry(
+          v,
+          { run: run(v) },
+          [location(v), v.doses?.map((d) => d.color).join(' + ')].filter(Boolean).join(', '),
+        ),
+      ),
+      { label: p.gas ? 'into the room' : 'onto the floor', run: run(null) },
+    ],
+  };
 }
 export function storagePage(g, p, fixture, to) {
   const title = fixture?.name ?? fixture?.kind ?? '';

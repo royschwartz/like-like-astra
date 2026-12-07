@@ -1,18 +1,65 @@
-// Fresh files on every load (December 3, "Yes, change it": a reload on his phone should always
-// get the newest version). GitHub Pages lets a browser keep each file for ten minutes
-// (max-age=600), so a phone that had the game open went on showing the version before. This
-// worker asks the server about every file of the site, each time, whether it has changed: when
-// it hasn't, the answer is short (304) and the browser's copy is used; when it has, the new one
-// comes. Only when the server can't be reached does it fall back on what the browser kept.
-// It keeps nothing of its own. To take it away, publish a worker that unregisters itself:
-// deleting this file would leave phones running the last copy of it.
+// Revalidate on every online launch. Keep a copy of the files this game has
+// used so that reloading a phone without a connection can resume its run.
+const scope = self.registration.scope;
+const root = new URL(scope);
+const cacheName = 'like-like-astra:' + root.pathname;
+const inScope = (url) => url.origin === root.origin && url.pathname.startsWith(root.pathname);
+const shell = (url) => url.pathname === root.pathname || url.pathname === root.pathname + 'index.html';
+const keyFor = (url) => (shell(url) ? scope : url.href);
 
-self.addEventListener('install', () => self.skipWaiting());
-self.addEventListener('activate', (e) => e.waitUntil(self.clients.claim()));
+self.addEventListener('install', (event) => event.waitUntil(self.skipWaiting()));
+self.addEventListener('activate', (event) => event.waitUntil(self.clients.claim()));
 
-self.addEventListener('fetch', (e) => {
-  const req = e.request;
-  if (req.method !== 'GET' || req.headers.has('range')) return;
-  if (new URL(req.url).origin !== self.location.origin) return;
-  e.respondWith(fetch(new Request(req, { cache: 'no-cache' })).catch(() => fetch(req)));
+self.addEventListener('fetch', (event) => {
+  const request = event.request;
+  const url = new URL(request.url);
+  if (request.method !== 'GET' || request.headers.has('range') || !inScope(url)) return;
+  const key = keyFor(url);
+  const network = fetch(new Request(request, { cache: 'no-cache' }));
+  // Clone before returning the response to the page. Storage failure must
+  // never prevent online play.
+  event.waitUntil(
+    network
+      .then((response) => {
+        if (!response.ok) return;
+        const copy = response.clone();
+        return caches.open(cacheName).then((cache) => cache.put(key, copy));
+      })
+      .catch(() => {}),
+  );
+  event.respondWith(
+    network.catch(async (error) => {
+      const stored = await caches.match(key, { cacheName });
+      if (stored) return stored;
+      throw error;
+    }),
+  );
+});
+
+// On a first visit the screen may have loaded before the worker took control.
+// Record those same resources, including the entry page, using the browser's
+// HTTP copies where available. Later requests are captured normally.
+self.addEventListener('message', (event) => {
+  if (event.data?.type !== 'remember-game' || !Array.isArray(event.data.urls)) return;
+  event.waitUntil(
+    (async () => {
+      const cache = await caches.open(cacheName);
+      const pageUrls = [...new Set([scope, ...event.data.urls])].filter((value) => {
+        try {
+          return inScope(new URL(value));
+        } catch {
+          return false;
+        }
+      });
+      await Promise.allSettled(
+        pageUrls.map(async (value) => {
+          const key = keyFor(new URL(value));
+          if (await cache.match(key)) return;
+          const response = await fetch(value, { cache: 'force-cache' });
+          if (response.ok) await cache.put(key, response);
+        }),
+      );
+      event.ports[0]?.postMessage('ready');
+    })(),
+  );
 });

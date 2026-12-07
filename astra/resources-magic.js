@@ -1,12 +1,12 @@
 import { survey, surveyReport } from './plan.js';
-import { lighting } from './map.js';
+import { lighting, vision } from './map.js';
 import { los } from '../src/fov.js';
 import { canWork } from './resources-conditions.js';
 import { chance } from '../src/rng.js';
 import { affect, loadResidue, stateOfMind, status } from './resources-body.js';
 import { hand, here, removeItem } from './resources-carry.js';
 import { applyDose, addDose, squeezeable } from './resources-matter.js';
-import { bodies, distance } from './life-space.js';
+import { bodies, distance, occupies } from './life-space.js';
 
 const catalog = {
   'vital magic': [
@@ -92,7 +92,10 @@ export function readingRefusal(g, it) {
   if (it.slot !== 'hand') return 'hold the book to read it';
   if (status(g, 'blind')) return 'you cannot see the page';
   if (!lightForReading(g)) return 'too dark to read';
-  if (!canWork(g) || ['afraid', 'enraged', 'anguish', 'confused', 'demented', 'crisis'].includes(stateOfMind(g)))
+  if (
+    !canWork(g) ||
+    ['afraid', 'enraged', 'anguish', 'confused', 'demented', 'crisis'].includes(stateOfMind(g))
+  )
     return 'you cannot settle to read';
   return null;
 }
@@ -103,18 +106,22 @@ export function readingJob(g, bookmark) {
   const { it, name, dropped, rate, normalTime, readKey, review } = bookmark;
   const turns = Math.max(1, Math.ceil((normalTime - (it.progress?.[readKey] ?? 0)) / rate));
   return {
-    turns, effort: 'read', bookmark,
-    quiet: true, stopped: 'you stop reading',
+    turns,
+    effort: 'read',
+    activity: { ...bookmark, kind: 'read' },
+    quiet: true,
+    stopped: 'you stop reading',
     progress() {
       it.progress ??= {};
       it.progress[readKey] = Math.min(normalTime, (it.progress[readKey] ?? 0) + rate);
     },
     complete() {
       if (it.progress) delete it.progress[readKey];
-      if (dropped) g.magic.known = g.magic.known.filter(act => act !== dropped);
+      if (dropped) g.magic.known = g.magic.known.filter((act) => act !== dropped);
       if (!g.magic.known.includes(name)) g.magic.known.push(name);
       const learned = g.magic.learned[name];
-      g.magic.learned[name] = review || learned === 'clear' || status(g, 'meaning of the letter') ? 'clear' : 'dim';
+      g.magic.learned[name] =
+        review || learned === 'clear' || status(g, 'meaning of the letter') ? 'clear' : 'dim';
       delete g.effects['meaning of the letter'];
       if (it.name === 'large book' && !learned) loadResidue(g, 'deep blue', 1);
       g.logLine?.('the ' + name);
@@ -163,21 +170,34 @@ const smallest = (g) =>
         ['tiny', 'small', 'medium', 'large'].indexOf(b.size),
     )[0];
 const lasting = (g, s, n) => () => affect(g, s, n);
+const mapSpells = new Set([
+  'birth of the seed',
+  'wild heart',
+  'voice of peace',
+  'eternal moment',
+  'return of the shadow',
+  'truth of the shadow',
+  'gaze of justice',
+]);
+const creatureSpells = new Set([...mapSpells, 'gift of the wound']);
+
 function usesFor(g, s) {
   const it = hand(g),
     room = here(g);
-  const animals = bodies(g, g.depth, g.room).filter((e) => los(room.tiles, g.x, g.y, e.x, e.y));
-  const visible = animals.filter(
-    (e) =>
-      distance(e, g) <= 1 ||
-      room.lights?.some((p) => distance(p, e) <= (p.radius ?? 2)) ||
-      g.items.some((i) => i.lit && distance(e, g) <= i.radius) ||
-      status(g, 'dark gaze'),
-  );
-  const near = animals.filter((e) => distance(e, g) <= 1);
+  const occupants = creatureSpells.has(s) ? bodies(g, g.depth, g.room) : [];
+  const seen = occupants.length ? vision(g) : [];
+  const footprint = (entity, test) => {
+    for (let y = entity.y; y < entity.y + (entity.height || 1); y++)
+      for (let x = entity.x; x < entity.x + (entity.width || 1); x++) if (test(x, y)) return true;
+    return false;
+  };
+  const animals = occupants.filter((e) => footprint(e, (x, y) => los(room.tiles, g.x, g.y, x, y)));
+  const visible = occupants.filter((e) => footprint(e, (x, y) => seen[y * 7 + x]));
+  const near = animals.filter((e) => footprint(e, (x, y) => distance({ x, y }, g) <= 1));
   const bed = room.features.find((f) => f.kind === 'bed' && distance(f, g) <= 1);
   const one = (run) => (run ? [{ run }] : []);
-  const each = (list, apply) => list.map((target) => ({ target: target.name, run: () => apply(target) }));
+  const each = (list, apply) =>
+    list.map((target) => ({ target: target.name, subject: target, run: () => apply(target) }));
   switch (s) {
     case 'inner fire':
       return one(() => {
@@ -251,6 +271,8 @@ function usesFor(g, s) {
           if (w.grade >= 3 && e.size === 'small') continue;
           choices.push({
             target: w.name + ' · ' + e.name,
+            subject: e,
+            other: w,
             cost: w.grade >= 3 ? 5 : 3,
             run: () => {
               (e.injuries ??= []).push(w);
@@ -268,6 +290,7 @@ function usesFor(g, s) {
         for (const [key, d] of Object.entries(g.illnesses))
           choices.push({
             target: key + ' · ' + e.name,
+            subject: e,
             run: () => {
               (e.illnesses ??= {})[key] = d;
               e.taint = (e.taint ?? 0) + 3;
@@ -280,6 +303,7 @@ function usesFor(g, s) {
           if (n >= 4)
             choices.push({
               target: ['belly', 'heart', 'head'][seat] + ' · ' + e.name,
+              subject: e,
               cost: 5,
               run: () => {
                 g.residue[seat] = Math.max(g.residueFloor[seat], g.residue[seat] - 4);
@@ -426,6 +450,8 @@ function usesFor(g, s) {
         for (const right of filled.slice(j + 1)) {
           choices.push({
             target: left.name + ' + ' + right.name,
+            subject: left,
+            other: right,
             run: () => {
               const mix = { doses: [] };
               for (const d of [...left.doses, ...right.doses]) addDose(mix, d);
@@ -530,18 +556,17 @@ function casting(g, s) {
   const seat = ['vital magic', 'prayer', 'divination'].indexOf(s.school);
   const likes =
     Number(here(g).color === color) + Number(g.items.some((i) => i.color === color && i.slot === 'hand'));
-  const doubts =
-    Number(g.magic.learned[s.name] !== 'clear') +
-    Math.max(0, s.degree - degree) +
-    Number(g.mood >= 0.5) +
-    Number(g.energy <= 2) +
-    Number(g.residue[seat] >= 8) +
-    Number(g.injuries.some((w) => w.grade >= 3)) +
-    Number(mode === 'hurry' && s.turns > 1) -
-    Number(mode === 'care') -
-    Number(status(g, 'resolute')) -
-    likes;
-  return { color, turns, energy, risk: Math.max(0, Math.min(4, doubts)) };
+  const doubts = [
+    ...(g.magic.learned[s.name] !== 'clear' ? ['dim'] : []),
+    ...Array(Math.max(0, s.degree - degree)).fill('unready'),
+    ...(g.mood >= 0.5 ? ['stirred'] : []),
+    ...(g.energy <= 2 ? ['winded'] : []),
+    ...(g.residue[seat] >= 8 ? [['sickness', 'melancholy', 'madness'][seat]] : []),
+    ...(g.injuries.some((w) => w.grade >= 3) ? ['weak'] : []),
+    ...(mode === 'hurry' && s.turns > 1 ? ['hurried'] : []),
+  ];
+  const risk = doubts.length - Number(mode === 'care') - Number(status(g, 'resolute')) - likes;
+  return { color, turns, energy, doubts, risk: Math.max(0, Math.min(4, risk)) };
 }
 function badAct(g, name) {
   switch (name) {
@@ -673,7 +698,163 @@ function actReport(g, name) {
   ];
   return fields.filter(Boolean).join(' · ');
 }
-export function spellActions(g) {
+export function spellPage(g, page, to, back) {
+  if (page.id === 'byHeart')
+    return {
+      title: 'acts by heart',
+      lines: [],
+      options: g.magic.known.map((name) => to('the ' + name, { id: 'spell', name })),
+    };
+  const name = page.name;
+  const spell = ACTS[name];
+  const c = casting(g, spell),
+    mode = g.magic.pace ?? 'plain';
+  const after = g.love - spell.cost;
+  const lines = [
+    actReport(g, name),
+    after < 0 ? 'too little love' : after === 0 ? 'last' : after + ' love left',
+    ...new Set(c.doubts),
+    ...(g.magic.misses?.[name] ?? []).map((kind) => kind + ' · no answer'),
+  ];
+  const choices = spellActions(g, true).filter((action) => action.spell === name);
+  const options = choices.map((action) => ({
+    ...action,
+    spell: null,
+    label: choices.length === 1 ? 'do it' : 'do it' + action.label.slice(('the ' + name).length),
+  }));
+  for (const [pace, label] of [
+    ['plain', 'plain'],
+    ['care', 'take care'],
+    ['hurry', 'hurry'],
+  ]) {
+    if (pace !== mode)
+      options.push({
+        label,
+        run: () => {
+          g.magic.pace = pace;
+          return 0;
+        },
+      });
+  }
+  if (g.magic.known.includes(name))
+    options.push({
+      label: 'let go',
+      run: () => {
+        g.magic.known = g.magic.known.filter((held) => held !== name);
+        back();
+        return 0;
+      },
+    });
+  return { title: 'the ' + name, lines, options };
+}
+
+// A spell can outlast a tap, a move by its target or a browser checkpoint.
+export function castingJob(g, activity) {
+  const { name, target, subject, other, gift, price, energy, risk, origin } = activity;
+  const spell = ACTS[name];
+  const interrupted = () =>
+    (!activity.afraid && ['afraid', 'anguish'].includes(stateOfMind(g))) ||
+    Object.keys(origin).some((key) => origin[key] !== g[key]);
+  const stopped = 'the act breaks off';
+  return {
+    turns: activity.left,
+    effort: 'magic',
+    stopped,
+    activity,
+    interrupted,
+    complete() {
+      if (g.love < price || g.energy < energy) return g.logLine?.('too spent for the act');
+      if (gift && !g.items.includes(gift)) return g.logLine?.('the offering is gone');
+      const now = usesFor(g, name).find(
+        (choice) => choice.target === target && choice.subject === subject && choice.other === other,
+      );
+      if (activity.miss || !now) {
+        if (activity.miss && g.magic.learned[name] !== 'clear') {
+          const tried = ((g.magic.misses ??= {})[name] ??= []);
+          if (!tried.includes(activity.miss)) tried.push(activity.miss);
+        }
+        return g.logLine?.('nothing answers the act');
+      }
+      if (
+        (spell.god === 'OPHIEL' &&
+          !g.items.some((i) => i !== gift && i.slot !== 'hand' && i.slot !== 'worn')) ||
+        (spell.god === 'ARATRON' && g.belly < 0.25)
+      )
+        return g.logLine?.('the prayer goes unanswered');
+      if (gift) removeItem(g, gift);
+      g.love -= price;
+      g.energy -= energy;
+      paid(g, spell);
+      g.magic.learned[name] = 'clear';
+      const slips = chance(g.bodyRng, [0, 0.15, 0.35, 0.6, 0.85][risk]);
+      if (slips && !status(g, 'luck')) {
+        badAct(g, name);
+        g.logLine?.('slip');
+        return;
+      }
+      if (slips && --g.effects.luck.power <= 0) delete g.effects.luck;
+      if (spell.school === 'vital magic' && g.magic.lastVital) delete g.effects[g.magic.lastVital];
+      now.run();
+      if (spell.school === 'vital magic')
+        g.magic.lastVital = { 'long breath': 'holding breath', 'wild heart': 'enraged' }[name] ?? name;
+    },
+  };
+}
+
+function castRequest(g, name, c, price, gift) {
+  return {
+    kind: 'cast',
+    name,
+    price,
+    gift,
+    energy: c.energy,
+    risk: c.risk,
+    left: c.turns,
+    afraid: ['afraid', 'anguish'].includes(stateOfMind(g)),
+    origin: { depth: g.depth, room: g.room, x: g.x, y: g.y },
+  };
+}
+
+export function aimSpell(g, square) {
+  const request = g.aiming;
+  const { name } = request;
+  const self = distance(g, square) === 0;
+  if (self && name !== 'wild heart') {
+    g.aiming = null;
+    g.logLine?.('you lower your gaze');
+    return 0;
+  }
+  const nearby = name === 'birth of the seed' || name === 'wild heart';
+  const room = here(g);
+  const index = square.y * 7 + square.x;
+  const inReach = nearby
+    ? distance(g, square) <= 1
+    : name === 'voice of peace'
+      ? los(room.tiles, g.x, g.y, square.x, square.y)
+      : vision(g)[index];
+  if (!inReach) {
+    g.logLine?.(nearby ? 'too far to reach' : 'beyond your reach');
+    return 0;
+  }
+  const option = usesFor(g, name).find((o) =>
+    o.subject ? occupies(o.subject, square.x, square.y) : self && name === 'wild heart',
+  );
+  if (!option && g.magic.learned[name] === 'clear') {
+    g.logLine?.('choose a target for the act');
+    return 0;
+  }
+  g.aiming = null;
+  const ground = room.features.find((f) => f.x === square.x && f.y === square.y);
+  return castingJob(g, {
+    ...request,
+    kind: 'cast',
+    target: option?.target,
+    subject: option?.subject,
+    miss: option ? null : (ground?.name ?? ground?.kind ?? room.tiles[index]),
+  });
+}
+
+export function spellActions(g, aimSpells = false) {
   const list = [];
   for (const name of g.magic.known) {
     const s = ACTS[name],
@@ -684,7 +865,7 @@ export function spellActions(g) {
       status(g, 'still') ||
       status(g, 'swallowed') ||
       g.energy < c.energy ||
-      g.love < s.cost
+      g.love <= 0
     )
       continue;
     if (
@@ -695,7 +876,10 @@ export function spellActions(g) {
       continue;
     if (s.school === 'prayer' && status(g, 'mute')) continue;
     if ((s.god === 'OPHIEL' && !smallest(g)) || (s.god === 'ARATRON' && g.belly < 0.25)) continue;
-    for (const option of usesFor(g, name)) {
+    const options = usesFor(g, name);
+    const aimed = aimSpells && mapSpells.has(name);
+    const canTry = options.length > 0 || g.magic.learned[name] === 'dim';
+    for (const option of aimed && canTry ? [{}] : options) {
       const cost = option.cost ?? s.cost;
       const offering = g.items.find(
         (i) => i.color === c.color && ['plant', 'fungus', 'small', 'stone'].includes(i.kind) && i !== hand(g),
@@ -713,40 +897,25 @@ export function spellActions(g) {
             price +
             ' love' +
             (gift ? ' + ' + gift.name : ''),
-          run: () => ({
-            turns: c.turns,
-            effort: 'magic',
-            complete: () => {
-              if (g.love < price || g.energy < c.energy) return;
-              if (gift && !g.items.includes(gift)) return;
-              // An animal may have moved or wandered away during a long cast.
-              const now = usesFor(g, name).find((v) => v.target === option.target);
-              if (!now) return;
-              if (
-                (s.god === 'OPHIEL' &&
-                  !g.items.some((i) => i !== gift && i.slot !== 'hand' && i.slot !== 'worn')) ||
-                (s.god === 'ARATRON' && g.belly < 0.25)
-              )
-                return;
-              if (gift) removeItem(g, gift);
-              g.love -= price;
-              g.energy -= c.energy;
-              paid(g, s);
-              g.magic.learned[name] = 'clear';
-              const slips = chance(g.bodyRng, [0, 0.15, 0.35, 0.6, 0.85][c.risk]);
-              if (slips && !status(g, 'luck')) {
-                badAct(g, name);
-                g.logLine?.('slip');
-                return;
-              }
-              if (slips && --g.effects.luck.power <= 0) delete g.effects.luck;
-              if (s.school === 'vital magic' && g.magic.lastVital) delete g.effects[g.magic.lastVital];
-              now.run();
-              if (s.school === 'vital magic')
-                g.magic.lastVital =
-                  { 'long breath': 'holding breath', 'wild heart': 'enraged' }[name] ?? name;
-            },
-          }),
+          spell: name,
+          color: colors[s.school],
+          run: () => {
+            const request = castRequest(g, name, c, price, gift);
+            if (aimed) {
+              g.aiming = { ...request, kind: 'spell' };
+              g.page = null;
+              g.stack = [];
+              g.going = null;
+              g.logLine?.('the ' + name + ' · tap a square');
+              return 0;
+            }
+            return castingJob(g, {
+              ...request,
+              target: option.target,
+              subject: option.subject,
+              other: option.other,
+            });
+          },
         });
       }
     }
@@ -754,12 +923,15 @@ export function spellActions(g) {
   if (g.magic.known.length) {
     list.push({
       label: 'acts by heart',
-      run: () => ({
-        report: {
-          title: 'acts by heart',
-          lines: g.magic.known.map((n) => 'the ' + n + ' · ' + actReport(g, n)),
-        },
-      }),
+      run: () =>
+        aimSpells
+          ? { page: { id: 'byHeart' } }
+          : {
+              report: {
+                title: 'acts by heart',
+                lines: g.magic.known.map((n) => 'the ' + n + ' · ' + actReport(g, n)),
+              },
+            },
     });
     const paces = ['plain', 'care', 'hurry'];
     const next = paces[(paces.indexOf(g.magic.pace ?? 'plain') + 1) % 3];
@@ -786,5 +958,5 @@ export function spellActions(g) {
       label: 'the truth of the shadow · ' + g.magic.revelation.title,
       run: () => ({ report: g.magic.revelation }),
     });
-  return list;
+  return list.map((action) => ({ ...action, starOnly: true }));
 }

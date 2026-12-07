@@ -7,6 +7,7 @@ import {
   diseaseWords,
   foodExposure,
   illnessWeakness,
+  keepsStill,
 } from './resources-conditions.js';
 import { visibleHostile } from './perception.js';
 import { here, resettle } from './resources-carry.js';
@@ -250,8 +251,8 @@ export function attributes(g, includeReadings = true) {
   if (status(g, 'burning') || (fire && !bridge && !status(g, 'fireproof'))) values.push('burning');
   if (status(g, 'poisoned')) values.push('poisoned');
   if (tier(g, 0) === 4) values.push('putrid');
-  if (g.belly <= 0) values.push('starving');
-  else if (g.belly < 0.5) values.push('hungry');
+  if (g.belly <= 0 && g.cicadas !== 'singing') values.push('starving');
+  else if (g.belly < 0.5 && g.cicadas !== 'singing') values.push('hungry');
   else if (g.belly >= 1.5) values.push('full');
   if (g.vigourLost > 0)
     values.push(['', 'weakened', 'starved', 'wasted', 'exhausted'][Math.min(4, g.vigourLost)]);
@@ -313,9 +314,7 @@ export function tickPhysiology(g, effort = 'wait') {
   conditionsTurn(g, effort);
   const weak = weakness(g),
     cap = Math.max(0, Math.floor((8 - weak) / (status(g, 'dependent') ? 2 : 1)));
-  const still =
-    !g.illnesses.dance &&
-    ['wait', 'rest', 'read', 'study', 'eat', 'sleep', 'tend', 'speak', 'magic'].includes(effort);
+  const still = !g.illnesses.dance && keepsStill(effort);
   let spent = 0;
   if ((effort === 'move' || effort === 'hardStep' || effort === 'attack') && status(g, 'dead face')) {
     delete g.effects['dead face'];
@@ -349,8 +348,10 @@ export function tickPhysiology(g, effort = 'wait') {
     0,
     g.belly - ((status(g, 'fed') ? 0.5 : status(g, 'dry') ? 2 : 1) * appetite(g)) / 300 - spent / 160,
   );
-  if (g.belly === 0 && beforeMeal > 0) g.logLine?.('[you are starving]', 'bad');
-  else if (g.belly < 0.5 && beforeMeal >= 0.5) g.logLine?.('[you are hungry]');
+  if (g.cicadas !== 'singing') {
+    if (g.belly === 0 && beforeMeal > 0) g.logLine?.('[you are starving]', 'bad');
+    else if (g.belly < 0.5 && beforeMeal >= 0.5) g.logLine?.('[you are hungry]');
+  }
   if (g.belly === 0 && ++g.emptyTurns >= 250) {
     if (g.vigourLost < 4)
       g.logLine?.('[you are ' + ['weakened', 'starved', 'wasted', 'exhausted'][g.vigourLost] + ']', 'bad');

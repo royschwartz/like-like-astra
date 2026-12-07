@@ -2,6 +2,7 @@ import { frame, light, litFov } from '../src/fov.js';
 import { CONFIG } from '../src/config.js';
 import { TEXT } from '../src/text.js';
 import { paintEsoteric } from '../esoteric/edition.js';
+import { passageFloor } from '../esoteric/terrain.js';
 import { animalName, recognizeNearby } from './life-watch.js';
 import { entitiesAt } from './life.js';
 import { brokenWord, playerLight, status } from './resources.js';
@@ -98,6 +99,7 @@ function featureMark(f, g) {
   if (f.way === 'chimney') return markGlyph('rock chimney', '|', 'white');
   if (f.way === 'root' && f.kind === 'hole') return { name: 'root, hole', base: 'hole', color: 'deep green' };
   if (f.kind === 'crystal') return markGlyph(f.size + ' crystal', f.size === 'great' ? '✧' : '*', 'white');
+  if (f.kind === 'pool') return markGlyph(name, '~', f.dose?.color ?? f.color);
   if (f.kind === 'goldenDoor')
     return f.locked
       ? { name: 'golden door, shut', base: 'golddoor' }
@@ -125,6 +127,11 @@ function featureMark(f, g) {
       : condition
         ? TEXT.readout.modified(condition, name)
         : name;
+    if (it.kind === 'vessel') {
+      const transparent = ['vial', 'flask', 'jar', 'wine bottle', 'bottle'].includes(it.name);
+      const liquid = transparent && it.doses?.[0]?.color;
+      return markGlyph(liquid ? label + ' · ' + liquid : label, '!', liquid || null);
+    }
     const glyph = it.damage
       ? '↑'
       : it.kind === 'bag'
@@ -238,7 +245,7 @@ function livingMark(g, e, x, y) {
 }
 export function obstacles(room) {
   const t = room.tiles.slice();
-  for (const f of room.features) if (f.kind === 'hole') t[f.y * 7 + f.x] = 'hole';
+  for (const f of room.features) if (f.kind === 'hole' && !f.hatch?.shut) t[f.y * 7 + f.x] = 'hole';
   for (const f of room.features) if (f.kind === 'bridge') t[f.y * 7 + f.x] = 'floor';
   for (const f of room.features)
     if (fixtureBlocks(f)) t[f.y * 7 + f.x] = ['bed', 'chest', 'closet'].includes(f.kind) ? f.kind : 'chest';
@@ -309,6 +316,13 @@ export function vision(g, illumination) {
 }
 function roomMark(g, room, x, y) {
   const f = featureAt(room, { x, y });
+  if (f?.kind === 'hole' && f.hatch?.shut) {
+    const onLid = room.features.find((p) => p.kind === 'item' && p.x === x && p.y === y);
+    if (onLid) {
+      const mark = featureMark(onLid, g);
+      return { ...mark, name: mark.name + ' · hatch, shut' };
+    }
+  }
   const m =
     f && !f.depleted && !((f.stock?.count ?? 1) <= 0)
       ? featureMark(f, g)
@@ -427,6 +441,7 @@ export function paintAstra(cell, x, y, env) {
       y,
       env,
     );
+    if (paint.passage) paint.mask = passageFloor(paint.passage);
     if (m.color) paint.fg = ink;
     if (m.cold && paint.glints) paint.glintInk = 'var(--stone)';
   } else

@@ -68,6 +68,7 @@ export function free(g, e, depth, room, x, y, spawn = false) {
             f.x === sx &&
             f.y === sy &&
             !['item', 'carcass', 'stock', 'lantern'].includes(f.kind) &&
+            !(f.kind === 'hole' && f.hatch?.shut) &&
             !(f.kind === 'ceiling' && f.abyss),
         )
       )

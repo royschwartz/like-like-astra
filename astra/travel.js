@@ -6,7 +6,7 @@ import { chance } from '../src/rng.js';
 import { CONFIG } from '../src/config.js';
 import { affect } from './resources-body.js';
 import { takeItem, wound, status } from './resources.js';
-import { openBlastHole, environmentAt } from './world.js';
+import { openBlastHole, environmentAt, hasGoldenKey } from './world.js';
 import { soundAt } from './world-environment.js';
 
 export const roomOf = (g) => g.dungeon.levels[g.depth].rooms[g.room];
@@ -107,13 +107,16 @@ function useClimb(g, gear, fixture, other) {
   }
   return !parted;
 }
-function openLanding(g, place, choices) {
+export function freeLanding(g, place, choices, lifting = null) {
   const r = g.dungeon.levels[place.depth].rooms[place.room],
     residents = bodies(g, place.depth, place.room);
-  const empty = (p) =>
-    !residents.some((e) => occupies(e, p.x, p.y)) &&
-    r.tiles[p.y * 7 + p.x] !== 'wall' &&
-    !r.features.some((f) => at(f, p) && (fixtureBlocks(f) || f.kind === 'hole'));
+  const empty = (p) => {
+    if (r.tiles[p.y * 7 + p.x] === 'wall' || residents.some((e) => occupies(e, p.x, p.y))) return false;
+    const surface = r.features.filter((f) => at(f, p));
+    if (surface.some(fixtureBlocks)) return false;
+    if (surface.some((f) => f.kind === 'bridge')) return true;
+    return !surface.some((f) => f.kind === 'hole' && (!f.hatch?.shut || f === lifting));
+  };
   if (!choices && empty(place)) return place;
   const points =
     choices ?? Array.from({ length: 25 }, (_, i) => ({ x: (i % 5) + 1, y: Math.floor(i / 5) + 1 }));
@@ -178,7 +181,7 @@ function jumpDown(g, hole) {
     effort: 'climb',
     effortTurns: 0,
     complete() {
-      const landing = openLanding(g, hole.to);
+      const landing = freeLanding(g, hole.to);
       if (!landing) {
         g.logLine('the landing is occupied');
         return;
@@ -261,8 +264,7 @@ export function travelActions(g, target) {
     const add = (label, run, meta = {}) => options.push({ label, at: f, color: 'deep-blue', run, ...meta });
     const firstOption = options.length;
     if (f.locked) {
-      const key = g.items.find((i) => i.name === 'golden key' || i.key === 'goldenKey');
-      if (key)
+      if (hasGoldenKey(g.items))
         add('unlock', () => {
           f.locked = false;
           return 1;
@@ -277,9 +279,36 @@ export function travelActions(g, target) {
           effort: 'work',
           effortTurns: 1,
           complete() {
+            const upstairs = below ? room : roomOf({ ...g, ...f.to });
+            const downstairs = below ? roomOf({ ...g, ...f.to }) : room;
+            const top = below ? f : other,
+              foot = below ? other : f;
+            const topLevel = below ? g.depth : f.to.depth;
+            if (top && bodies(g, topLevel, upstairs.id).some((e) => occupies(e, top.x, top.y))) {
+              g.logLine('something weighs on the lid');
+              return;
+            }
+            if (below && at(g, top)) {
+              const place = { depth: g.depth, room: g.room, x: g.x, y: g.y };
+              const rim = freeLanding(g, place, null, top);
+              if (!rim || !near(rim, top)) {
+                g.logLine('no room to lift the hatch');
+                return;
+              }
+              g.x = rim.x;
+              g.y = rim.y;
+            }
             soundAt(g.dungeon.levels[g.depth], g.room);
             f.hatch.shut = false;
             if (other?.hatch) other.hatch.shut = false;
+            if (top && foot) {
+              for (const item of upstairs.features.filter((p) => p.kind === 'item' && at(p, top))) {
+                upstairs.features.splice(upstairs.features.indexOf(item), 1);
+                item.x = foot.x;
+                item.y = foot.y;
+                downstairs.features.push(item);
+              }
+            }
             g.logLine('the hatch opens');
           },
         }),
@@ -298,7 +327,7 @@ export function travelActions(g, target) {
     const ledge = chamberReturn
       ? chamberLedge(destinationRoom, other)
       : !below && other?.abyss
-        ? openLanding(g, f.to, rims(destinationRoom, other))
+        ? freeLanding(g, f.to, rims(destinationRoom, other))
         : null;
     if (!below && other?.abyss && !ledge) continue;
     if (chamberReturn && !ledge) continue;
@@ -347,7 +376,7 @@ export function travelActions(g, target) {
             // A rope parting on the ascent drops you back to its foot.
             if ((!parted && !slide) || below) {
               const landing = stairs ? stairLanding(f.to) : { ...f.to, ...ledge };
-              const clear = stairs || f.abyss || below ? openLanding(g, landing) : landing;
+              const clear = freeLanding(g, landing);
               if (!clear) {
                 g.logLine('the landing is occupied');
                 return;

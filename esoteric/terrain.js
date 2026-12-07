@@ -206,21 +206,27 @@ const pillar = stamp(5, 3, `.........####.
 ........###.
 .........#`);
 
-const pips = [
-  stamp(14, 14, `.##
+const floorPips = [
+  [14, 14, `.##
 ####
-.##`),
-  stamp(15, 14, `.#.
+.##`],
+  [15, 14, `.#.
 ###
-###`),
-  stamp(14, 15, `..#.
+###`],
+  [14, 15, `..#.
 .###
 ###.
-.##`),
-  stamp(15, 15, `.##
+.##`],
+  [15, 15, `.##
 ###
-.##`),
+.##`],
 ];
+
+function pipAt(i, dx = 0, dy = 0) {
+  const [left, top, drawing] = floorPips[i];
+  return stamp(left + dx, top + dy, drawing);
+}
+const pips = floorPips.map((_, i) => pipAt(i));
 
 // The grass has its own 48-pixel grid. One unit is two pixels in the
 // drawing: green (#), white (+), and open space between the two tips.
@@ -301,6 +307,15 @@ function rotate(degrees) {
 }
 
 const floorMasks = pips.map((path) => mask(path));
+
+// A passage continues the cave floor across the gap with the same three
+// footprints of ink as its stones. Leave the cave walls exactly where they are.
+const horizontalPassage = mask(pipAt(1, -10, 1) + pipAt(0) + pipAt(3, 10, -1));
+const verticalPassage = mask(pipAt(3, -1, -10) + pipAt(0) + pipAt(1, 1, 10));
+export function passageFloor(side) {
+  return side === 'east' || side === 'west' ? horizontalPassage : verticalPassage;
+}
+
 const caps = [0, 90, 180, 270].map((angle) => mask(end, rotate(angle)));
 const corners = [0, 90, 180, 270].map((angle) => mask(bend, rotate(angle)));
 const forks = [0, 90, 180, 270].map((angle) => mask(fork, rotate(angle)));

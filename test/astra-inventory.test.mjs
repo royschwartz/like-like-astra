@@ -546,3 +546,93 @@ test('the same meal keeps twice as long in a functioning cooler, even after the 
   assert.equal(boxed.age, 5);
   assert.equal(looseMeal.age, 10);
 });
+
+test('the shut workshop hatch catches an ordinary item, a sealed bottle and a glass vial before it opens', () => {
+  const g = start(),
+    workshop = g.dungeon.levels[2].rooms[5],
+    hatch = workshop.features.find((f) => f.hatch?.shut),
+    below = g.dungeon.levels[hatch.to.depth].rooms[hatch.to.room];
+  Object.assign(g, { depth: 2, room: 5, x: hatch.x - 1, y: hatch.y });
+  const dagger = newItem('dagger'),
+    dose = { color: 'light green', weight: 1 },
+    bottle = newItem('bottle', { doses: [dose] }),
+    vial = newItem('vial', { doses: [{ ...dose }] });
+  for (const item of [newItem('pants'), dagger, bottle, vial]) takeItem(g, item);
+  function throwAtLid(item) {
+    act(g, { type: 'menu', id: 'inv' });
+    choose(g, item.name);
+    choose(g, 'throw');
+    act(g, { type: 'travel', x: hatch.x, y: hatch.y });
+  }
+  for (const item of [dagger, bottle, vial]) {
+    throwAtLid(item);
+    assert.ok(workshop.features.some((f) => f.item === item && f.x === hatch.x && f.y === hatch.y));
+    assert.ok(!below.features.some((f) => f.item === item));
+    act(g, { type: 'menu', id: 'act' });
+    choose(g, 'take ' + item.name);
+    assert.ok(g.items.includes(item));
+  }
+  assert.deepEqual(bottle.doses, [dose]);
+  assert.equal(vial.wear, 3);
+  assert.deepEqual(vial.doses, []);
+  act(g, { type: 'menu', id: 'act' });
+  choose(g, 'open hatch');
+  if (event(g)) choose(g, 'back');
+  throwAtLid(dagger);
+  assert.ok(below.features.some((f) => f.item === dagger && f.x === hatch.to.x && f.y === hatch.to.y));
+});
+
+test('the hopper, liquid or gas lever and spout preserve selected objects and cost nothing until the squeeze', async () => {
+  const { storeCarried } = await import('../astra/resources-carry.js');
+  const { materials } = await import('../astra/resources-matter.js');
+  const g = start(),
+    workshop = g.dungeon.levels[2].rooms[5],
+    machine = workshop.features.find((f) => f.kind === 'squeezer');
+  Object.assign(g, { depth: 2, room: 5, x: machine.x - 1, y: machine.y });
+  const pack = newItem('satchel'),
+    rope = newItem('rope'),
+    first = { ...materials['glowing grass'], weight: 1 },
+    second = { ...materials['glowing grass'], weight: 3 },
+    full = newItem('vial', { doses: [{ color: 'red', weight: 1 }] }),
+    empty = newItem('vial'),
+    gas = newItem('canister');
+  for (const item of [newItem('pants'), pack, rope, first, second, full, empty, gas]) takeItem(g, item);
+  if (empty.slot !== 'pack') storeCarried(g, pack, empty);
+  const turn = g.turn;
+  act(g, { type: 'travel', x: machine.x, y: machine.y });
+  choose(g, 'put in hopper');
+  assert.equal(event(g).id, 'astra-hopper');
+  const pickSecond = () => {
+    const index = event(g).options.findLastIndex((o) => o.label === 'glowing grass');
+    act(g, { type: 'choose', index });
+  };
+  pickSecond();
+  choose(g, 'squeeze to gas');
+  assert.ok(event(g).options.some((o) => o.label === 'canister'));
+  assert.ok(!event(g).options.some((o) => o.label === 'vial'));
+  choose(g, 'back');
+  assert.equal(event(g).id, 'astra-squeeze');
+  choose(g, 'back');
+  assert.equal(event(g).id, 'astra-hopper');
+  choose(g, 'back');
+  assert.equal(event(g).id, 'astra-feature');
+  assert.equal(g.turn, turn);
+  assert.equal(machine.charges, 3);
+  choose(g, 'put in hopper');
+  pickSecond();
+  choose(g, 'squeeze to liquid');
+  assert.equal(event(g).options.filter((o) => o.label === 'vial').length, 1);
+  choose(g, 'vial');
+  assert.equal(machine.charges, 2);
+  assert.equal(g.turn, turn + 5);
+  assert.equal(rope.slot, 'hand');
+  assert.equal(empty.slot, 'pack');
+  assert.deepEqual(empty.doses, [{ color: 'light green', weight: 3, source: 'glowing grass' }]);
+  assert.equal(full.doses[0].color, 'red');
+  assert.ok(g.items.includes(first));
+  assert.ok(!g.items.includes(second));
+  act(g, { type: 'menu', id: 'act' });
+  choose(g, 'put in hopper');
+  choose(g, 'glowing grass');
+  assert.equal(event(g).options.find((o) => o.label === 'squeeze to gas').disabled, true);
+});

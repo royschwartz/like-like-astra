@@ -1,4 +1,6 @@
-import { TOP_FLOOR } from '../src/gen.js';
+import { backTo, TOP_FLOOR } from '../src/gen.js';
+import { TEXT } from '../src/text.js';
+import { collectGround } from './resources-carry.js';
 
 // The original bedroom, before anything moves. The chest faces west into the
 // room. A belt and pocketed pants let the player choose what to take downstairs.
@@ -80,18 +82,29 @@ export function furnitureActions(g, room, target) {
     for (const push of [false, true]) {
       const x = push ? f.x + dx : g.x - dx;
       const y = push ? f.y + dy : g.y - dy;
+      const box = push ? { x, y } : g;
       if (
-        room.tiles[y * 7 + x] !== 'floor' ||
-        room.features.some((p) => p.x === x && p.y === y && (!push || p.kind !== 'hole'))
+        room.tiles[box.y * 7 + box.x] !== 'floor' ||
+        room.features.some((p) => p.x === box.x && p.y === box.y && p.kind !== 'hole')
       )
         continue;
+      if (
+        !push &&
+        (room.tiles[y * 7 + x] !== 'floor' ||
+          room.features.some(
+            (p) => p.x === x && p.y === y && ['bed', 'closet', 'chest', 'hole'].includes(p.kind),
+          ))
+      )
+        continue;
+      const verb = push ? 'push' : 'pull';
+      const name = TEXT.readout.who[f.kind];
       options.push({
-        label: push ? 'push' : 'pull',
+        label: TEXT.ability[verb](name),
         at: f,
         color: 'red',
         run() {
           if (g.energy < 2) {
-            g.logLine('spent');
+            g.logLine(TEXT.log.spent);
             return 0;
           }
           const previous = { x: f.x, y: f.y };
@@ -100,17 +113,9 @@ export function furnitureActions(g, room, target) {
             (p) => p.kind === 'hole' && p.x === previous.x && p.y === previous.y,
           );
           if (!push || !uncoversHole) Object.assign(g, push ? previous : { x, y });
-          for (const [dir, sx, sy] of [
-            ['n', 0, -1],
-            ['s', 0, 1],
-            ['w', -1, 0],
-            ['e', 1, 0],
-          ]) {
-            if (room.tiles[(f.y + sy) * 7 + f.x + sx] === 'wall') {
-              f.back = dir;
-              break;
-            }
-          }
+          backTo({ t: room.tiles }, f);
+          g.logLine(TEXT.log[verb](name));
+          collectGround(g);
           return { turns: 1, effort: 'push' };
         },
       });

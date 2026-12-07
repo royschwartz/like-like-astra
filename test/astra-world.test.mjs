@@ -18,6 +18,28 @@ function player(dungeon, depth, room, x, y) {
   return { dungeon, depth, room, x, y, crowns: [false, false, false], items: [], love: 10, logLine() {} };
 }
 
+test('the first east passage has a matching wall lantern; restoring a visited room preserves extinguished lamps', () => {
+  const dungeon = makeDungeon(7);
+  const room = dungeon.levels[1].rooms[4];
+  const east = (light) => light.kind === 'lantern' && light.x === 6 && light.y === 2;
+  const west = room.lights.find((l) => l.kind === 'lantern' && l.x === 0 && l.y === 2);
+  const original = room.lights.find(east);
+  assert.ok(original.radius > 0);
+  assert.equal(room.tiles[20], 'wall');
+  assert.equal(room.tiles[27], 'passage');
+  room.seen = Array(49).fill(true);
+  room.lights = room.lights.filter((l) => l !== original);
+  west.radius = 0;
+  restoreFirstFloor({ dungeon });
+  const added = room.lights.find(east);
+  assert.ok(added.radius > 0);
+  assert.equal(west.radius, 0);
+  added.radius = 0;
+  restoreFirstFloor({ dungeon });
+  assert.deepEqual(room.lights.filter(east), [added]);
+  assert.equal(added.radius, 0);
+});
+
 // Walk from the landing one square at a time, opening passages when reached.
 // A sealed approach must never hide a boss, a checkpoint, or another way down.
 function flood(dungeon, depth, start, crowns) {

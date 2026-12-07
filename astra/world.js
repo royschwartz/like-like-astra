@@ -225,6 +225,10 @@ export function restoreFirstFloor(g) {
   expandAbyss(dungeon, g);
   if (!(dungeon.firstFloorRevision >= 2)) restoreOriginalFirstFloor(dungeon);
   if (!(dungeon.firstFloorRevision >= 3)) restoreEasternShaft(g);
+  for (const [id, x, y] of FLOORS[1].lanterns) {
+    const lights = dungeon.levels[1].rooms[id].lights;
+    if (!lights.some((l) => l.x === x && l.y === y)) lights.push({ kind: 'lantern', x, y, radius: 4.5 });
+  }
 }
 function restoreOriginalFirstFloor(dungeon) {
   const original = dungeon.levels[1];
@@ -239,10 +243,6 @@ function restoreOriginalFirstFloor(dungeon) {
   const [stairs, hole] = FLOORS[1].down;
   for (const room of Object.values(original.rooms)) {
     if (room.wall === 'straight') room.style = 'tiled';
-  }
-  for (const [id, x, y] of FLOORS[1].lanterns) {
-    const lights = original.rooms[id].lights;
-    if (!lights.some((l) => l.x === x && l.y === y)) lights.push({ kind: 'lantern', x, y, radius: 4.5 });
   }
   const moved = restoreUnseenWay(dungeon, { depth: 1, room: 0, x: 2, y: 4 }, 'hole', hole);
   if (moved) {
@@ -455,6 +455,13 @@ export function openBlastHole(dungeon, pos) {
 function nearby(pos, target) {
   return Math.max(Math.abs(pos.x - target.x), Math.abs(pos.y - target.y)) <= 1;
 }
+export function hasGoldenKey(items) {
+  return items.some((stored) => {
+    const it = stored.item ?? stored;
+    return it.key === 'goldenKey' || it.key === 'key' || it.name === 'golden key' ||
+      it.kind === 'golden key' || (Array.isArray(it.contents) && hasGoldenKey(it.contents));
+  });
+}
 export function environmentActions(g, target) {
   const room = g.dungeon.levels[g.depth]?.rooms[g.room];
   if (!room) return [];
@@ -533,10 +540,7 @@ export function environmentActions(g, target) {
       });
       continue;
     }
-    if (
-      pass.kind === 'golden door' &&
-      !g.items.some((it) => it.key === 'goldenKey' || it.kind === 'golden key' || it.name === 'golden key')
-    )
+    if (pass.kind === 'golden door' && !hasGoldenKey(g.items))
       continue;
     const label = {
       door: 'open door',

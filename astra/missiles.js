@@ -112,8 +112,8 @@ export function release(g, to, events = []) {
     end.y === to.y &&
     !onSquare.some((f) => ['bridge', 'chest', 'closet'].includes(f.kind));
   if (glass) {
-    if (!down && missile.doses?.length) {
-      splashVessel(g, missile, end);
+    if (missile.doses?.length) {
+      splashVessel(g, missile, down ? hole.to : end);
       delete missile.stone;
     } else removeItem(g, missile);
     missile.doses = [];

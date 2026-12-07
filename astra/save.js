@@ -12,6 +12,8 @@ const headOf = (entry) => ({ revision: entry?.revision ?? 0, writer: entry?.writ
 const sameHead = (a, b) => a.revision === b.revision && a.writer === b.writer;
 
 function restore(world) {
+  if (world.reading) world.activity = { ...world.reading, kind: 'read' };
+  delete world.reading;
   restoreFirstFloor(world);
   restoreChamberLedge(world);
   restoreCarrying(world);
@@ -112,7 +114,7 @@ export async function openSave(indexedDB, journalStore, onConflict) {
           // Resume from the committed prefix. A continue or aimed throw
           // still needs its target while replaying an interrupted gesture.
           for (const action of journal.actions.slice(offset)) {
-            if (action.type === 'resume') { g.going = null; g.aiming = null; g.reading = null; }
+            if (action.type === 'resume') { g.going = null; g.aiming = null; g.activity = null; }
             else act(g, action);
           }
           const next = { writer, revision: journal.base.revision + journal.actions.length };
@@ -126,10 +128,10 @@ export async function openSave(indexedDB, journalStore, onConflict) {
         }
       }
       updateJournal();
-      resume = !!(g.going || g.aiming || g.reading);
+      resume = !!(g.going || g.aiming || g.activity);
       g.going = null;
       g.aiming = null;
-      g.reading = null;
+      g.activity = null;
       g.fullscreen = fullscreen ? false : null;
       return g;
     },

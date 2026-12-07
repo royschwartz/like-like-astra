@@ -78,7 +78,7 @@ const records = [
   ['leeches', 'small', 'red', 1, 0, 300],
   ['mosquitoes', 'small', 'white', 1, 0, 100],
   ['dance spiders', 'small', 'deep yellow', 5, 0, 300],
-  ['cicadas', 'small', 'light blue', 3, 0, 400],
+  ['cicadas', 'small', 'light blue', 3, 0, 1000],
   ['bees', 'small', 'light yellow', 3, 0, 200],
   ['hornets', 'small', 'red', 3, 0, 200],
   ['beetles', 'small', 'black', 3, 0.25, 300],

@@ -363,7 +363,12 @@ export function readyActions(g, it) {
         keepPage: true,
         run: () => changeDress(g, it),
       });
-  } else if (it.damage || it.bag || ['light', 'dynamite', 'book', 'ladder'].includes(it.kind)) {
+  } else if (
+    it.damage ||
+    it.bag ||
+    it.name === 'hand net' ||
+    ['light', 'dynamite', 'book', 'ladder'].includes(it.kind)
+  ) {
     if (it.slot !== 'hand' || stow(g, it))
       options.push({
         label: it.slot === 'hand' ? TEXT.item.unequip : TEXT.item.equip,

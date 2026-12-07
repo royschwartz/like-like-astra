@@ -61,3 +61,46 @@ test('a stale second tab resumes the current run without overwriting its invento
   await expect(tile(page, 'you')).toBeVisible();
   expect(await position(page)).toEqual({ ...newer, turn: newer.turn + 1 });
 });
+
+test('the first visit can reload offline with the player and both ends of the tied rope intact', async ({ page, context }) => {
+  const failed = [];
+  page.on('requestfailed', request => failed.push(request.url()));
+  page.on('pageerror', error => failed.push(error.message));
+  await wake(page);
+  await openTile(page, 'closet', 'closet');
+  await choose(page, 'rope');
+  await choose(page, 'back');
+  await openTile(page, 'hole', 'hole');
+  await choose(page, 'secure the rope and let it down');
+  await choose(page, 'climb down');
+  await expect(page.locator('#log')).toContainText('level 1 · soft grass');
+  await page.waitForFunction(() => !!navigator.serviceWorker.controller);
+  await page.waitForFunction(async () => {
+    const core = performance.getEntriesByType('resource').map(entry => entry.name)
+      .filter(url => url.startsWith(location.origin) && /\.js(?:\?|$)/.test(url));
+    return (await Promise.all([location.href, ...core].map(url => caches.match(url)))).every(Boolean);
+  });
+  const before = await position(page);
+  try {
+    await context.setOffline(true);
+    await page.reload();
+    await expect.poll(async () => ({ ready: await tile(page, 'you').isVisible(), failed }), { timeout: 12_000 })
+      .toEqual({ ready: true, failed: [] });
+    expect(await position(page)).toEqual(before);
+    await page.locator('#btn-act').tap();
+    await choose(page, 'climb up');
+    await expect(page.locator('#log')).toContainText('level 0 · chamber');
+    await openTile(page, 'hole', 'hole');
+    await choose(page, 'rope');
+    await choose(page, 'back');
+    await openTile(page, 'you', 'inventory');
+    await choose(page, 'rope');
+    await expect(event(page)).toContainText('6 yards');
+  } finally {
+    await context.setOffline(false);
+  }
+  const after = await position(page);
+  await page.reload();
+  await expect(event(page)).toContainText('6 yards');
+  expect(await position(page)).toEqual(after);
+});

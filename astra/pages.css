@@ -43,9 +43,12 @@
 #event .part-links.room-plan {
   display: grid;
   grid-template: repeat(3, 2.5em) / repeat(3, 2.5em);
+  --plan-gap: .35em;
+  gap: var(--plan-gap);
   margin: .25em 0 1em;
 }
 #event .room-plan .link {
+  position: relative;
   width: 100%;
   height: 100%;
   justify-content: center;
@@ -54,3 +57,14 @@
 }
 #event .room-plan .link::before { content: none; }
 #event .room-plan .link[data-here] { color: white; border-color: currentColor; }
+#event .room-plan .link[data-east]::before,
+#event .room-plan .link[data-south]::after {
+  content: '';
+  position: absolute;
+  margin: 0;
+  color: #999;
+}
+#event .room-plan .link[data-east]::before { left: 100%; top: 50%; width: var(--plan-gap); border-top: 1px solid; }
+#event .room-plan .link[data-south]::after { top: 100%; left: 50%; height: var(--plan-gap); border-left: 1px solid; }
+#event .room-plan .link[data-east='shut']::before { border-top-style: dotted; }
+#event .room-plan .link[data-south='shut']::after { border-left-style: dotted; }

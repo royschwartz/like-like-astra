@@ -7,7 +7,7 @@ import { STEP } from '../src/gen.js';
 import { makeRng, deriveSeed, chance } from '../src/rng.js';
 import { NEIGHBOURS, stepsFrom, walkDown, isStep } from '../src/path.js';
 import { flight, release } from './missiles.js';
-import { inventoryPage, storagePage, gainedItem } from './inventory.js';
+import { inventoryPage, storagePage, squeezerPage, gainedItem } from './inventory.js';
 import { menuPage, menuSettings, hudStats, abilityColor, abilityRow, senseControl, waitColor } from './menu.js';
 import { firstEncounter, firstGroundActions } from './life-first.js';
 import { lordPageLines, treeAtPassage, rootTollPage } from './life-domain.js';
@@ -15,10 +15,11 @@ import { animalName } from './life-watch.js';
 import { sensedRoom, worthSensing, visibleCreatures, visibleHostile, observeSquare } from './perception.js';
 import { collectGround } from './resources-carry.js';
 import { affect } from './resources-body.js';
+import { cicadaSong } from './resources-conditions.js';
 import { chamber, furnitureActions } from './chamber.js';
 import { crownSlots } from './crowns.js';
 import { planPage } from './plan.js';
-import { readingJob, readingRefusal } from './resources-magic.js';
+import { spellPage, aimSpell, castingJob, readingJob, readingRefusal } from './resources-magic.js';
 import {
   makeDungeon,
   passageDestination,
@@ -38,6 +39,8 @@ import {
   status,
   stepTime,
   tread,
+  mustDance,
+  danceStep,
   filtersAir,
   wound,
   revivalCost,
@@ -51,6 +54,7 @@ import {
   roomOf,
   featureAt,
   enter,
+  freeLanding,
   narrowLoad,
   travelActions,
   bridgeActions,
@@ -160,7 +164,7 @@ function restart(g) {
 function onDeath(g) {
   close(g);
   g.going = null;
-  g.reading = null;
+  g.activity = null;
   g.logLine(TEXT.log.youDie, 'bad');
   g.breathless = false;
   if (g.love === 0) {
@@ -231,25 +235,37 @@ function hazards(g, effort) {
   }
 }
 function spend(g, result, events) {
+  let job = typeof result === 'number' ? { turns: result } : result || {};
+  const dancing = job.turns > 0 && mustDance(g, job.effort ?? 'work');
+  if (dancing) {
+    const target = danceStep(g, job.effort ?? 'work');
+    g.going = null;
+    g.logLine(target ? 'your feet dance a step' : 'there is no room to dance');
+    job = target ? footfall(g, target) : { turns: 1, effort: 'idle' };
+  }
   const {
     turns = 0,
     effort = 'work',
     effortTurns = Infinity,
     complete,
-  } = typeof result === 'number' ? { turns: result } : result || {};
+  } = job;
   const start = pos(g);
   let completed = true;
   for (let i = 0; i < turns; i++) {
-    const health = g.hp, energy = g.energy, firstEvent = events.length;
+    const health = g.hp, energy = g.energy, mood = g.mood, firstEvent = events.length;
     g.turn++;
     tickBody(g, i < effortTurns ? effort : 'idle');
-    result?.progress?.();
+    job.progress?.();
     if (g.depth > 0) stepEnvironment(g.dungeon.levels[g.depth], g.dungeon);
     tickLife(g, events);
     hazards(g, effort);
     tickFuse(g);
     reportBreath(g, energy);
     g.mood = Math.max(0, g.mood - 0.002);
+    if (g.hp > 0 && g.hp < health)
+      g.mood = Math.min(1, Math.max(g.mood, 0.3) + (health - g.hp) * 0.05);
+    if (g.mood > mood && cicadaSong(g) === 'singing')
+      g.mood = mood + (g.mood - mood) / 2;
     if (g.hp <= 0) {
       onDeath(g);
       events.push({ type: 'death' });
@@ -257,18 +273,17 @@ function spend(g, result, events) {
       break;
     }
     if (g.hp < health) {
-      g.mood = Math.min(1, Math.max(g.mood, 0.3) + (health - g.hp) * 0.05);
       if (!events.slice(firstEvent).some(e => e.type === 'attack' && e.by === 'animal' && e.hit))
         events.push({ type: 'attack', by: 'animal', hit: true, x: g.x, y: g.y });
       g.going = null;
-      if (turns > 1 || result?.ongoing) {
-        if (result.stopped) g.logLine(result.stopped);
+      if (turns > 1 || job.ongoing) {
+        if (job.stopped) g.logLine(job.stopped);
         completed = false;
         break;
       }
     }
-    if (result?.interrupted?.() || (result?.quiet && visibleHostile(g))) {
-      if (result.stopped) g.logLine(result.stopped);
+    if (job.interrupted?.() || (job.quiet && visibleHostile(g))) {
+      if (job.stopped) g.logLine(job.stopped);
       completed = false;
       break;
     }
@@ -286,7 +301,7 @@ function spend(g, result, events) {
     g.stack = [];
     events.push({ type: g.depth > start.depth ? 'descend' : 'ascend' });
   }
-  return completed;
+  return completed && !dancing;
 }
 function exposed(g, target) {
   const room = roomOf(g);
@@ -300,13 +315,13 @@ function localActions(g, target) {
   return [
     ...travelActions(g, target),
     ...bridgeActions(g, target),
-    ...furnitureActions(g, room, target),
+    ...(!target ? furnitureActions(g, room) : []),
     ...environmentActions(g, target),
     ...firstGroundActions(g, target, () => visibleHostile(g)),
-    ...resourceActions(g, target, { includeStorage: false }),
+    ...resourceActions(g, target, { includeStorage: false, compactMachines: true, aimSpells: true }),
     ...lifeActions(g, target),
     ...(!target ? blastAction(g) : []),
-    ...(!target && (g.hp < g.maxHp || g.energy < 4) && !visibleHostile(g)
+    ...(!target && !g.illnesses?.dance && (g.hp < g.maxHp || g.energy < 4) && !visibleHostile(g)
       ? [button('rest', () => ({ turns: 10, effort: 'rest', quiet: true, stopped: TEXT.log.restStopped }), { color: 'flesh' })]
       : []),
   ].filter((a) => {
@@ -456,6 +471,15 @@ function pageContent(g) {
         lines: sensed.lines.map((text, passage) => ({ text, passage })),
       }, options };
     }
+    case 'byHeart':
+    case 'spell':
+      ({ title, lines, options } = spellPage(g, p, to, () => back(g)));
+      break;
+    case 'hopper':
+    case 'squeeze':
+    case 'spout':
+      ({ title, lines, options } = squeezerPage(g, p, to));
+      break;
     case 'feature': {
       const f = featureAt(room, p.target);
       title = squareDescription(g, p.target.x, p.target.y);
@@ -466,7 +490,7 @@ function pageContent(g) {
         id = f.kind === 'chest' || f.kind === 'closet' ? f.kind : id;
         title = contents.title;
         lines = contents.lines;
-        options = [...contents.options, ...options.filter((a) => a.label !== 'push' && a.label !== 'pull')];
+        options = [...contents.options, ...options];
       }
       if (f) lines.push(...machineStatus(g, f));
       if (f?.kind === 'throneDoor' || f?.kind === 'computer') {
@@ -522,18 +546,29 @@ function pageContent(g) {
   };
   return { event, options };
 }
-function readOn(g, events) {
-  const book = g.reading.it;
-  const reason = readingRefusal(g, book);
-  if (reason || visibleHostile(g)) {
-    g.reading = null;
-    g.logLine(reason ?? 'you stop reading');
-    return;
+function stopActivity(g) {
+  if (!g.activity) return;
+  g.logLine(g.activity.kind === 'read' ? 'you stop reading' : 'the act breaks off');
+  g.activity = null;
+}
+
+function continueActivity(g, events) {
+  const task = g.activity;
+  const reading = task.kind === 'read';
+  if (reading) {
+    const reason = readingRefusal(g, task.it) ?? (visibleHostile(g) ? 'you stop reading' : null);
+    if (reason) {
+      g.activity = null;
+      g.logLine(reason);
+      return;
+    }
   }
-  const job = readingJob(g, g.reading);
+  const job = reading ? readingJob(g, task) : castingJob(g, task);
+  if (job.interrupted?.()) return stopActivity(g);
   const done = job.turns === 1;
   const continued = spend(g, { ...job, turns: 1, ongoing: true, complete: done ? job.complete : null }, events);
-  if (!continued || done) g.reading = null;
+  if (!continued || done) g.activity = null;
+  else if (!reading) task.left--;
 }
 
 function runOption(g, option, events, paced = false) {
@@ -546,6 +581,10 @@ function runOption(g, option, events, paced = false) {
   if (result?.step) {
     close(g);
     move(g, result.step, events);
+    return;
+  }
+  if (result?.page) {
+    show(g, result.page, true);
     return;
   }
   if (result?.effect) events.push(result.effect);
@@ -564,10 +603,10 @@ function runOption(g, option, events, paced = false) {
   }
   const turns = typeof result === 'number' ? result : result?.turns;
   if (turns && previous === g.page && !option.keepPage) close(g);
-  if (paced && result?.bookmark) {
-    g.reading = result.bookmark;
-    g.logLine('you begin to read');
-    readOn(g, events);
+  if (paced && result?.activity && turns > 1) {
+    g.activity = result.activity;
+    g.logLine(g.activity.kind === 'read' ? 'you begin to read' : 'you begin the ' + g.activity.name);
+    continueActivity(g, events);
     return;
   }
   spend(g, result, events);
@@ -652,7 +691,12 @@ function cross(g, edge, dir, events) {
     g.logLine('too wide to pass with this load');
     return;
   }
-  enter(g, dest);
+  const landing = freeLanding(g, dest);
+  if (!landing || !near(landing, dest)) {
+    g.logLine('the far end is blocked');
+    return;
+  }
+  enter(g, landing);
   tread(g);
   events.push({ type: 'room', dir });
   const submerged = passage.kind === 'flooded' && !status(g, 'solid water') &&
@@ -723,22 +767,20 @@ function move(g, target, events, explicit = false) {
     spend(g, { turns: 1, effort: 'observe' }, events);
     return false;
   }
-  g.x = x;
-  g.y = y;
+  spend(g, footfall(g, target), events);
+  return true;
+}
+
+function footfall(g, target) {
+  const room = roomOf(g);
+  g.x = target.x;
+  g.y = target.y;
   collectGround(g);
   tread(g);
-  const water =
-    g.depth > 0 &&
+  const wading = g.depth > 0 && environmentAt(room, target.x, target.y).water >= 2 &&
     !room.features.some((p) => p.kind === 'bridge' && at(p, target)) &&
-    environmentAt(room, x, y).water &&
-    !status(g, 'solid water') &&
-    !g.items.some((it) => it.slot === 'worn' && it.name === 'life vest');
-  spend(
-    g,
-    { turns: Math.max(water >= 2 ? 2 : 1, stepTime(g)), effort: water >= 2 ? 'hardStep' : 'move' },
-    events,
-  );
-  return true;
+    !status(g, 'solid water') && !g.items.some((it) => it.slot === 'worn' && it.name === 'life vest');
+  return { turns: Math.max(wading ? 2 : 1, stepTime(g)), effort: wading ? 'hardStep' : 'move' };
 }
 function shortcuts(g) {
   return abilityRow(localActions(g), g.row);
@@ -753,29 +795,24 @@ export function act(g, a) {
   }
   if (a.type === 'look')
     return !g.page && inside(a)
-      ? [{ type: 'look', x: a.x, y: a.y, path: g.aiming ? flight(g, a) : planTravel(g, a).path }]
+      ? [{ type: 'look', x: a.x, y: a.y, path: g.aiming?.kind === 'spell' ? [pos(g), { x: a.x, y: a.y }] : g.aiming ? flight(g, a) : planTravel(g, a).path }]
       : [];
   if (a.type === 'stop') {
     g.going = null;
-    if (g.reading) {
-      g.reading = null;
-      g.logLine('you stop reading');
-    }
+    stopActivity(g);
     return events;
   }
   g.actionStart = g.nextLogId;
-  if (g.reading) {
-    if (a.type === 'read') readOn(g, events);
-    else {
-      g.reading = null;
-      g.logLine('you stop reading');
-    }
+  if (g.activity) {
+    if (a.type === 'work' || a.type === 'read') continueActivity(g, events);
+    else stopActivity(g);
     rememberRoom(g);
     return events;
   }
   if (a.type !== 'continue') g.going = null;
   if (g.aiming && a.type === 'travel' && inside(a)) {
-    spend(g, release(g, a, events), events);
+    if (g.aiming.kind === 'spell') runOption(g, { run: () => aimSpell(g, a) }, events, a.paced);
+    else spend(g, release(g, a, events), events);
     rememberRoom(g);
     return events;
   }
@@ -783,6 +820,8 @@ export function act(g, a) {
   if (g.page) {
     const p = g.page,
       opts = pageContent(g).options;
+    if (a.type === 'inspectSpell' && p.id === 'abilities' && opts.some(o => o.spell === a.name))
+      show(g, { id: 'spell', name: a.name }, true);
     if (a.type === 'back' && !['ending', 'waking'].includes(p.id)) back(g);
     if (a.type === 'menu' && a.id === 'options' && p.id === 'options') close(g);
     if (a.type === 'move' && opts.length)
@@ -816,7 +855,7 @@ export function act(g, a) {
         spend(g, senseRoom(g), events);
       } else {
         const opts = shortcuts(g);
-        runOption(g, a.type === 'context' ? opts[0] : opts.find((o) => o?.label === a.id), events);
+        runOption(g, a.type === 'context' ? opts[0] : opts.find((o) => o?.label === a.id), events, a.paced);
       }
     }
     if (a.type === 'observe' && inside(a) && room.seen?.[a.y * 7 + a.x]) {
@@ -889,7 +928,7 @@ export function view(g) {
     depth: g.depth,
     turn: g.turn,
     going: !!g.going,
-    reading: !!g.reading,
+    activity: g.activity?.kind,
     aiming: !!g.aiming,
     look: g.look ?? 'dark',
     outlines: g.outlines ?? 0,
@@ -899,7 +938,7 @@ export function view(g) {
     stats: hudStats(g),
     mood: g.mood,
     context: { label: '' },
-    abilities: g.reading ? [{ id: 'stop', label: 'stop reading', color: 'white', place: 0 }] : opts.flatMap((a, place) =>
+    abilities: g.activity ? [{ id: 'stop', label: g.activity.kind === 'read' ? 'stop reading' : 'break off', color: 'white', place: 0 }] : opts.flatMap((a, place) =>
       a ? [{ id: a.label, label: a.label, color: abilityColor(a), place }] : [],
     ),
     sense: !g.page ? senseControl(g, room) : null,

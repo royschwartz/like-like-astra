@@ -143,6 +143,7 @@ define('hook', 'tool', 'small', {});
 define('arrows', 'ammo', 'small', { count: 6, damage: 1, pointed: true, wear: 0 });
 define('arrow', 'ammo', 'tiny', { damage: 1, pointed: true, wear: 0 });
 define('flute', 'tool', 'small', {});
+define('hand net', 'tool', 'medium', { wear: 0 });
 define('dynamite', 'dynamite', 'small', {});
 define('battery', 'battery', 'medium', { charges: 8 });
 for (const [name, capacity, gas] of [

@@ -4,6 +4,7 @@ import { TEXT } from '../src/text.js';
 import { bodies, occupies } from './life-space.js';
 import { vision, squareDescription } from './map.js';
 import { brokenWord } from './resources.js';
+import { cicadaSong } from './resources-conditions.js';
 import { itemName } from './resources-carry.js';
 import { shaftObservation, shaftSound } from './travel.js';
 
@@ -54,7 +55,13 @@ function colorOf(g, room, gas) {
 
 export function sensedRoom(g) {
   const level = g.dungeon.levels[g.depth], room = level.rooms[g.room];
-  if (!g.depth) return { color: 'flesh', lines: Object.values(S.room.top) };
+  const song = cicadaSong(g);
+  const cicadas = song === 'singing' ? 'the cicadas sing' : song === 'silent' ? 'the cicadas have fallen silent' : '';
+  if (!g.depth) {
+    const lines = Object.values(S.room.top);
+    if (cicadas) lines[1] += '. ' + cicadas;
+    return { color: 'flesh', lines };
+  }
   const entry = g.dungeon.entry;
   const first = g.depth === entry.depth && g.room === entry.room;
   const gas = Object.keys(room.gas ?? {}).filter(k => room.gas[k] > 0)
@@ -81,6 +88,11 @@ export function sensedRoom(g) {
     room.wall === 'straight' ? 'the walls are straight and close' :
     room.tiles.includes('glowing grass') ? 'the grass gives off a green light' :
     room.tiles.includes('ice') ? 'light catches in the ice' : S.rock(room.kind === 'narrow room' ? 'passage' : 'room');
+  if (room.features.some(f => f.kind === 'hole' && f.hatch?.shut)) {
+    const seen = vision(g);
+    if (room.features.some(f => f.kind === 'hole' && f.hatch?.shut && seen[f.y * 7 + f.x]))
+      light.push('a hatch lies flush with the floor');
+  }
   if (openHole(room)) {
     const shafts = room.features.filter(f => f.kind === 'hole' && !room.features.some(other =>
       ['bridge', 'chest', 'closet'].includes(other.kind) && other.x === f.x && other.y === f.y));
@@ -95,6 +107,7 @@ export function sensedRoom(g) {
     gas === 'dust' ? 'dust catches in your throat' : first ? S.room.first.feel :
     room.tiles.includes('ice') ? 'the cold reaches you through the ground' : isFire ? 'heat rises from the floor' :
     isWet ? 'the air is damp' : 'the stone is cool';
+  if (cicadas) sound.push(cicadas);
   const sentences = parts => [...new Set(parts.filter(Boolean))].join('. ');
   return { color: colorOf(g, room, gas), lines: [
     sentences([sight, ...light]), sentences(sound.length ? sound : ['the room is quiet']),
@@ -121,6 +134,7 @@ export function observeSquare(g, x, y, f) {
     return r.line([name, ground]);
   }
   if (f?.kind === 'hole' || f?.kind === 'ceiling') {
+    if (f.kind === 'hole' && f.hatch?.shut) return squareDescription(g, x, y);
     const shaft = shaftObservation(f);
     if (shaft) return shaft;
     if (f.kind === 'ceiling' && f.gear) return f.gear.name;

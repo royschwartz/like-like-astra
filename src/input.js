@@ -36,6 +36,13 @@ export function bindInput(root, dispatch, timing = {}, size = CONFIG.roomSize, t
   // over is the cell last aimed at in a drag (null off the map). held: the hold completed
   // and consumes this gesture, even on a square you have never seen.
   let gesture = null;
+  let spellHold = null;
+  let inspectedSpell = false;
+  function cancelSpellHold() {
+    if (spellHold) clearTimeout(spellHold.timer);
+    spellHold = null;
+  }
+
 
   function onKey(e) {
     if (e.ctrlKey || e.metaKey || e.altKey) return;
@@ -83,7 +90,19 @@ export function bindInput(root, dispatch, timing = {}, size = CONFIG.roomSize, t
       }
     }
     const el = target?.closest?.('.btn, .link, [data-cell], [data-pick], [data-item], [data-memory]') ?? null;
-    if (scrollChoice(el)) return;
+    inspectedSpell = false;
+    cancelSpellHold();
+    if (scrollChoice(el)) {
+      if (el.dataset.spell) {
+        const timer = setTimeout(() => {
+          inspectedSpell = true;
+          dispatch({ type: 'inspectSpell', name: el.dataset.spell });
+          cancelSpellHold();
+        }, (timing.graceMs ?? 140) + (timing.lookMs ?? 400));
+        spellHold = { timer, id: e.pointerId, x: e.clientX, y: e.clientY };
+      }
+      return;
+    }
     const cell = el && root.contains(el) ? cellOf(el, size) : null;
     if (cell) {
       e.preventDefault(); // no focus, no emulated mouse events, no selecting
@@ -148,6 +167,8 @@ export function bindInput(root, dispatch, timing = {}, size = CONFIG.roomSize, t
   }
 
   function onPointerMove(e) {
+    if (spellHold?.id === e.pointerId && Math.hypot(e.clientX - spellHold.x, e.clientY - spellHold.y) > 7)
+      cancelSpellHold();
     if (!gesture || gesture.held || e.pointerId !== gesture.id) return;
     const cell = cellUnder(e.clientX, e.clientY);
     if (!gesture.drag) {
@@ -199,6 +220,7 @@ export function bindInput(root, dispatch, timing = {}, size = CONFIG.roomSize, t
   // --- the buttons ---
 
   function onPointerEnd(e) {
+    if (spellHold?.id === e.pointerId) cancelSpellHold();
     release(e.pointerId);
   }
 
@@ -212,6 +234,7 @@ export function bindInput(root, dispatch, timing = {}, size = CONFIG.roomSize, t
   }
 
   function releaseAll() {
+    cancelSpellHold();
     for (const id of [...held.keys()]) release(id);
     cancelGesture();
   }
@@ -231,6 +254,7 @@ export function bindInput(root, dispatch, timing = {}, size = CONFIG.roomSize, t
   // Pointer actions already run on press, so their later click must not run twice.
   root.addEventListener('click', (e) => {
     const el = e.target.closest?.('button');
+    if (inspectedSpell && e.detail !== 0) return;
     if (e.detail !== 0 && !scrollChoice(el)) return;
     if (!el || !root.contains(el) || el.disabled) return;
     const action = elementAction(el);

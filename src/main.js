@@ -102,7 +102,7 @@ let aim = null; // a drag on the map: the cell letting go would go to, { x, y },
 // act, draw, and keep a fast move going
 function run(action) {
   const navigating = action.type === 'move' && currentView.event;
-  const input = astra && (action.type === 'choose' || action.type === 'context') ? { ...action, paced: true } : action;
+  const input = astra && (['choose', 'context', 'ability'].includes(action.type) || (action.type === 'travel' && currentView.aiming)) ? { ...action, paced: true } : action;
   const events = act(game, input) || [];
   for (const e of events) {
     // the paper or dark look (a looked-at cell's look event has no look of that kind)
@@ -154,9 +154,9 @@ for (const kind of ['fullscreenchange', 'webkitfullscreenchange']) {
 function nextStep(v, events) {
   clearTimeout(stepTimer);
   stepTimer = null;
-  if (v.reading) {
+  if (v.activity) {
     if (document.hidden) return stop();
-    stepTimer = setTimeout(() => { stepTimer = null; run({ type: 'read' }); }, timing.stepMs);
+    stepTimer = setTimeout(() => { stepTimer = null; run({ type: 'work' }); }, timing.stepMs);
     return;
   }
   if (!v.going) return;
@@ -247,7 +247,7 @@ function dispatch(action) {
       renderer.clearAim();
       return;
   }
-  if (stepTimer || currentView.going || currentView.reading) {
+  if (stepTimer || currentView.going || currentView.activity) {
     stop();
     return false;
   }
@@ -316,8 +316,21 @@ bindInput(document.getElementById('screen'), dispatch, { graceMs: timing.graceMs
 // Hidden, nothing goes on by itself: no fast move. (input.js drops a gesture under way.)
 document.addEventListener('visibilitychange', () => {
   if (document.hidden) {
-    if (stepTimer || currentView.going || currentView.reading) stop();
+    if (stepTimer || currentView.going || currentView.activity) stop();
   } else saveStore?.checkCurrent().catch(() => {});
 });
 
 window.__likelike = { game, act, view, renderer };
+
+// The load event can precede completion of the game's module imports. Warm
+// the first offline launch after the playable screen and its engine exist.
+if (astra && 'serviceWorker' in navigator) {
+  navigator.serviceWorker.ready.then(({ active }) => {
+    const resources = performance.getEntriesByType('resource').map(entry => entry.name);
+    const imports = JSON.parse(document.querySelector('script[type="importmap"]').textContent).imports;
+    active?.postMessage({ type: 'remember-game', urls: [
+      ...resources,
+      ...Object.values(imports).map(path => new URL(path, document.baseURI).href),
+    ] });
+  }).catch(() => {});
+}

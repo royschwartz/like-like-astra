@@ -197,11 +197,26 @@ function restoreFirstSupplies(g) {
   }
 }
 export function restoreCarrying(g) {
-  if (g.carryRevision >= 2) return;
-  restoreItemProperties(g);
-  if (!(g.carryRevision >= 1)) restoreFirstSupplies(g);
-  addSupplies(g, LIGHT_SUPPLIES);
-  g.carryRevision = 2;
+  if (g.carryRevision >= 3) return;
+  if (!(g.carryRevision >= 2)) {
+    restoreItemProperties(g);
+    if (!(g.carryRevision >= 1)) restoreFirstSupplies(g);
+    addSupplies(g, LIGHT_SUPPLIES);
+  }
+  addSupplies(g, [[2, 8, 2, 2, ['hand net']]]);
+  const tower = g.dungeon.levels[5]?.rooms[0];
+  if (tower && !tower.stocks.some((s) => s.name === 'cicadas'))
+    tower.stocks.push({
+      ...materials.cicadas,
+      x: 2,
+      y: 2,
+      count: 2,
+      capacity: 2,
+      found: false,
+      growAt: (tower.localTurn ?? 0) + 300,
+      regrow: 300,
+    });
+  g.carryRevision = 3;
 }
 export function populateResources(g) {
   for (const level of Object.values(g.dungeon.levels))

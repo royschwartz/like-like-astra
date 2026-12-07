@@ -6,7 +6,7 @@ import { survey, surveyReport } from '../astra/plan.js';
 
 function choose(g, label) {
   const options = view(g).event.options;
-  const index = options.findIndex(o => o.label === label);
+  const index = options.findIndex((o) => o.label === label);
   assert.notEqual(index, -1, label);
   act(g, { type: 'choose', index });
 }
@@ -19,14 +19,17 @@ test('the magical ground plan places rooms on their actual squares and opens eac
   choose(g, 'plan · the plan of the ground');
   const plan = view(g).event;
   assert.equal(plan.id, 'astra-plan');
-  const squares = plan.options.filter(o => Number.isInteger(o.roomIndex));
-  assert.deepEqual(squares.map(o => o.roomIndex), Object.values(g.dungeon.levels[2].rooms).map(r => r.id));
-  const workshop = squares.find(o => o.current);
+  const squares = plan.options.filter((o) => Number.isInteger(o.roomIndex));
+  assert.deepEqual(
+    squares.map((o) => o.roomIndex),
+    Object.values(g.dungeon.levels[2].rooms).map((r) => r.id),
+  );
+  const workshop = squares.find((o) => o.current);
   assert.equal(workshop.roomIndex, 5);
   assert.equal(workshop.glyph, '@');
   choose(g, workshop.label);
-  assert.ok(view(g).event.lines.some(l => l.text === 'workshop'));
-  assert.ok(view(g).event.lines.some(l => l.text === 'closed hatch'));
+  assert.ok(view(g).event.lines.some((l) => l.text === 'workshop'));
+  assert.ok(view(g).event.lines.some((l) => l.text === 'closed hatch'));
   choose(g, 'back');
   assert.equal(view(g).event.id, 'astra-plan');
   choose(g, 'back');
@@ -39,7 +42,10 @@ test('vertical gaze takes a snapshot of both neighbouring floors and marks an ap
   Object.assign(g, { depth: 10, room: 2 });
   g.magic.verticalPlan = survey(g, 'vertical gaze');
   const read = () => surveyReport(g, 'vertical gaze');
-  assert.deepEqual(read().plan.map(l => l.depth), [9, 10, 11]);
+  assert.deepEqual(
+    read().plan.map((l) => l.depth),
+    [9, 10, 11],
+  );
   const before = structuredClone(read().plan);
   const lord = g.lords[0];
   lord.state = 'roused';
@@ -62,24 +68,106 @@ test('a tap stops reading, and the same book takes up where the reader stopped',
   const g = newGame({ seed: 3, opening: false });
   const pamphlet = book('divination', 0);
   takeItem(g, pamphlet);
-  const begin = expected => {
+  const begin = (expected) => {
     act(g, { type: 'menu', id: 'inv' });
     choose(g, 'pamphlet');
-    const index = view(g).event.options.findIndex(o => o.label === 'read act 1 · ' + expected);
+    const index = view(g).event.options.findIndex((o) => o.label === 'read act 1 · ' + expected);
     assert.ok(index >= 0);
     act(g, { type: 'choose', index, paced: true });
   };
   begin(100);
-  for (let i = 0; i < 17; i++) act(g, { type: 'read' });
+  for (let i = 0; i < 17; i++) act(g, { type: 'work' });
   assert.equal(view(g).abilities[0].label, 'stop reading');
   assert.equal(g.turn, 18);
   assert.equal(pamphlet.progress['aware gaze read'], 18);
   act(g, { type: 'stop' });
   assert.deepEqual(g.magic.known, []);
-  assert.equal(g.reading, null);
+  assert.equal(g.activity, null);
   begin(82);
-  for (let i = 0; i < 81; i++) act(g, { type: 'read' });
+  for (let i = 0; i < 81; i++) act(g, { type: 'work' });
   assert.equal(g.turn, 100);
   assert.deepEqual(g.magic.known, ['aware gaze']);
-  assert.equal(g.reading, null);
+  assert.equal(g.activity, null);
+});
+
+function learn(g, name, clarity = 'clear') {
+  g.magic.known.push(name);
+  g.magic.learned[name] = clarity;
+}
+
+function beginAct(g, label) {
+  act(g, { type: 'menu', id: 'act' });
+  const index = view(g).event.options.findIndex((o) => o.label === label);
+  assert.notEqual(index, -1, label);
+  act(g, { type: 'choose', index, paced: true });
+}
+
+test('long acts charge only on the final turn and a press, new fear or displacement breaks them off', () => {
+  const g = newGame({ seed: 37, opening: false });
+  learn(g, 'plan of the ground');
+  const originalLove = g.love,
+    label = 'the plan of the ground · 2 love';
+  beginAct(g, label);
+  for (let i = 0; i < 5; i++) act(g, { type: 'work' });
+  assert.equal(g.activity.left, 24);
+  act(g, { type: 'stop' });
+  assert.equal(g.love, originalLove);
+  assert.equal(g.effects['plan of the ground'], undefined);
+  for (const interrupt of [() => affect(g, 'afraid', 4), () => g.x++]) {
+    beginAct(g, label);
+    interrupt();
+    act(g, { type: 'work' });
+    assert.equal(g.activity, null);
+    assert.equal(g.love, originalLove);
+    delete g.effects.afraid;
+  }
+  beginAct(g, label);
+  while (g.activity) act(g, { type: 'work' });
+  assert.equal(g.love, originalLove - 2);
+  assert.equal(g.magic.planMode, 'plan of the ground');
+});
+
+test('a dim act can test a square and remembers ground that gave no answer', () => {
+  const g = newGame({ seed: 12, opening: false });
+  learn(g, 'truth of the shadow', 'dim');
+  const price = g.love;
+  beginAct(g, 'the truth of the shadow · 3 love');
+  assert.equal(g.turn, 0);
+  assert.equal(g.aiming.kind, 'spell');
+  const index = view(g).cells.findIndex((c) => c.state === 'visible' && c.label === 'floor');
+  assert.notEqual(index, -1);
+  act(g, { type: 'travel', x: index % 7, y: Math.floor(index / 7), paced: true });
+  assert.equal(g.aiming, null);
+  while (g.activity) act(g, { type: 'work' });
+  assert.equal(g.turn, 10);
+  assert.equal(g.love, price);
+  assert.equal(g.magic.learned['truth of the shadow'], 'dim');
+  assert.equal(g.magic.misses['truth of the shadow'].length, 1);
+});
+
+test('an aimed working follows the creature chosen and never substitutes its identically named neighbour', () => {
+  const g = newGame({ seed: 9, opening: false });
+  Object.assign(g, { depth: 1, room: 4, x: 3, y: 3 });
+  const level = g.dungeon.levels[1];
+  const first = {
+    ...level.animals[0],
+    x: 4,
+    y: 3,
+    room: 4,
+    depth: 1,
+    hp: 9,
+    state: 'sleeping',
+    name: 'white rabbit',
+  };
+  const second = { ...first, x: 2 };
+  level.animals = [first, second];
+  learn(g, 'truth of the shadow');
+  beginAct(g, 'the truth of the shadow · 3 love');
+  act(g, { type: 'travel', x: 4, y: 3, paced: true });
+  assert.equal(g.activity.subject, first);
+  first.room = 7;
+  const price = g.love;
+  while (g.activity) act(g, { type: 'work' });
+  assert.equal(g.love, price);
+  assert.equal(g.magic.revelation, undefined);
 });

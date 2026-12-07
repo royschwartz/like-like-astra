@@ -1,9 +1,10 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { act, newGame, view } from '../astra/game.js';
-import { mapCells, paintAstra, rememberRoom, squareDescription } from '../astra/map.js';
+import { mapCells, obstacles, paintAstra, rememberRoom, squareDescription } from '../astra/map.js';
 import { stairsDownMask, stairsUpMask } from '../esoteric/symbols.js';
 import { newItem } from '../astra/resources-catalog.js';
+import { observeSquare } from '../astra/perception.js';
 import { enter, narrowLoad, roomOf, travelActions } from '../astra/travel.js';
 import {
   makeDungeon,
@@ -124,6 +125,76 @@ test('a workshop hatch can be opened and shut from either side and cuts off the 
     runFixture(g, foot, 'shut hatch');
     assert.equal(f.hatch.shut, true);
   }
+});
+
+test('a shut hatch supports a walker and loose gear; lifting it reveals the opening and drops the gear', () => {
+  const g = newGame({ seed: 18, opening: false });
+  enter(g, { depth: 2, room: 5, x: 2, y: 3 }, false);
+  const room = roomOf(g);
+  const lid = room.features.find((f) => f.kind === 'hole' && f.hatch);
+  const square = lid.y * 7 + lid.x;
+  const dagger = newItem('dagger');
+  room.features.push({ kind: 'item', item: dagger, x: lid.x, y: lid.y });
+  rememberRoom(g);
+  assert.equal(obstacles(room)[square], 'tile');
+  assert.match(mapCells(g)[square].label, /dagger · hatch, shut/);
+  assert.match(observeSquare(g, lid.x, lid.y, lid), /dagger · hatch, shut/);
+  act(g, { type: 'travel', x: lid.x, y: lid.y });
+  chosen(g, 'take dagger');
+  assert.ok(g.items.includes(dagger));
+  act(g, { type: 'move', dir: 's' });
+  assert.deepEqual([g.x, g.y], [lid.x, lid.y]);
+  const companion = {
+    kind: 'animal',
+    name: 'dog',
+    hp: 5,
+    friend: true,
+    depth: g.depth,
+    room: g.room,
+    x: lid.x,
+    y: lid.y - 1,
+  };
+  g.dungeon.levels[g.depth].animals.push(companion);
+  const vial = { kind: 'item', item: newItem('vial'), x: lid.x, y: lid.y };
+  room.features.push(vial);
+  runFixture(g, lid, 'open hatch');
+  assert.equal(Math.max(Math.abs(g.x - lid.x), Math.abs(g.y - lid.y)), 1);
+  assert.notDeepEqual([g.x, g.y], [companion.x, companion.y]);
+  assert.deepEqual([companion.x, companion.y], [lid.x, lid.y - 1]);
+  assert.equal(obstacles(room)[square], 'hole');
+  assert.ok(!room.features.includes(vial));
+  assert.ok(roomAt(g.dungeon, lid.to).features.includes(vial));
+  assert.deepEqual([vial.x, vial.y], [lid.to.x, lid.to.y]);
+
+  runFixture(g, lid, 'shut hatch');
+  Object.assign(companion, { x: lid.x, y: lid.y });
+  runFixture(g, lid, 'open hatch');
+  assert.ok(lid.hatch.shut);
+  enter(g, lid.to, false);
+  const ceiling = roomOf(g).features.find((f) => f.kind === 'ceiling' && f.hatch);
+  runFixture(g, ceiling, 'open hatch');
+  assert.ok(lid.hatch.shut);
+  assert.deepEqual([companion.depth, companion.x, companion.y], [2, lid.x, lid.y]);
+});
+
+test('a transparent vessel and a pool show the liquid colour; an empty or opaque vessel shows chalk', () => {
+  const g = newGame({ seed: 18, opening: false });
+  enter(g, { depth: 2, room: 5, x: 2, y: 3 }, false);
+  const room = roomOf(g);
+  const dose = { color: 'deep green' };
+  for (const name of ['vial', 'flask', 'jar', 'wine bottle', 'bottle', 'pot']) {
+    const item = newItem(name);
+    const feature = { kind: 'item', item, x: 2, y: 4 };
+    room.features.push(feature);
+    const mark = () => mapCells(g)[30].astraMark;
+    assert.equal(mark().color, null);
+    item.doses.push(dose);
+    assert.equal(mark().color, name === 'pot' ? null : dose.color);
+    room.features.splice(room.features.indexOf(feature), 1);
+  }
+  room.features.push({ kind: 'pool', name: 'deep green essence', dose, x: 1, y: 4 });
+  const pool = mapCells(g)[29].astraMark;
+  assert.deepEqual([pool.name, pool.glyph, pool.color], ['deep green essence', '~', 'deep green']);
 });
 
 test('each special way has its own cost, restriction, and permanent damage', () => {

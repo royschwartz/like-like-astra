@@ -1,6 +1,8 @@
-import { chance, pick } from '../src/rng.js';
+import { chance, makeRng, pick } from '../src/rng.js';
+import { isStep, NEIGHBOURS } from '../src/path.js';
 import { here } from './resources-carry.js';
-import { distance } from './life-space.js';
+import { bodies, distance, occupies } from './life-space.js';
+import { lighting, obstacles } from './map.js';
 import { effectiveWill } from './resources-body.js';
 
 // Age here is time on the body, independent of the level a condition came from.
@@ -102,7 +104,74 @@ export function filtersAir(g) {
   if (mask?.name === 'gas mask' && (mask.filter ?? 200) > 0) return true;
   return ['cloth mask', 'gas mask'].includes(mask?.name) && g.turn % 2 === 1;
 }
+const stillEfforts = new Set(['wait', 'rest', 'read', 'study', 'eat', 'sleep', 'tend', 'speak', 'magic']);
+export const keepsStill = (effort) => stillEfforts.has(effort);
+// A vented jar lets a specimen be heard wherever it is carried. A wild
+// colony sings from its own patch of grass, even before it has been found.
+export function cicadaSong(g) {
+  const room = g.dungeon?.levels?.[g.depth]?.rooms?.[g.room];
+  if (!room) return null;
+  const colony = room.stocks?.find((s) => s.name === 'cicadas' && s.count > 0);
+  const singsIn = (it) =>
+    (it.name === 'cicadas' && !it.dead) ||
+    (it.vented && it.specimen?.name === 'cicadas' && !it.specimen.dead) ||
+    it.contents?.some(({ item }) => singsIn(item));
+  const carried = g.items.some(singsIn);
+  const fallen = room.features.filter((f) => f.item && singsIn(f.item));
+  if (!carried && !colony && !fallen.length) return null;
+  const hunting = bodies(g, g.depth, g.room).some(
+    (e) => e.state !== 'sleeping' && e.state !== 'asleep' && (e.hostile || e.diet === 'hunter'),
+  );
+  if (hunting) return 'silent';
+  const { lit } = lighting(g);
+  const sources = [...fallen];
+  if (carried) sources.push(g);
+  if (colony) sources.push(colony);
+  return sources.some((s) => lit[s.y * 7 + s.x]) ? 'singing' : 'silent';
+}
+export function mustDance(g, effort) {
+  return (
+    !!g.illnesses?.dance &&
+    (keepsStill(effort) || effort === 'observe') &&
+    g.hp > 0 &&
+    !g.collapse &&
+    !['held', 'still', 'swallowed', 'asleep'].some((name) => g.effects[name])
+  );
+}
+export function danceStep(g, effort) {
+  if (!mustDance(g, effort)) return null;
+  const room = here(g);
+  const ground = obstacles(room);
+  const creatures = bodies(g, g.depth, g.room);
+  const squares = NEIGHBOURS.map(([dx, dy]) => ({ x: g.x + dx, y: g.y + dy })).filter(({ x, y }) => {
+    if (x < 1 || x > 5 || y < 1 || y > 5 || !isStep(ground, g.x, g.y, x, y)) return false;
+    if (['wall', 'hole'].includes(ground[y * 7 + x])) return false;
+    if (creatures.some((creature) => occupies(creature, x, y))) return false;
+    return !room.features.some(
+      (f) =>
+        f.x === x && f.y === y && !['stock', 'item', 'carcass', 'bridge', 'pool', 'ceiling'].includes(f.kind),
+    );
+  });
+  if (!squares.length) return null;
+  g.danceRng ??= makeRng(g.seed ^ 0xda4ce);
+  return pick(g.danceRng, squares);
+}
+export function countDanceStep(g) {
+  const dance = g.illnesses?.dance;
+  if (dance && ++dance.age >= illnesses.dance.duration) {
+    delete g.illnesses.dance;
+    g.logLine?.('your feet grow still', 'good');
+  }
+}
 export function conditionsTurn(g, effort) {
+  const song = cicadaSong(g);
+  if (song !== g.cicadas && (song === 'singing' || (g.cicadas === 'singing' && song === 'silent')))
+    g.logLine?.(song === 'singing' ? 'the cicadas sing' : 'the cicadas have fallen silent');
+  g.cicadas = song;
+  if (song === 'singing' && g.illnesses.dance) {
+    delete g.illnesses.dance;
+    g.logLine?.('your feet grow still', 'good');
+  }
   const r = here(g),
     bridge = r.features.some((f) => f.kind === 'bridge' && f.x === g.x && f.y === g.y),
     tile = bridge ? 'bridge' : r.tiles[g.y * 7 + g.x],
@@ -130,9 +199,8 @@ export function conditionsTurn(g, effort) {
   if (tile === 'ice' || tile === 'cold water')
     if (!g.items.some((i) => i.slot === 'worn' && i.name === 'coat')) g.effects.cold = { left: 60, power: 1 };
   for (const [name, d] of Object.entries(g.illnesses)) {
-    if (name === 'dance') {
-      if (step) d.age++;
-    } else if (name !== 'cough' || !smoke) d.age++;
+    if (name === 'dance') continue;
+    if (name !== 'cough' || !smoke) d.age++;
     const spec = illnesses[name];
     if (d.age === spec.hidden && spec.hidden > 0) {
       g.logLine?.(spec.word);

@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { newGame, act, view } from '../astra/game.js';
-import { rememberRoom, mapCells, squareDescription, vision } from '../astra/map.js';
+import { paintAstra, rememberRoom, mapCells, squareDescription, vision } from '../astra/map.js';
 import { affect } from '../astra/resources-body.js';
 import { enter, roomOf } from '../astra/travel.js';
 
@@ -139,4 +139,16 @@ test('a flat ladder spans a burning tile and leaves the air above it active', ()
   r.gas['dead air'] = 6;
   act(g, { type: 'wait' });
   assert.ok(g.hp < hp || g.energy < 1);
+});
+
+test('an open passage shows a trail of cave stones across the gap on either axis', () => {
+  const g = setup(1, 4, 3, 4), cells = mapCells(g);
+  const env = { size: 7, cells, roomKey: 1 };
+  const east = paintAstra(cells[27], 6, 3, env);
+  assert.equal(east.passage, 'east');
+  assert.ok(east.mask);
+  const north = paintAstra({ ...cells[27], t: 'door', state: 'visible' }, 3, 0, env);
+  assert.equal(north.passage, 'north');
+  assert.notEqual(east.mask, north.mask);
+  assert.equal(paintAstra({ ...cells[27], state: 'unknown' }, 6, 3, env).mask, undefined);
 });

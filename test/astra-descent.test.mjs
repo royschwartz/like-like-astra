@@ -5,6 +5,7 @@ import { chamberLedge, furnitureActions, restoreChamberLedge } from '../astra/ch
 import { mapCells, obstacles, paintAstra, rememberRoom } from '../astra/map.js';
 import { featureAt, roomOf, travelActions } from '../astra/travel.js';
 import { newItem } from '../astra/resources-catalog.js';
+import { storeCarried } from '../astra/resources-carry.js';
 import {
   holeMask,
   ropeHoleMask,
@@ -147,13 +148,36 @@ test('pushing the chest off the hole uncovers it without stepping in; pulling ca
   Object.assign(g, { x: 2, y: 4 });
   Object.assign(chest, entry);
   furnitureActions(g, r, chest)
-    .find((a) => a.label === 'push')
+    .find((a) => a.label === 'push chest')
     .run();
   assert.deepEqual([chest.x, chest.y], [4, 4]);
   assert.deepEqual([g.x, g.y], [2, 4]);
   assert.equal(featureAt(r, entry).kind, 'hole');
   Object.assign(chest, { x: 1, y: 4 });
-  assert.ok(!furnitureActions(g, r, chest).some((a) => a.label === 'pull'));
+  assert.ok(!furnitureActions(g, r, chest).some((a) => a.label === 'pull chest'));
+});
+
+test('both pieces of furniture can be selected from between them, and pulling lets you gather a loose item', () => {
+  const g = start();
+  const room = roomOf(g);
+  const chest = room.features.find((f) => f.kind === 'chest');
+  const closet = room.features.find((f) => f.kind === 'closet');
+  Object.assign(g, { x: 3, y: 2 });
+  Object.assign(chest, { x: 4, y: 2 });
+  act(g, { type: 'menu', id: 'act' });
+  const labels = view(g).event.options.map((a) => a.label);
+  assert.ok(labels.includes('pull chest'));
+  assert.ok(labels.includes('pull closet'));
+  const dagger = newItem('dagger');
+  room.features.push({ kind: 'item', item: dagger, x: 3, y: 3 });
+  choose(g, 'pull closet');
+  assert.deepEqual([g.x, g.y, closet.x, closet.y, chest.x, chest.y], [3, 3, 3, 2, 4, 2]);
+  assert.ok(g.items.includes(dagger));
+  assert.ok(g.log.some((entry) => entry.text.includes('you pull the closet')));
+  const rope = newItem('rope');
+  room.features.push({ kind: 'item', item: rope, x: g.x, y: g.y });
+  assert.ok(!furnitureActions(g, room, closet).some((a) => a.label === 'pull closet'));
+  assert.ok(furnitureActions(g, room, closet).some((a) => a.label === 'push closet'));
 });
 
 test('the bedroom rope works from both ends when spent', () => {
@@ -299,5 +323,62 @@ test('occupied staircase landings work in both directions without moving the res
     assert.notDeepEqual([g.x, g.y], [landingX, 3]);
     assert.ok(Math.max(Math.abs(g.x - landingX), Math.abs(g.y - 3)) === 1);
     assert.deepEqual([occupied.x, occupied.y], [landingX, 3]);
+  }
+});
+
+test('the toad key opens the door from a nested pouch, and remains in its pouch', () => {
+  const g = start();
+  Object.assign(g, { depth: 1, room: 1, x: 5, y: 3 });
+  const key = newItem('golden key', { key: 'goldenKey', slot: 'pocket' });
+  const pouch = newItem('pouch', { slot: 'pocket' });
+  const bag = newItem('backpack', { slot: 'hand' });
+  g.items.push(key, pouch, bag);
+  storeCarried(g, pouch, key);
+  storeCarried(g, bag, pouch);
+  assert.deepEqual(g.items, [bag]);
+  g.items.splice(g.items.indexOf(bag), 1);
+  const dropped = { kind: 'item', item: bag, x: 5, y: 2 };
+  roomOf(g).features.push(dropped);
+  tap(g, { x: 6, y: 3 });
+  assert.ok(roomOf(g).passages.e.closed);
+  roomOf(g).features.splice(roomOf(g).features.indexOf(dropped), 1);
+  g.items.push(bag);
+  act(g, { type: 'move', dir: 'e' });
+  assert.ok(!roomOf(g).passages.e.closed);
+  assert.deepEqual([g.room, g.x, g.y], [1, 5, 3]);
+  tap(g, { x: 6, y: 3 });
+  assert.equal(g.room, 2);
+  assert.equal(bag.contents[0].item, pouch);
+  assert.equal(pouch.contents[0].item, key);
+});
+
+test('a passage skirts an occupied entrance and explains a wholly blocked exit on repeated taps', () => {
+  for (const blocked of [false, true]) {
+    const g = start();
+    Object.assign(g, { depth: 1, room: 4, x: 5, y: 3 });
+    const level = g.dungeon.levels[1];
+    const destination = level.rooms[5];
+    const guard = level.animals.find((e) => e.kind === 'animal');
+    Object.assign(guard, { room: 5, x: 1, y: 3, state: 'sleeping', awakeAt: 1000 });
+    if (blocked) {
+      for (const x of [1, 2]) {
+        for (const y of [2, 3, 4]) {
+          if (x !== guard.x || y !== guard.y) destination.features.push({ kind: 'chest', x, y, items: [] });
+        }
+      }
+    }
+    const exit = { x: 6, y: 3 };
+    tap(g, exit);
+    if (blocked) {
+      assert.deepEqual([g.room, g.x, g.y], [4, 5, 3]);
+      assert.equal(g.log.at(-1).text, 'the far end is blocked');
+      tap(g, exit);
+      assert.equal(g.log.at(-1).text, 'the far end is blocked');
+      assert.deepEqual([g.room, g.x, g.y], [4, 5, 3]);
+    } else {
+      assert.equal(g.room, 5);
+      assert.equal(Math.max(Math.abs(g.x - guard.x), Math.abs(g.y - guard.y)), 1);
+      assert.deepEqual([guard.x, guard.y], [1, 3]);
+    }
   }
 });

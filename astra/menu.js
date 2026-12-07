@@ -36,7 +36,8 @@ export function abilityColor(action) {
 }
 
 // Keep a still-available action in its place. A new push prefers the right-hand place.
-export function abilityRow(actions, previous = []) {
+export function abilityRow(allActions, previous = []) {
+  const actions = allActions.filter(a => !a.starOnly);
   const row = [0, 1].map((i) => actions.find((a) => a.label === previous[i]) ?? null);
   for (const a of actions) {
     if (row.some((o) => o?.label === a.label)) continue;
