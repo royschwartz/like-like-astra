@@ -1,7 +1,7 @@
 import { chamberLedge } from './chamber.js';
 import { fixtureBlocks, landingDescription, lighting } from './map.js';
 import { bodies, occupies } from './life-space.js';
-import { carrySize, collectGround, loose, pickupSlot, releaseOnStroke, removeItem } from './resources-carry.js';
+import { carrySize, collectGround, hand, loose, pickupSlot, releaseOnStroke, removeItem } from './resources-carry.js';
 import { chance } from '../src/rng.js';
 import { directionFrom } from '../src/grid.js';
 import { CONFIG } from '../src/config.js';
@@ -11,7 +11,7 @@ import { climbingWear, isRopeLadder, takeItem, wound, status } from './resources
 import { openBlastHole, environmentAt, hasGoldenKey } from './world.js';
 import { soundAt } from './world-environment.js';
 import { usableMatches } from './resources-water.js';
-import { usesPreFormat11Rules, usesLegacyRules, usesOldClimbingRules, usesOldHookRules, usesOldShaftChoices } from './save-legacy.js';
+import { usesPreFormat11Rules, usesPreFormat16Rules, usesLegacyRules, usesOldClimbingRules, usesOldHookRules, usesOldShaftChoices } from './save-legacy.js';
 
 export const roomOf = (g) => g.dungeon.levels[g.depth].rooms[g.room];
 export const at = (p, q) => p && q && p.x === q.x && p.y === q.y;
@@ -450,15 +450,24 @@ export function travelActions(g, target) {
     const candidate = rig || (below && carried);
     const climb = candidate && (oldRules || climbingWear(candidate) < 3) ? candidate : null;
     const bedroomShaft = g.depth === 0 || f.to.depth === 0;
+    const held = hand(g);
+    // A small thing fits in the fist. A carried rope is the coil used for the
+    // climb or a spare over the shoulder. The original bedroom keeps its rule.
+    const handsFull = !bedroomShaft && !stairs && !f.way && climb?.kind === 'rope' &&
+      !usesPreFormat16Rules(g) && held && held.kind !== 'rope' && !['tiny', 'small'].includes(carrySize(g, held));
     // A rope gives a safe route while you can climb it. When spent you can
     // still choose to fall; a rope secured above stays where you left it.
-    if (below && !stairs && !f.way && (!climb || (!bedroomShaft && g.energy < 1))) {
+    if (!handsFull && below && !stairs && !f.way && (!climb || (!bedroomShaft && g.energy < 1))) {
       add('jump down', () => jumpDown(g, f));
     }
     if (stairs || f.way || climb) {
       let label = stairs ? (below ? 'descend' : 'ascend') : below ? 'climb down' : 'climb up';
       if (f.way) label += ' · ' + f.way;
       add(label, () => {
+        if (handsFull) {
+          g.logLine(TEXT.log.handsFull);
+          return 0;
+        }
         const [turns, cost] = climbCost(stairs, f.way, climb, below);
         if (f.way === 'chimney' && narrowLoad(g)) {
           g.logLine('too wide to pass');
@@ -523,6 +532,7 @@ export function travelActions(g, target) {
         };
       });
     }
+    if (handsFull && below) add('jump down', () => jumpDown(g, f));
     const travelCount = options.length - firstOption;
     if (f.hatch && !rig) {
       add(
@@ -623,9 +633,9 @@ export function travelActions(g, target) {
         { keepPage: true, ...(onPage && { kind: 'item' }) },
       );
     }
-    // On the page, put the rope or its securing action first, then the descent.
-    // In the small map row keep the way down/up itself immediately accessible.
-    if (target && travelCount && options.length > firstOption + travelCount) {
+    // The equipment normally comes first on its page. When a full hand
+    // also offers a jump, keep climbing the default so a jump is deliberate.
+    if (target && !handsFull && travelCount && options.length > firstOption + travelCount) {
       options.push(...options.splice(firstOption, travelCount));
     }
     offerLook();

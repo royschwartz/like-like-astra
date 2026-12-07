@@ -114,7 +114,7 @@ test('on a full landing rigging stays recoverable; a parted rope and its steel h
   for (const parts of [false, true]) {
     const { g, hole, ceiling, rope, hook } = throwKit(parts ? 2 : 8);
     catchHook(g);
-    g.items.push(newItem('wooden spear', { slot: 'hand' }), newItem('battery', { slot: 'pocket' }));
+    g.items.push(newItem('flute', { slot: 'hand' }), newItem('battery', { slot: 'pocket' }));
     g.rng = makeRng(7);
     play(g, '[climb up]');
     assert.equal(g.depth, parts ? 2 : 1);
