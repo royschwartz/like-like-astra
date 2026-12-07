@@ -23,6 +23,7 @@ const v16 = 'a3ca857055ae8cf2551b9a2d266cd4cbae28517f';
 const v17 = 'fca35c52a8f66d6a6ef437db9d68957b669396b0';
 const v18 = '2d4acf7cd99e6021109ffae39ce1d11f898c2132';
 const v19 = '40cf106203946d6d4c49cee8b7256c83dd22bd11';
+const v20 = 'f36c7153e1c24c9e4daf2e2b1da39db6d3e8c6c1';
 const types = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.woff2': 'font/woff2', '.png': 'image/png' };
 
 async function oldFile(file, revision) {
@@ -39,10 +40,91 @@ async function oldFile(file, revision) {
     [v17]: process.env.ASTRA_V17_DIR,
     [v18]: process.env.ASTRA_V18_DIR,
     [v19]: process.env.ASTRA_V19_DIR,
+    [v20]: process.env.ASTRA_V20_DIR,
   }[revision];
   if (directory) return readFile(resolve(directory, file));
   const result = await git('git', ['show', revision + ':' + file], { cwd: root, encoding: 'buffer', maxBuffer: 16 * 1024 * 1024 });
   return result.stdout;
+}
+
+async function oldSwimmingLoad(page, revision, name) {
+  await oldClient(page, revision);
+  const journey = await openJourneySetup(page);
+  const start = 'next*4 [rise from your bed] [rise!] e 31 [pants] [belt + holster] [rope] back wait*3 s 34 [climb down] 43 e*2 24 35 s*2 43';
+  const trip = name === 'rope'
+    ? '[climb down] 32 n*2 44 n 32 n*2 44 n'
+    : '[secure the rope and let it down] [climb down] 32 22 [candle] back 22 [plastic bag] back inventory [plastic bag] [put a thing in] [candle] back*2 n*2 44 n 32 n*2 wait*9 44 n';
+  await page.evaluate(async ({ journey, start, trip }) => {
+    const { act, newGame, view } = await import('./astra/game.js');
+    const { openSave } = await import('./astra/save.js');
+    const { expandJourney, journeyAction } = await import(journey);
+    const g = newGame({ seed: 27 });
+    for (const token of expandJourney([start, trip])) act(g, journeyAction(token, g.page && view(g).event));
+    await (await openSave(indexedDB, sessionStorage)).start(g);
+  }, { journey, start, trip });
+  await page.goto('/');
+  await page.waitForFunction(() => !!window.__likelike);
+  await swimTo(page, 4, 2);
+}
+
+function swimmingLoad(page, name) {
+  return page.evaluate(name => {
+    const g = window.__likelike.game, room = g.dungeon.levels[g.depth].rooms[g.room];
+    const hand = g.items.find(it => it.slot === 'hand');
+    const loose = room.features.find(f => f.item?.name === name);
+    const shaft = (depth, room) => g.dungeon.levels[depth].rooms[room].features.find(f => f.gear?.kind === 'rope');
+    const upper = shaft(1, 8), lower = shaft(2, 8);
+    return { turn: g.turn, area: [g.depth, g.room, g.x, g.y], hand: hand ?? null,
+      loose: loose ? { x: loose.x, y: loose.y, item: loose.item } : null,
+      rig: upper && lower ? [upper.gear.gainKey, lower.gear.gainKey, upper.gear === lower.gear] : null };
+  }, name);
+}
+
+for (const [edition, revision, format, name] of [
+  ['V40', v19, 10, 'rope'], ['V41', v20, 11, 'rope'], ['V41', v20, 11, 'plastic bag'],
+]) {
+  test(edition + ' keeps the ' + name + ' in hand for its pending stroke, then new strokes release it', async ({ page, context }) => {
+    await oldSwimmingLoad(page, revision, name);
+    const bank = await swimmingLoad(page, name);
+    const bag = name === 'plastic bag';
+    expect(bank).toMatchObject({ area: [2, 2, 4, 2], loose: null,
+      hand: { name, gainKey: bag ? 'item-11' : 'item-4', slot: 'hand' } });
+    if (bag) {
+      expect(bank.hand.contents[0].item).toMatchObject({ name: 'candle', gainKey: 'item-10' });
+      expect(bank.rig).toEqual(['item-4', 'item-4', true]);
+    } else expect(bank.hand.uses).toBe(6);
+    await page.waitForFunction(() => !sessionStorage.getItem('likelike.astra.uncommitted'));
+    const holder = await context.newPage();
+    await holdDatabase(holder);
+    await swimTo(page, 3, 2);
+    const accepted = await swimmingLoad(page, name);
+    expect(accepted).toMatchObject({ area: [2, 2, 3, 2], loose: null,
+      hand: { gainKey: bank.hand.gainKey, slot: 'hand', wear: bank.hand.wear }, rig: bank.rig });
+    const pending = await pendingJournal(page);
+    expect(pending.choiceFormat).toBe(format);
+    expect(pending.actions).toContainEqual(expect.objectContaining({ type: 'travel', x: 3, y: 2 }));
+    await page.close();
+    expect(await holder.evaluate(() => window.lastCommittedTurn)).toBe(bank.turn);
+    await holder.evaluate(() => window.releaseGameStore());
+
+    const current = await context.newPage();
+    await current.goto('/');
+    await current.waitForFunction(() => !!window.__likelike);
+    expect(await swimmingLoad(current, name)).toEqual(accepted);
+    await swimTo(current, 4, 2);
+    await swimTo(current, 3, 2);
+    const released = await swimmingLoad(current, name);
+    expect(released).toMatchObject({ area: [2, 2, 3, 2], hand: null, rig: bank.rig,
+      loose: { x: 3, y: 2, item: { gainKey: bank.hand.gainKey, wear: bank.hand.wear } } });
+    if (!bag) await swimTo(current, 4, 2); // Reaching from the bank works for a floating rope.
+    await current.locator('#btn-act').tap();
+    await choose(current, bag ? 'dive for plastic bag' : 'take rope');
+    const recovered = await swimmingLoad(current, name);
+    expect(recovered).toMatchObject({ hand: { gainKey: bank.hand.gainKey, wear: bank.hand.wear, slot: 'hand' },
+      loose: null, rig: bank.rig });
+    if (bag) expect(recovered.hand.contents[0].item).toEqual(accepted.hand.contents[0].item);
+    else expect(recovered.hand.uses).toBe(6);
+  });
 }
 
 for (const readOnShore of [false, true]) {

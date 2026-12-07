@@ -237,7 +237,7 @@ function waterSquares(room, rise) {
     return (
       room.heights[i] <= 1 &&
       terrainAt(room, x, y) !== 'wall' &&
-      !room.features.some((f) => f.kind !== 'ceiling' && f.x === x && f.y === y) &&
+      !room.features.some((f) => f.kind !== 'ceiling' && !f.releasedInWater && f.x === x && f.y === y) &&
       (rise ? !waters[room.tiles[i]] : waters[room.tiles[i]])
     );
   });

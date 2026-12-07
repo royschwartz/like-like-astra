@@ -14,8 +14,9 @@ import { guideTradePage, lordPageLines, treeAtPassage, rootTollPage } from './li
 import { animalName } from './life-watch.js';
 import { creatureTarget } from './life-space.js';
 import { sensedRoom, worthSensing, visibleCreatures, visibleHostile, observeSquare } from './perception.js';
-import { collectGround } from './resources-carry.js';
+import { collectGround, releaseOnStroke } from './resources-carry.js';
 import { affect } from './resources-body.js';
+import { sides } from './world-environment.js';
 import { setGearImmersion } from './resources-water.js';
 import { cicadaSong } from './resources-conditions.js';
 import { chamber, furnitureActions } from './chamber.js';
@@ -202,7 +203,7 @@ function wakingPlace(g) {
   return nearby ? { ...place, ...nearby } : place;
 }
 
-function hazards(g, effort) {
+function hazards(g, effort, diving = false) {
   if (!g.depth) return;
   const room = roomOf(g),
     h = environmentAt(room, g.x, g.y);
@@ -223,11 +224,11 @@ function hazards(g, effort) {
     affect(g, 'poisoned', 30);
   }
   if (
-    ((!bridge && h.water >= 3 && !afloat) ||
+    (diving || (!bridge && h.water >= 3 && !afloat) ||
       (h.thick && (h.gas === 'dead air' || (h.gas === 'smoke' && !mask)))) &&
     !status(g, 'holding breath')
   ) {
-    if (!g.breathless) g.logLine(h.water >= 3 && !bridge && !afloat ? 'you are under water' : 'there is no air', 'bad');
+    if (!g.breathless) g.logLine(diving || (h.water >= 3 && !bridge && !afloat) ? 'you are under water' : 'there is no air', 'bad');
     g.breathless = true;
     if (g.energy >= 1) g.energy--;
     else {
@@ -265,7 +266,7 @@ function spend(g, result, events) {
     job.progress?.();
     if (g.depth > 0) stepEnvironment(g.dungeon.levels[g.depth], g.dungeon);
     tickLife(g, events);
-    hazards(g, effort);
+    hazards(g, effort, job.diving);
     tickFuse(g);
     reportBreath(g, energy);
     g.mood = Math.max(0, g.mood - 0.002);
@@ -715,10 +716,10 @@ function cross(g, edge, dir, events) {
     g.logLine('the far end is blocked');
     return;
   }
-  enter(g, landing);
+  const floodedPassage = passage.kind === 'flooded' && !status(g, 'solid water');
+  enter(g, landing, true, floodedPassage ? sides[dir].opposite : null);
   tread(g);
   events.push({ type: 'room', dir });
-  const floodedPassage = passage.kind === 'flooded' && !status(g, 'solid water');
   const submerged = floodedPassage && !g.items.some(it => it.slot === 'worn' && it.name === 'life vest');
   if (submerged) {
     affect(g, 'wet', 60);
@@ -795,6 +796,7 @@ function footfall(g, target) {
   const room = roomOf(g);
   g.x = target.x;
   g.y = target.y;
+  releaseOnStroke(g, room);
   collectGround(g);
   tread(g);
   const wading = g.depth > 0 && environmentAt(room, target.x, target.y).water >= 2 &&

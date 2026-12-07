@@ -32,9 +32,20 @@ function campaignRoute({ newGame, act, view }, route) {
     inputs.push(action);
     act(g, action);
   }
+  let recoveredRope = false;
   for (const t of journeyTokens(27)) {
     if (g.depth === 5 && g.room === 5) break;
-    apply(t);
+    // This route also runs against the genuine earlier editions. They let the
+    // player keep holding the rope at the flooded passage. In the new edition
+    // lifting it uses one turn of the rest before opening the dream house.
+    if (g.depth === 2 && t === '[take rope]') {
+      if (g.items.some(it => it.name === 'rope')) apply('back');
+      else {
+        apply(t);
+        recoveredRope = true;
+      }
+    } else if (recoveredRope && t === 'wait') recoveredRope = false;
+    else apply(t);
   }
   for (const t of expandJourney(route)) apply(t);
   return { g, inputs };

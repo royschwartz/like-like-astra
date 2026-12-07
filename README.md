@@ -4,14 +4,16 @@ A hand-built dungeon for a phone. You wake beside a bed with empty hands. Twelve
 
 [Play Astra](https://royschwartz.github.io/like-like-astra/)
 
-Tap to move or interact. Hold a square to observe it. Tap your own sign for inventory, the stat row for attributes, the star for abilities, or the three dots for settings and restart. Arrow keys move, Enter chooses, and Escape goes back. Your browser keeps your run on this device.
+Tap to move or interact. Hold a square to observe it. Tap your own sign for inventory, the stat row for attributes, the star for abilities, or the three dots for settings and restart. On a keyboard, the arrow keys move. Tab to your sign and press Enter or Space to open inventory. Enter chooses and Escape goes back. Your browser keeps your run on this device.
 
 Walk onto a loose item to pick it up. Tap the chest or closet to take something or put it back. Carry the rope down a hole to keep it with you, or secure it above if you want to climb back. Sense gives you clues about nearby passages.
+
+A large item slips from your hand when you swim. You can take a floating item from the bank. For something that sank, swim onto its square and choose “dive for” from the star.
 
 <details>
 <summary>Finding level two</summary>
 
-From soft grass on level one, follow the east passage beside the wall lantern. The brown ring in the lantern room leads down to the workshop. Jump, or climb with a rope.
+From soft grass on level one, tap the east passage beside the wall lantern. If you cut your bare feet and stop, tap the passage again to keep walking. The brown ring in the lantern room leads down to the workshop. Jump, or climb with a rope.
 
 </details>
 

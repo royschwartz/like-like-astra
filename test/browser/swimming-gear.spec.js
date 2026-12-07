@@ -58,6 +58,8 @@ test('a candle kept dry in the plastic bag cannot use the matches soaked in a po
   await reachFalls(page, await openJourneySetup(page), packed);
   await swimTo(page, 4, 2);
   await swimTo(page, 3, 2);
+  await page.locator('#btn-act').tap();
+  await choose(page, 'dive for plastic bag');
   await swimTo(page, 4, 3);
   expect(await waterGear(page)).toMatchObject({ matchWear: 3, dampUntil: 0, paperWear: 3 });
   await openTile(page, 'you', 'inventory');

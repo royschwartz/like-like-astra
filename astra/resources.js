@@ -15,6 +15,7 @@ import {
   here,
   isSoftHolder,
   itemLocation,
+  pickupSlot,
   loose,
   layDown,
   removeItem,
@@ -30,7 +31,7 @@ import { addDose, applyDose, doseAnimal, materials, squeezeable } from './resour
 import { readingRefusal, readingActions, spellActions } from './resources-magic.js';
 import { canWork, cicadaSong, countDanceStep, infect } from './resources-conditions.js';
 import { visibleHostile } from './perception.js';
-import { gearUnderWater, setGearImmersion, usableMatches } from './resources-water.js';
+import { gearUnderWater, setGearImmersion, usableMatches, waterPosition } from './resources-water.js';
 import { fixtureBlocks } from './map.js';
 import { usesOldClimbingRules, usesPreFormat6Rules, usesPreFormat8Rules, usesPreFormat10Rules, usesPreFormat11Rules } from './save-legacy.js';
 import { bodies, distance, occupies } from './life-space.js';
@@ -140,7 +141,7 @@ function nameLooseChoices(g, choices, target) {
   }
 }
 
-function getItemActions(g, at, it, remove) {
+function getItemActions(g, at, it, remove, position) {
   const collect = (worn) => {
     if (!wornOrTake(g, it, worn)) {
       g.logLine?.('hands full');
@@ -149,8 +150,25 @@ function getItemActions(g, at, it, remove) {
     remove();
     return 1;
   };
-  const choices = [action('take ' + it.name, () => collect(false), at)];
-  if (canWear(g, it)) choices.push(action('wear ' + it.name, () => collect(true), at));
+  const dive = position === 'on the bottom';
+  const recover = () => {
+    if (!dive) return collect(false);
+    if (!pickupSlot(g, it)) {
+      g.logLine(TEXT.log.handsFull);
+      return 0;
+    }
+    return {
+      turns: 1,
+      effort: 'idle',
+      diving: true,
+      complete() {
+        if (here(g).features.includes(at)) collect(false);
+      },
+    };
+  };
+  const choices = [action((dive ? 'dive for ' : 'take ') + it.name, recover, at)];
+  if (dive) choices[0].color = 'deep blue';
+  if (!dive && canWear(g, it)) choices.push(action('wear ' + it.name, () => collect(true), at));
   for (const choice of choices)
     choice.ground = { x: at.x, y: at.y, key: actionItemKey(g, it), label: choice.label };
   return choices;
@@ -567,8 +585,11 @@ export function resourceActions(
       const onFixture = r.features.some(
         (other) => same(other, f) && (fixtureBlocks(other) || (other.kind === 'hole' && other.hatch?.shut)),
       );
-      if (same(g, f) || onFixture || !BASE_GEAR.has(f.item.name))
-        a.push(...getItemActions(g, f, f.item, () => r.features.splice(r.features.indexOf(f), 1)));
+      const position = waterPosition(g, r, f);
+      const canReach = position === 'on the bottom' ? same(g, f) :
+        position === 'floating' || same(g, f) || onFixture || !BASE_GEAR.has(f.item.name);
+      if (canReach)
+        a.push(...getItemActions(g, f, f.item, () => r.features.splice(r.features.indexOf(f), 1), position));
     }
     if (includeStorage && f.items) a.push(...containerActions(g, f));
     if (f.moths?.count) {

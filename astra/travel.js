@@ -1,7 +1,7 @@
 import { chamberLedge } from './chamber.js';
 import { fixtureBlocks, landingDescription, lighting } from './map.js';
 import { bodies, occupies } from './life-space.js';
-import { carrySize, collectGround, loose, pickupSlot, removeItem } from './resources-carry.js';
+import { carrySize, collectGround, loose, pickupSlot, releaseOnStroke, removeItem } from './resources-carry.js';
 import { chance } from '../src/rng.js';
 import { directionFrom } from '../src/grid.js';
 import { CONFIG } from '../src/config.js';
@@ -79,11 +79,14 @@ export function abyssRim(g, target) {
   return f?.kind === 'hole' && f.abyss ? rims(room, f) : null;
 }
 
-export function enter(g, place, collect = true) {
+export function enter(g, place, collect = true, floodedMouth = null) {
   Object.assign(g, { depth: place.depth, room: place.room, x: place.x, y: place.y, going: null, page: null });
   const room = roomOf(g);
   g.logLine('level ' + g.depth + ' · ' + room.kind);
-  if (collect) collectGround(g);
+  if (collect) {
+    releaseOnStroke(g, room, floodedMouth);
+    collectGround(g);
+  }
 }
 
 function stairLanding(place) {
