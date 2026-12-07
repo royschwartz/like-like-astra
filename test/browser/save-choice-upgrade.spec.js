@@ -895,11 +895,22 @@ test.use({ serviceWorkers: 'block' });
 test('a first-release player at the locked golden door can continue to the workshop with their dagger', async ({ page, context }) => {
   try { await oldFile('index.html', firstRelease); }
   catch { test.skip(true, 'Needs the first Astra revision or ASTRA_FIRST_RELEASE_DIR'); }
-  const inventory = tab => tab.evaluate(() => {
-    const g = window.__likelike.game;
+  const inventory = (tab, committed = false) => tab.evaluate(async fromDisk => {
+    const g = fromDisk ? await new Promise((resolve, reject) => {
+      const request = indexedDB.open('likelike.astra.run', 1);
+      request.onerror = () => reject(request.error);
+      request.onsuccess = () => {
+        const db = request.result;
+        const read = db.transaction('game').objectStore('game').get('current');
+        read.onerror = () => reject(read.error);
+        read.onsuccess = () => resolve(read.result?.world);
+        db.close();
+      };
+    }) : window.__likelike.game;
+    if (!g) return null;
     return { seed: g.seed, turn: g.turn, depth: g.depth, room: g.room, x: g.x, y: g.y,
-      page: g.page?.id ?? null, items: g.items.map(it => [it.name, it.slot, it.wear]) };
-  });
+      page: g.page?.id ?? null, target: g.page?.target ?? null, items: g.items.map(it => [it.name, it.slot, it.wear]) };
+  }, committed);
   const reach = async (tab, x, y, arrived) => {
     await expect.poll(async () => {
       await tab.waitForFunction(() => !!window.__likelike && !window.__likelike.game.going && !window.__likelike.renderer.busy());
@@ -921,8 +932,10 @@ test('a first-release player at the locked golden door can continue to the works
   await reach(page, 6, 3, () => locked(page).isVisible());
   const before = await inventory(page);
   expect(before.items.map(([name, slot]) => [name, slot])).toEqual([['dagger', 'hand']]);
-  // Load the committed world through its own historical client before upgrading.
+  // The first release draws each move before its IndexedDB transaction commits.
+  await expect.poll(() => inventory(page, true)).toEqual(before);
   await page.reload();
+  await page.waitForFunction(() => !!window.__likelike);
   await expect(locked(page)).toBeVisible();
   expect(await inventory(page)).toEqual(before);
   await page.close();
