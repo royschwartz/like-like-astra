@@ -4,17 +4,23 @@ import { readFile } from 'node:fs/promises';
 import { extname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
-import { choose, openTile, wake } from './controls.js';
+import { choose, event, level, openTile, wake } from './controls.js';
 
 const git = promisify(execFile);
 const root = fileURLToPath(new URL('../../', import.meta.url));
+const firstRelease = 'd87cb2583bc9f6283bf599ef40e042b69120f1e3';
 const v8 = 'f44e6ee5be46e1b583eea7c8f1e498fe758727a9';
 const v10 = '942d8c8e7e66fff0e3c0ae431bbb6d4387c46823';
 const v11 = '2626d157290530597fa1bfb2e2e1a1ff6eba0bca';
 const types = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.woff2': 'font/woff2', '.png': 'image/png' };
 
 async function oldFile(file, revision) {
-  const directory = { [v8]: process.env.ASTRA_V8_DIR, [v10]: process.env.ASTRA_V10_DIR, [v11]: process.env.ASTRA_V11_DIR }[revision];
+  const directory = {
+    [firstRelease]: process.env.ASTRA_FIRST_RELEASE_DIR,
+    [v8]: process.env.ASTRA_V8_DIR,
+    [v10]: process.env.ASTRA_V10_DIR,
+    [v11]: process.env.ASTRA_V11_DIR,
+  }[revision];
   if (directory) return readFile(resolve(directory, file));
   const result = await git('git', ['show', revision + ':' + file], { cwd: root, encoding: 'buffer', maxBuffer: 16 * 1024 * 1024 });
   return result.stdout;
@@ -77,6 +83,61 @@ const state = page => page.evaluate(() => {
 });
 
 test.use({ serviceWorkers: 'block' });
+
+test('a first-release player at the locked golden door can continue to the workshop with their dagger', async ({ page, context }) => {
+  try { await oldFile('index.html', firstRelease); }
+  catch { test.skip(true, 'Needs the first Astra revision or ASTRA_FIRST_RELEASE_DIR'); }
+  const inventory = tab => tab.evaluate(() => {
+    const g = window.__likelike.game;
+    return { seed: g.seed, turn: g.turn, depth: g.depth, room: g.room, x: g.x, y: g.y,
+      page: g.page?.id ?? null, items: g.items.map(it => [it.name, it.slot, it.wear]) };
+  });
+  const reach = async (tab, x, y, arrived) => {
+    await expect.poll(async () => {
+      await tab.waitForFunction(() => !!window.__likelike && !window.__likelike.game.going && !window.__likelike.renderer.busy());
+      if (await arrived()) return true;
+      await tab.locator('#map [data-cell="' + (y * 7 + x) + '"]').tap();
+      return false;
+    }, { timeout: 8000, intervals: [150] }).toBe(true);
+  };
+  const locked = tab => event(tab).getByText('locked · golden key', { exact: true });
+  await oldClient(page, firstRelease);
+  await page.clock.setFixedTime(830 * 2147483647 + 1346765963);
+  await wake(page);
+  await reach(page, 5, 2, () => page.getByRole('button', { name: 'take dagger', exact: true }).isVisible());
+  await choose(page, 'take dagger');
+  if (await event(page).isVisible()) await choose(page, 'back');
+  await reach(page, 3, 4, () => page.getByRole('button', { name: 'jump down', exact: true }).isVisible());
+  await choose(page, 'jump down');
+  await reach(page, 3, 0, async () => (await inventory(page)).room === 1);
+  await reach(page, 6, 3, () => locked(page).isVisible());
+  const before = await inventory(page);
+  expect(before.items.map(([name, slot]) => [name, slot])).toEqual([['dagger', 'hand']]);
+  // Load the committed world through its own historical client before upgrading.
+  await page.reload();
+  await expect(locked(page)).toBeVisible();
+  expect(await inventory(page)).toEqual(before);
+  await page.close();
+
+  const current = await context.newPage();
+  await current.goto('/');
+  await expect(locked(current)).toBeVisible();
+  expect(await inventory(current)).toEqual(before);
+  // The door's only choice is Back, so the whole page dismisses it.
+  await current.waitForFunction(() => !window.__likelike.renderer.busy());
+  await event(current).tap({ position: { x: 16, y: 41 } });
+  await expect(event(current)).toBeHidden();
+  await reach(current, 3, 6, async () => (await inventory(current)).room === 4);
+  await reach(current, 6, 3, async () => (await inventory(current)).room === 5);
+  await openTile(current, 'hole', 'hole');
+  await choose(current, 'jump down');
+  await level(current, 2, 'workshop');
+  const after = await inventory(current);
+  expect(after.items).toEqual(before.items);
+  await current.reload();
+  await level(current, 2, 'workshop');
+  expect(await inventory(current)).toEqual(after);
+});
 
 for (const operation of ['drop', 'throw']) {
   test('a closed V8 tab replays its pending torch ' + operation + ' on the current build', async ({ page, context }) => {
