@@ -192,17 +192,83 @@ export function lightGround(room, x, y) {
   room.tiles[i] = 'fire';
   return true;
 }
-export function cutThorns(room, x, y) {
-  const i = y * 7 + x,
-    t = terrainAt(room, x, y);
-  if (t === 'wall' && room.wall === 'thorny' && !room.cutWall.includes(i)) {
-    room.cutWall.push(i);
-    return true;
+const THORN_REGROWTH = 250; // One day on this depth.
+
+function passageMouths(level, room, index) {
+  const dir = Object.keys(room.exits).find(d => sides[d].y * 7 + sides[d].x === index);
+  if (!dir) return null;
+  const far = level.rooms[room.exits[dir]];
+  const back = sides[dir].opposite;
+  const ends = [room.passages[dir], far?.passages[back]].filter(Boolean);
+  const otherIndex = sides[back].y * 7 + sides[back].x;
+  return {
+    to: room.exits[dir],
+    intact: ends.length === 2 && far.exits[back] === room.id &&
+      room.tiles[index] === 'passage' && far.tiles[otherIndex] === 'passage',
+    ends,
+  };
+}
+
+export function cuttableThorns(room, x, y, level) {
+  if (x < 0 || x > 6 || y < 0 || y > 6) return null;
+  const i = y * 7 + x;
+  const ground = terrainAt(room, x, y);
+  if (ground === 'thorns' || ground === 'brambles') return ground;
+  if (ground === 'wall' && room.wall === 'thorny' && !room.cutWall.includes(i)) return 'thorny wall';
+  if (level && ground === 'passage') {
+    const gap = passageMouths(level, room, i);
+    if (gap?.intact && gap.ends.every(p => p.kind === 'thorns')) return 'thorn passage';
   }
-  if (t !== 'thorns' && t !== 'brambles') return false;
-  room.tiles[i] = 'dirt';
-  room.beds[i] = 'dirt';
+  return null;
+}
+
+export function cutThorns(room, x, y, level) {
+  const kind = cuttableThorns(room, x, y, level);
+  if (!kind) return false;
+  const i = y * 7 + x;
+  const due = level && level.elapsed + THORN_REGROWTH;
+  let to;
+  if (kind === 'thorny wall') {
+    room.cutWall.push(i);
+  } else if (kind === 'thorn passage') {
+    const gap = passageMouths(level, room, i);
+    to = gap.to;
+    // The two ends can be distinct objects in an old save. Mark the existing
+    // mouths so replacing either one with a new passage cancels regrowth.
+    for (const pass of gap.ends) {
+      pass.kind = 'open';
+      pass.thornRegrowAt = due;
+    }
+  } else room.tiles[i] = room.beds[i] = 'dirt';
+  if (level) (level.thornCuts ??= []).push({ room: room.id, index: i, kind, due, to });
   return true;
+}
+
+function regrowThorns(level) {
+  const cuts = level.thornCuts;
+  if (!cuts) return;
+  while (cuts.length && cuts[0].due <= level.elapsed) {
+    const { room: id, index, kind, due, to } = cuts.shift();
+    const room = level.rooms[id];
+    if (!room) continue;
+    if (kind === 'thorn passage') {
+      const gap = passageMouths(level, room, index);
+      if (!gap || gap.to !== to) continue;
+      const grows = gap.intact && gap.ends.every(p =>
+        p.thornRegrowAt === due && p.kind === 'open' && !p.closed && !p.flood);
+      for (const pass of gap.ends) {
+        if (grows) pass.kind = 'thorns';
+        if (pass.thornRegrowAt === due) delete pass.thornRegrowAt;
+      }
+    } else if (kind === 'thorny wall') {
+      if (room.wall === 'thorny' && room.tiles[index] === 'wall' && !room.fire[index]) {
+        room.cutWall = room.cutWall.filter(i => i !== index);
+      }
+    } else if (room.tiles[index] === 'dirt' && room.beds[index] === 'dirt' && !room.fire[index]) {
+      room.tiles[index] = room.beds[index] = kind;
+    }
+  }
+  if (!cuts.length) delete level.thornCuts;
 }
 // A local machinery noise wakes an animal without giving it a grudge. A
 // collapse travels the whole level, including into a closed bedroom.
@@ -372,5 +438,6 @@ export function stepEnvironment(level, dungeon) {
       }
     }
   }
+  regrowThorns(level);
   if (turn % 5 === 0) moveGas(level, dungeon);
 }
