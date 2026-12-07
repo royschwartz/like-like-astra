@@ -342,6 +342,10 @@ const originalText = {
   'stained shirt': 'stainedShirt',
   worms: 'worms',
 };
+export function isGlassContainer(item) {
+  return ['jar', 'jar of honey', 'vial', 'flask', 'wine bottle'].includes(item.name);
+}
+
 export function newItem(name, patch = {}) {
   const source = goods[name] ?? { name, kind: 'tool', size: 'small' };
   const description = TEXT.slot[originalText[name]] ?? descriptions[name];

@@ -2,7 +2,7 @@ import { TEXT } from '../src/text.js';
 import { directionFrom } from '../src/grid.js';
 import { CONFIG } from '../src/config.js';
 import { chance } from '../src/rng.js';
-import { goods, newItem } from './resources-catalog.js';
+import { goods, isGlassContainer, newItem } from './resources-catalog.js';
 import {
   actionItemKey,
   carryActions,
@@ -27,7 +27,7 @@ import { readingRefusal, readingActions, spellActions } from './resources-magic.
 import { canWork, cicadaSong, countDanceStep, infect } from './resources-conditions.js';
 import { visibleHostile } from './perception.js';
 import { fixtureBlocks } from './map.js';
-import { usesOldClimbingRules, usesPreFormat6Rules } from './save-legacy.js';
+import { usesOldClimbingRules, usesPreFormat6Rules, usesPreFormat8Rules } from './save-legacy.js';
 import { bodies, distance, occupies } from './life-space.js';
 import { douseLantern, receiveLordDose, touches } from './life-domain.js';
 
@@ -890,7 +890,8 @@ function toolActions(g, it) {
         (it.name === 'whetstone' && (!w.blade || w.wear >= 3)) ||
         (it.name === 'sewing kit' && !['clothing', 'book', 'pack'].includes(w.kind)) ||
         (it.name === 'tape' && (w.blade || w.kind === 'rope' || w.kind === 'book' ||
-          (isRopeLadder(w) && !usesOldClimbingRules(g))))
+          (isRopeLadder(w) && !usesOldClimbingRules(g)) ||
+          (isGlassContainer(w) && !usesPreFormat8Rules(g))))
       )
         continue;
       a.push(
@@ -1087,7 +1088,10 @@ export function inventoryActions(g, it, includeCarry = true) {
       );
   }
   if (it.specimen) a.push(takeFitting(g, it, 'specimen'));
-  if (it.name === 'jar' && !it.vented && g.items.some((v) => v.blade && v.wear < 3))
+  if (
+    it.name === 'jar' && !it.vented &&
+    (!(it.wear >= 3) || usesPreFormat8Rules(g)) && g.items.some((v) => v.blade && v.wear < 3)
+  )
     a.push(
       action('pierce lid', () => {
         it.vented = true;
@@ -1276,7 +1280,7 @@ export function describeItem(g, it) {
             count[0] + ' ' + (count[0] === 1 ? count[1] : count[2]),
           )
         : it.description;
-    lines.push(description);
+    lines.push(it.name === 'jar of honey' && it.wear >= 3 ? 'glass, a screw lid' : description);
   }
   if (it.kind === 'light' && it.dampUntil > g.turn) lines.push('wet');
   if (it.name === 'rope') lines.push(TEXT.slot.rope(it.yards));
