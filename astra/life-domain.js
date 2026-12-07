@@ -3,7 +3,7 @@ import { chance, pick, shuffle } from '../src/rng.js';
 import { CONFIG } from '../src/config.js';
 import { TEXT } from '../src/text.js';
 import { affect, baseStat, bodyStats, incomingHitChance, loadResidue, outgoingDamage, receiveLove, status } from './resources-body.js';
-import { takeItem, removeItem, itemName, carrySize } from './resources-carry.js';
+import { takeItem, removeItem, itemName, carrySize, wearWorn } from './resources-carry.js';
 import { newItem } from './resources-catalog.js';
 import { doseAnimal } from './resources-matter.js';
 export { lordPageLines } from './life-lord-words.js';
@@ -333,6 +333,7 @@ export function tickLords(g, events) {
         if (harm && l.id === 9) pull(g, l, 1);
         if (harm >= g.hp && harm > 0) g.love = Math.max(0, g.love - 3);
         g.hp = Math.max(0, g.hp - harm);
+        if (harm > 0 && g.hp > 0) wearWorn(g, CONFIG.wears.struck);
         g.mood = Math.max(g.mood || 0, 0.85);
       } else incomingBlow(g, l, 0, events);
     }
