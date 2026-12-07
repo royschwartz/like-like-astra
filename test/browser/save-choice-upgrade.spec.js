@@ -51,6 +51,20 @@ async function holdDatabase(holder) {
   }));
 }
 
+async function pendingJournal(writerPage) {
+  // The writer's two storage copies are synchronous. Another renderer can still
+  // see an older localStorage value when the writer closes immediately after a tap.
+  const [session, durable] = await writerPage.evaluate(() => {
+    const key = 'likelike.astra.uncommitted';
+    const session = sessionStorage.getItem(key);
+    const writer = JSON.parse(session)?.writer;
+    return [session, localStorage.getItem(key + '.' + writer)];
+  });
+  expect(session).not.toBeNull();
+  expect(durable).toBe(session);
+  return JSON.parse(durable);
+}
+
 const state = page => page.evaluate(() => {
   const g = window.__likelike.game;
   const room = g.dungeon.levels[g.depth].rooms[g.room];
@@ -89,9 +103,7 @@ for (const operation of ['drop', 'throw']) {
     expect(after.torch).toBeNull();
     expect(after.floor).toHaveLength(1);
     expect(after.turn).toBe(before.turn + 1);
-    const journal = await holder.evaluate(() => JSON.parse(
-      localStorage.getItem(Object.keys(localStorage).find(k => k.startsWith('likelike.astra.uncommitted.'))),
-    ));
+    const journal = await pendingJournal(page);
     expect(journal.choiceFormat).toBeUndefined();
     expect(journal.actions.map(a => a.type)).toEqual(operation === 'throw' ? ['choose', 'travel'] : ['choose']);
     await page.close();
@@ -158,9 +170,7 @@ test('a V10 ladder already installed from below survives closing the old tab mid
   });
   const before = await read(page);
   expect(before.slice(4)).toEqual([0, 'rope ladder', 16, true]);
-  const journal = await holder.evaluate(() => JSON.parse(localStorage.getItem(
-    Object.keys(localStorage).find(k => k.startsWith('likelike.astra.uncommitted.')),
-  )));
+  const journal = await pendingJournal(page);
   expect(journal.choiceFormat).toBe(2);
   expect(journal.actions.at(-1).choice.label).toBe('set up ladder');
   await page.close();
