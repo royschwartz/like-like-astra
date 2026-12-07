@@ -671,6 +671,44 @@ test('a shirt comes off into the sack in your full hand, bringing its loose pock
   assert.equal(key.slot, 'pocket');
 });
 
+test('a worn pack releases its exact strapped object into an empty hand and accepts it back', () => {
+  for (const name of ['rope', 'tank', 'wooden spear']) {
+    const g = start();
+    const pack = newItem('backpack');
+    const gear = newItem(name);
+    for (const item of [pack, gear]) assert.ok(takeItem(g, item));
+    const key = gear.gainKey;
+    act(g, { type: 'menu', id: 'inv' });
+    choose(g, 'backpack');
+    choose(g, 'put a thing in');
+    choose(g, name);
+    assert.equal(gear.slot, 'strap');
+    choose(g, name);
+    const labels = () => event(g).options.map(o => o.label);
+    const held = newItem('rope');
+    assert.ok(takeItem(g, held));
+    assert.equal(held.slot, 'hand');
+    assert.ok(!labels().includes('take out'), 'the occupied hand stays occupied');
+    assert.equal(gear.slot, 'strap');
+    operate([dropAction(g, held)], 'drop');
+    const draw = name === 'wooden spear' ? 'equip' : 'take out';
+    assert.deepEqual(labels().filter(s => ['equip', 'take out'].includes(s)), [draw]);
+    const turn = g.turn;
+    choose(g, draw);
+    assert.equal(g.turn - turn, name === 'wooden spear' ? 0 : 1);
+    assert.deepEqual(g.items.filter(i => i.slot === 'hand'), [gear]);
+    assert.equal(gear.gainKey, key);
+    assert.equal(pack.slot, 'worn');
+    assert.equal(g.page.item, gear);
+    act(g, { type: 'back' });
+    choose(g, 'put a thing in');
+    choose(g, name);
+    assert.equal(gear.slot, 'strap');
+    assert.equal(gear.gainKey, key);
+    assert.equal(g.turn - turn, name === 'wooden spear' ? 1 : 2);
+  }
+});
+
 test('taking out one arrow stack from a worn pack uses the free pocket while the rope stays in hand', () => {
   const g = start(),
     pack = newItem('backpack'),
