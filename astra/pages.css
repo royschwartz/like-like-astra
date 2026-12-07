@@ -9,6 +9,8 @@
   flex: none;
   min-height: 0;
 }
+/* A swipe over the readings belongs to the page, including the arrow below. */
+#event[data-scroll-page] #event-lines { overflow: visible; }
 #event[data-scroll-page] button.link { touch-action: pan-y; }
 
 #event .crown-slots {
