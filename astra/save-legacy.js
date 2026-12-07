@@ -6,6 +6,8 @@ export const usesLegacyRules = game => (replayFormats.get(game) ?? Infinity) < 2
 export const usesOldClimbingRules = game => (replayFormats.get(game) ?? Infinity) < 3;
 export const usesOldHookRules = game => (replayFormats.get(game) ?? Infinity) < 4;
 export const usesOldShaftChoices = game => (replayFormats.get(game) ?? Infinity) < 5;
+export const usesPreFormat6Rules = game => (replayFormats.get(game) ?? Infinity) < 6;
+export const usesOldGroundChoices = usesPreFormat6Rules;
 
 export function withLegacyRules(game, format, replay) {
   const previous = replayFormats.get(game);

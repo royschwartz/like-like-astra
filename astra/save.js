@@ -11,7 +11,7 @@ import { legacyGuideChoices, legacyMapAbility } from './save-guide.js';
 import { withLegacyRules } from './save-legacy.js';
 
 const VERSION = 1;
-const CHOICE_FORMAT = 5;
+const CHOICE_FORMAT = 6;
 const JOURNAL = 'likelike.astra.uncommitted';
 const PENDING = JOURNAL + '.';
 const headOf = (entry) => ({ revision: entry?.revision ?? 0, writer: entry?.writer ?? null });
@@ -33,7 +33,15 @@ function pageId(g) {
 const rowMatches = (a, b) =>
   a.label === b.label && a.kind === b.kind && a.place === b.place && a.color === b.color;
 
-const sameShaft = (a, b) => !!a && a.x === b.x && a.y === b.y && a.kind === b.kind && a.label === b.label;
+function targetField(row) {
+  if (row?.shaft) return 'shaft';
+  if (row?.ground) return 'ground';
+  if (row?.pool) return 'pool';
+  return null;
+}
+
+const sameTarget = (a, b) => !!a && a.x === b.x && a.y === b.y && a.label === b.label &&
+  a.kind === b.kind && a.key === b.key;
 
 // Capture the option the player saw, before its callback moves the item or closes its page.
 export function journalInput(g, action, event, abilities) {
@@ -41,8 +49,9 @@ export function journalInput(g, action, event, abilities) {
   if (!g.page && !g.activity && ['context', 'ability'].includes(action.type) && action.id !== 'sense') {
     const context = action.type === 'context';
     const row = (abilities ?? view(g).abilities).find(a => context ? a.place === 0 : a.id === action.id);
-    if (row?.shaft)
-      return { ...action, shortcut: row.id, shaft: { ...row.shaft, depth: g.depth, room: g.room } };
+    const field = targetField(row);
+    if (field)
+      return { ...action, shortcut: row.id, [field]: { ...row[field], depth: g.depth, room: g.room } };
     if (context) return { ...action, shortcut: row?.id ?? null };
   }
   if (!event && action.type === 'choose') return { ...action, choice: null };
@@ -52,17 +61,19 @@ export function journalInput(g, action, event, abilities) {
   const row = options[index];
   if (!row) return { ...action, choice: null };
   const peers = options.filter(o => rowMatches(o, row));
+  const field = targetField(row);
   return {
     ...action,
     choice: { page: pageId(g), label: row.label, kind: row.kind, place: row.place, color: row.color, key: row.itemKey,
-      ...(row.shaft && { shaft: row.shaft }),
+      ...(field && { [field]: row[field] }),
       ordinal: peers.indexOf(row), count: peers.length },
   };
 }
 
 function selectedIndex(g, choice, options, originalIndex) {
   if (!choice || JSON.stringify(choice.page) !== JSON.stringify(pageId(g))) return -1;
-  if (choice.shaft) return options.findIndex(row => sameShaft(row.shaft, choice.shaft));
+  const field = targetField(choice);
+  if (field) return options.findIndex(row => sameTarget(row[field], choice[field]));
   if (choice.key) return options.findIndex(row =>
     row.kind === choice.kind && row.label === choice.label && row.itemKey === choice.key);
   // V9 and V10 listed eligible pour destinations in inventory order with only the vessel name.
@@ -90,10 +101,10 @@ function translateCursor(g) {
   if (rows) g.page.cursor = rows[Math.min(g.page.cursor ?? 0, rows.length - 1)] ?? -1;
 }
 
-// Climbing choices have moved as equipment rules changed. Preserve an existing
-// selection by its action, or select Back when the choice is gone.
-function moveClimbingCursors(g, from, to) {
-  if (![3, 4, 5].some(format => (from < format) !== (to < format))) return;
+// An existing equipment or pickup selection follows the same target as rows
+// change between editions. Back remains safe when the target is gone.
+function moveActionCursors(g, from, to) {
+  if (![3, 4, 5, 6].some(format => (from < format) !== (to < format))) return;
   const active = g.page;
   try {
     for (const page of [...g.stack, active]) {
@@ -132,8 +143,10 @@ function replayAction(g, action, format) {
     return false;
   if (format !== undefined && Object.hasOwn(action, 'shortcut')) {
     if (g.page) return false;
-    if (action.shaft && (action.shaft.depth !== g.depth || action.shaft.room !== g.room)) return false;
-    const shortcut = view(g).abilities.find(o => action.shaft ? sameShaft(o.shaft, action.shaft) : o.id === action.shortcut);
+    const field = targetField(action);
+    const target = field && action[field];
+    if (target && (target.depth !== g.depth || target.room !== g.room)) return false;
+    const shortcut = view(g).abilities.find(o => target ? sameTarget(o[field], target) : o.id === action.shortcut);
     if (action.shortcut && !shortcut) return false;
     action = { ...action, type: 'ability', id: shortcut?.id ?? null };
   } else if (format === undefined && !g.page && !g.activity && action.type === 'context' && action.id !== 'sense') {
@@ -339,7 +352,7 @@ export async function openSave(indexedDB, journalStore, onConflict, durableStore
         if (!journal) break;
         const offset = base.revision - journal.base.revision;
         const journalFormat = journal.choiceFormat ?? 0;
-        moveClimbingCursors(g, cursorFormat, journalFormat);
+        moveActionCursors(g, cursorFormat, journalFormat);
         cursorFormat = journalFormat;
         const complete = journal.actions.slice(offset).every(action => replayInput(g, action, journal.choiceFormat));
         const next = { writer: complete ? journal.writer : writer, revision: endOf(journal) };
@@ -361,7 +374,7 @@ export async function openSave(indexedDB, journalStore, onConflict, durableStore
             (record.base.revision < base.revision && !follows(base, record))) discard(record);
       }
       updateJournal();
-      moveClimbingCursors(g, cursorFormat, CHOICE_FORMAT);
+      moveActionCursors(g, cursorFormat, CHOICE_FORMAT);
       resume = !!(g.going || g.aiming || g.activity);
       for (const page of [...g.stack, g.page]) if (page?.cursor < 0) page.cursor = 0;
       g.going = null;
@@ -381,7 +394,7 @@ export async function openSave(indexedDB, journalStore, onConflict, durableStore
       const saved = await read();
       base = headOf(saved);
       const current = restore(saved.world, saved.choiceFormat);
-      moveClimbingCursors(current, saved.cursorFormat ?? saved.choiceFormat ?? 0, CHOICE_FORMAT);
+      moveActionCursors(current, saved.cursorFormat ?? saved.choiceFormat ?? 0, CHOICE_FORMAT);
       return current;
     },
     write(g, action) {

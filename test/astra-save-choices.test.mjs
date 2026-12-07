@@ -15,6 +15,62 @@ function kit(name, props = {}, supplies = []) {
   return { g, held };
 }
 
+test('a queued loose pickup keeps its exact jar when the other jar or its label changes', () => {
+  for (const surface of ['star', 'HUD']) {
+    for (const replace of [false, true]) {
+      const g = newGame({ seed: 382, opening: false });
+      enter(g, { depth: 2, room: 5, x: 3, y: 1 }, false);
+      const room = roomOf(g);
+      const far = { kind: 'item', x: 4, y: 2, item: newItem('jar', { vented: true }) };
+      const near = { kind: 'item', x: 3, y: 2, item: newItem('jar') };
+      room.features.push(far, near);
+      if (surface === 'star') act(g, { type: 'menu', id: 'act' });
+      const showing = view(g);
+      const input = surface === 'star'
+        ? { type: 'choose', index: showing.event.options.findIndex(o => o.ground?.x === near.x) }
+        : { type: 'ability', id: showing.abilities.find(o => o.ground?.x === near.x).id };
+      const recorded = journalInput(g, input, showing.event, showing.abilities);
+      assert.equal((recorded.choice ?? recorded).ground.label, 'take jar');
+      room.features.splice(room.features.indexOf(far), 1);
+      const original = near.item;
+      if (replace) near.item = newItem('jar');
+      const before = g.turn;
+      assert.equal(replayInput(g, recorded, 6), !replace);
+      assert.equal(g.items.includes(original), !replace);
+      assert.equal(room.features.includes(near), replace);
+      assert.equal(g.turn, before + (replace ? 0 : 1));
+    }
+  }
+});
+
+test('a queued pool choice requires its source square and original receiving jar', () => {
+  for (const change of ['other jar removed', 'receiving jar replaced', 'source moved']) {
+    const g = newGame({ seed: 7, opening: false });
+    enter(g, { depth: 2, room: 5, x: 4, y: 2 }, false);
+    const first = newItem('jar', { slot: 'pocket' });
+    const second = newItem('jar', { slot: 'hand' });
+    g.items = [first, second];
+    const dose = { source: 'fortune herb', color: 'deep yellow', weight: 3 };
+    const pool = { kind: 'pool', x: 5, y: 2, dose, doses: [dose, { ...dose }], expires: 100 };
+    roomOf(g).features.push(pool);
+    act(g, { type: 'travel', x: 5, y: 2 });
+    const event = view(g).event;
+    const index = event.options.findIndex(o => o.pool?.key === second.actionKey);
+    assert.ok(second.actionKey && index >= 0);
+    const input = journalInput(g, { type: 'choose', index }, event);
+    if (change === 'other jar removed') g.items.shift();
+    if (change === 'receiving jar replaced') g.items[1] = newItem('jar', { slot: second.slot });
+    if (change === 'source moved') pool.y = 3;
+    const expected = change === 'other jar removed';
+    const turn = g.turn;
+    assert.equal(replayInput(g, input, 6), expected);
+    assert.equal(g.turn, turn + (expected ? 1 : 0));
+    assert.equal(pool.doses.length, expected ? 1 : 2);
+    assert.deepEqual(second.doses.map(d => d.color), expected ? ['deep yellow'] : []);
+    assert.equal(first.doses.length, 0);
+  }
+});
+
 test('a new pending ladder setup follows its original shaft when the displayed words change', () => {
   for (const source of ['star', 'shortcut', 'keyboard shortcut']) {
     for (const available of [true, false]) {

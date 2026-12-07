@@ -14,6 +14,7 @@ const v10 = '942d8c8e7e66fff0e3c0ae431bbb6d4387c46823';
 const v11 = '2626d157290530597fa1bfb2e2e1a1ff6eba0bca';
 const v12 = '5ecf5c6786fb29d351ec9e79ada0e33dea3354bf';
 const v13 = '378adb000a54d58db64f2a6edcf3afe0f65117c5';
+const v14 = 'efbf77b8cfa2d7a4d6c13ae71c0cc3810e3993be';
 const types = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.woff2': 'font/woff2', '.png': 'image/png' };
 
 async function oldFile(file, revision) {
@@ -24,10 +25,172 @@ async function oldFile(file, revision) {
     [v11]: process.env.ASTRA_V11_DIR,
     [v12]: process.env.ASTRA_V12_DIR,
     [v13]: process.env.ASTRA_V13_DIR,
+    [v14]: process.env.ASTRA_V14_DIR,
   }[revision];
   if (directory) return readFile(resolve(directory, file));
   const result = await git('git', ['show', revision + ':' + file], { cwd: root, encoding: 'buffer', maxBuffer: 16 * 1024 * 1024 });
   return result.stdout;
+}
+
+async function oldJars(page, revision, surface) {
+  await oldClient(page, revision);
+  await page.goto('/?seed=382');
+  await page.waitForFunction(() => !!window.__likelike);
+  await page.evaluate(async surface => {
+    const { newGame, act, view } = await import('./astra/game.js');
+    const { takeItem, storeCarried } = await import('./astra/resources-carry.js');
+    const { openSave } = await import('./astra/save.js');
+    const { enter } = await import('./astra/travel.js');
+    const g = newGame({ seed: 382, opening: false });
+    function take(depth, room, kind, name) {
+      const box = g.dungeon.levels[depth].rooms[room].features.find(f =>
+        f.kind === kind && f.items.some(it => it.name === name));
+      const i = box.items.findIndex(it => it.name === name);
+      const item = box.items[i];
+      if (!takeItem(g, item)) throw Error('Cannot take ' + name);
+      box.items.splice(i, 1);
+      return item;
+    }
+    function use(item, label) {
+      act(g, { type: 'gained', key: item.gainKey });
+      const i = view(g).event.options.findIndex(o => o.label === label);
+      if (i === -1) throw Error('Missing ' + label);
+      act(g, { type: 'choose', index: i });
+      while (g.page) act(g, { type: 'back' });
+    }
+    take(0, 0, 'closet', 'pants');
+    take(0, 0, 'chest', 'dagger');
+    enter(g, { depth: 2, room: 5, x: 4, y: 2 }, false);
+    const first = take(1, 5, 'chest', 'jar');
+    const second = take(2, 5, 'chest', 'jar');
+    if (surface === 'pool') {
+      const bag = take(1, 3, 'chest', 'satchel');
+      storeCarried(g, bag, second);
+      if (first.slot !== 'pocket' || second.slot !== 'pack') throw Error('Vessels in the wrong slots');
+      const dose = { source: 'fortune herb', color: 'deep yellow', weight: 3 };
+      g.dungeon.levels[2].rooms[5].features.push({
+        kind: 'pool', name: 'deep yellow essence', x: 5, y: 2, dose, doses: [dose, { ...dose }], expires: 100,
+      });
+      act(g, { type: 'travel', x: 5, y: 2 });
+      const options = view(g).event.options;
+      if (options.filter(o => o.label === 'fill jar').length !== 2) throw Error('Expected two unqualified fills');
+      g.page.cursor = options.findLastIndex(o => o.label === 'fill jar');
+    } else {
+      use(first, 'pierce lid');
+      use(first, 'drop');
+      act(g, { type: 'move', dir: 'w' });
+      use(second, 'drop');
+      act(g, { type: 'move', dir: 'n' });
+      if (surface !== 'HUD') {
+        act(g, { type: 'menu', id: 'act' });
+        const options = view(g).event.options;
+        if (options.filter(o => o.label === 'take jar').length !== 1) throw Error('Expected one old pickup');
+        g.page.cursor = options.findIndex(o => o.label === 'take jar');
+      }
+    }
+    await (await openSave(indexedDB, sessionStorage)).start(g);
+  }, surface);
+  await page.goto('/');
+  const label = surface === 'pool' ? 'fill jar' : 'take jar';
+  await expect(page.getByRole('button', { name: label, exact: true }).last()).toBeVisible();
+}
+
+function jarState(page) {
+  return page.evaluate(() => {
+    const g = window.__likelike.game;
+    const jars = g.dungeon.levels[2].rooms[5].features.filter(f => f.item?.name === 'jar');
+    return {
+      turn: g.turn, at: [g.depth, g.room, g.x, g.y],
+      held: g.items.filter(it => it.name === 'jar').map(it => [it.gainKey, !!it.vented, it.slot]),
+      floor: jars.map(f => [f.item.gainKey, !!f.item.vented, f.x, f.y]),
+    };
+  });
+}
+
+for (const [version, revision, surface] of [['V13', v13, 'star'], ['V14', v14, 'HUD'], ['V14', v14, 'cursor']]) {
+  test(version + ' preserves the original loose jar selected by the ' + surface, async ({ page, context }) => {
+    await oldJars(page, revision, surface);
+    const before = await jarState(page);
+    const [first, second] = before.floor;
+    expect(first.slice(1)).toEqual([true, 4, 2]);
+    expect(second.slice(1)).toEqual([false, 3, 2]);
+    let accepted;
+    if (surface !== 'cursor') {
+      const holder = await context.newPage();
+      await holdDatabase(holder);
+      await page.getByRole('button', { name: 'take jar', exact: true }).tap();
+      accepted = await jarState(page);
+      expect(accepted.held).toEqual([[first[0], true, 'pocket']]);
+      expect(accepted.floor).toEqual([second]);
+      const journal = await pendingJournal(page);
+      const input = journal.actions.at(-1);
+      expect(journal.choiceFormat).toBe(version === 'V13' ? 4 : 5);
+      expect(input.choice?.label ?? input.id ?? input.shortcut).toBe('take jar');
+      await page.close();
+      await holder.evaluate(() => window.releaseGameStore());
+    } else await page.close();
+    const resumed = await context.newPage();
+    await resumed.goto('/');
+    await resumed.waitForFunction(() => !!window.__likelike);
+    if (accepted) {
+      expect(await jarState(resumed)).toEqual(accepted);
+    } else {
+      const selected = await resumed.evaluate(() => {
+        const { game, view } = window.__likelike;
+        return view(game).event.options[game.page.cursor].ground;
+      });
+      expect(selected).toMatchObject({ x: 4, y: 2, key: first[0], label: 'take jar' });
+      const highlighted = event(resumed).locator('button.cursor');
+      await expect(highlighted).toHaveAccessibleName('take jar · southeast');
+      await highlighted.tap();
+      const after = await jarState(resumed);
+      expect(after.held).toEqual([[first[0], true, 'pocket']]);
+      expect(after.floor).toEqual([second]);
+      expect(after.turn).toBe(before.turn + 1);
+    }
+  });
+}
+
+function poolState(page) {
+  return page.evaluate(() => {
+    const g = window.__likelike.game;
+    const pool = g.dungeon.levels[2].rooms[5].features.find(f => f.kind === 'pool');
+    return {
+      turn: g.turn, doses: pool?.doses?.length ?? 0,
+      jars: g.items.filter(i => i.name === 'jar').map(i => [i.gainKey, i.slot, i.doses.map(d => d.color)]),
+    };
+  });
+}
+
+for (const pending of [true, false]) {
+  test('V14 keeps the receiving jar for a ' + (pending ? 'queued pool fill' : 'saved pool cursor'), async ({ page, context }) => {
+    await oldJars(page, v14, 'pool');
+    const before = await poolState(page);
+    const expected = {
+      turn: before.turn + 1, doses: 1,
+      jars: [before.jars[0], [before.jars[1][0], 'pack', ['deep yellow']]],
+    };
+    if (pending) {
+      const holder = await context.newPage();
+      await holdDatabase(holder);
+      await event(page).getByRole('button', { name: 'fill jar', exact: true }).nth(1).tap();
+      expect(await poolState(page)).toEqual(expected);
+      const journal = await pendingJournal(page);
+      expect(journal.choiceFormat).toBe(5);
+      expect(journal.actions.at(-1).choice).toMatchObject({ label: 'fill jar', ordinal: 1, count: 2 });
+      await page.close();
+      await holder.evaluate(() => window.releaseGameStore());
+    } else await page.close();
+    const resumed = await context.newPage();
+    await resumed.goto('/');
+    await resumed.waitForFunction(() => !!window.__likelike);
+    if (!pending) {
+      const selected = event(resumed).locator('button.cursor');
+      await expect(selected).toHaveAccessibleName('fill jar · in pack');
+      await selected.tap();
+    }
+    expect(await poolState(resumed)).toEqual(expected);
+  });
 }
 
 // Two original shafts meet in reach of the D2 workshop. V12 and V13 both
