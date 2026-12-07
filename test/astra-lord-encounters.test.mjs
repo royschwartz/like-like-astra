@@ -17,13 +17,15 @@ function steps(g, sequence) {
     for (let i = 0; i < Number(repetitions ?? 1); i++) play(g, token);
 }
 
-function reachDomain(depth = 11) {
+function reachDomain(depth = 11, format = 20) {
   const g = newGame({ seed: 27 });
-  for (const token of journeyTokens(27)) {
-    play(g, token);
-    if (g.depth === depth) return g;
-  }
-  throw Error('the journey never reached level ' + depth);
+  return withLegacyRules(g, format, () => {
+    for (const token of journeyTokens(27, format)) {
+      play(g, token);
+      if (g.depth === depth) return g;
+    }
+    throw Error('the journey never reached level ' + depth);
+  });
 }
 
 const lines = (g) => view(g).event.lines.map((l) => l.text);
@@ -182,7 +184,7 @@ test('The Guide pays for pocket goods and keeps a loaded pack intact until its r
 
 test('a flesh dose steeped with a nightmare stone prevents the Guide from paying for goods or a stat', () => {
   for (const format of [19, 20]) {
-    const g = reachDomain(3);
+    const g = reachDomain(3, format);
     withLegacyRules(g, format, () => visitGuideWithDose(g, format));
   }
 });
@@ -195,23 +197,26 @@ function visitGuideWithDose(g, format) {
   assert.equal(vial.doses[0].color, 'flesh');
   steps(g, '34 w 13 w*2 44 35 s e*2 [climb down] s*2 e s [climb down] wait*10 23 32 n*3 44 e 63 abilities [descend]');
   steps(g, '22 e abilities [take rope] e 53 e abilities [take rope] e abilities [take rope] 34 abilities [take rope]');
-  steps(g, 's wait*12 s 22 [climb down · slope] 13 w 42 31 n*7 33 e*3 n 21 e [climb down]');
+  steps(g, 's wait*12 s 22 [climb down · slope] 13 w 42 31 n*7 33 e*3 n 21');
+  if (format >= 20) steps(g, 'wait*3');
+  steps(g, 'e [climb down]');
   steps(g, 'e 52 wait*12 s e n 21 e abilities [take nightmare stone] inventory [vial] [steep nightmare stone] wait*6 inventory [can of fish] [eat can of fish] w 12 s 24');
   const rope = g.items.find((it) => it.kind === 'rope');
   assert.ok(rope);
   steps(g, '[climb down]');
   const landing = g.dungeon.levels[g.depth].rooms[g.room];
-  assert.ok(landing.features.some((f) => f.x === g.x && f.y === g.y && f.item === rope));
-  assert.equal(rope.wear, 3);
-  steps(g, 'abilities [take rope]');
+  if (format === 19) {
+    assert.ok(landing.features.some((f) => f.x === g.x && f.y === g.y && f.item === rope));
+    assert.equal(rope.wear, 3);
+    steps(g, 'abilities [take rope]');
+  } else {
+    assert.deepEqual([rope.slot, rope.wear, rope.uses], ['hand', 0, 1]);
+  }
   assert.ok(g.items.includes(rope));
   assert.ok(!landing.features.some((f) => f.item === rope));
-  if (format === 20) {
-    assert.ok(landing.features.some(f => f.item === vial && vial.wear === 3));
-    assert.ok(g.effects.repressed.left > 0, 'splashed by the steeped dose when the rope parted');
-  }
-  steps(g, '35 s 22 13 w*2 wait*12 w*4 44 35 s');
-  steps(g, format === 19 ? 'inventory [vial] [drink flesh]' : 'wait');
+  assert.ok(g.items.includes(vial));
+  assert.equal(vial.stone.name, 'nightmare stone');
+  steps(g, '35 s 22 13 w*2 wait*12 w*4 44 35 s inventory [vial] [drink flesh]');
   assert.ok(g.effects.repressed.left > 0);
   const purse = g.love;
   for (const bargain of ['sell a thing', 'sell a point']) {
@@ -223,11 +228,12 @@ function visitGuideWithDose(g, format) {
   assert.ok(g.items.includes(rope));
   assert.deepEqual(g.lords[1].bought ?? [], []);
   assert.equal(g.love, purse);
-  steps(g, 'wait*99 32 [sell rope · 1 love]');
+  const price = format === 19 ? 1 : 3;
+  steps(g, 'wait*99 32 [sell rope · ' + price + ' love]');
   assert.equal(g.lords[1].bought.length, 1);
   assert.equal(g.lords[1].bought[0], rope);
   assert.ok(!g.items.includes(rope));
-  assert.equal(g.love, purse + 1);
+  assert.equal(g.love, purse + price);
 }
 
 test('each stat has a permanent price and a consequence, and the Guide leaves the final point alone', () => {

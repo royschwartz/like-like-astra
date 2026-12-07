@@ -14,9 +14,9 @@ function choose(g, label) {
 const pots = g => g.items.filter(i => i.name === 'pot');
 
 test('both authored pots can be filled separately, and washing draws from the chosen pot', () => {
-  const g = kit();
+  const { g } = reachBlackWater({ newGame, act, view }, 20, { exposeLeg: true });
   const [held, pack] = pots(g);
-  assert.deepEqual([g.depth, g.room, g.x, g.y, g.turn], [8, 1, 4, 2, 228]);
+  assert.deepEqual([g.depth, g.room, g.x, g.y, g.turn], [8, 1, 4, 2, 245]);
   assert.deepEqual([held.slot, pack.slot], ['hand', 'pack']);
   act(g, { type: 'menu', id: 'act' });
   const fills = view(g).event.options.filter(o => o.water);
@@ -30,10 +30,11 @@ test('both authored pots can be filled separately, and washing draws from the ch
   choose(g, 'fill pot');
   assert.equal(held.water && held.foul, true);
   act(g, { type: 'gained', key: pack.gainKey });
-  choose(g, 'wash scratch');
+  choose(g, 'wash scratched leg');
+  assert.equal(g.turn, 252);
   assert.equal(pack.water, false);
   assert.equal(held.water, true);
-  assert.equal(g.injuries.find(w => w.name === 'scratch').festering, true);
+  assert.equal(g.injuries.find(w => w.name === 'scratched leg').festering, true);
 });
 
 test('pots sharing one carrying location use visible ordinals', () => {
@@ -81,10 +82,10 @@ test('two wet pots at a fire can each receive the herb, with one 20-turn boil', 
     const [first, second] = pots(g);
     const rows = view(g).event.options.filter(o => o.water?.kind === 'boil');
     assert.deepEqual(rows.map(o => o.water.key), [first.gainKey, second.gainKey]);
-    assert.equal(g.turn, 299);
+    assert.equal(g.turn, 302);
     const selected = [first, second][index];
     choose(g, 'boil desert herb · in pack, ' + (index + 1) + ' of 2');
-    assert.equal(g.turn, 319);
+    assert.equal(g.turn, 322);
     assert.ok(!g.items.some(i => i.name === 'desert herb'));
     for (const pot of [first, second])
       assert.deepEqual(pot.doses.map(d => d.color), pot === selected ? ['light yellow'] : []);
@@ -115,8 +116,8 @@ test('one pot on shallow water beside essence can take either liquid', () => {
     const [pot] = pots(g);
     const room = g.dungeon.levels[g.depth].rooms[g.room];
     const turn = g.turn;
-    assert.deepEqual([g.depth, g.room, g.x, g.y, turn], [5, 4, 4, 1, 334]);
-    assert.deepEqual([pot.gainKey, pot.slot], ['item-50', 'hand']);
+    assert.deepEqual([g.depth, g.room, g.x, g.y, turn], [5, 4, 3, 3, 337]);
+    assert.deepEqual([pot.gainKey, pot.slot], ['item-49', 'hand']);
     const dropped = room.features.find(f => f.kind === 'item' && f.x === g.x && f.y === g.y);
     assert.equal(dropped.item.gainKey, 'item-38');
     const pool = room.features.find(f => f.kind === 'pool' && f.x === g.x && f.y === g.y);
@@ -131,18 +132,32 @@ test('one pot on shallow water beside essence can take either liquid', () => {
   }
 });
 
-test('the earlier forage deal still reaches the original two-pot shallows', () => {
-  const rules = {};
-  const { g } = reachPoolOnWater({
-    newGame: options => withLegacyRules(rules, 17, () => newGame(options, rules)),
-    view: g => withLegacyRules(g, 17, () => view(g)),
-    act: (g, input) => withLegacyRules(g, 17, () => act(g, input)),
-  });
-  assert.deepEqual([g.depth, g.room, g.x, g.y, g.turn], [5, 4, 3, 3, 334]);
-  const [pot] = pots(g);
-  assert.deepEqual([pot.gainKey, pot.slot], ['item-50', 'hand']);
-  act(g, { type: 'menu', id: 'act' });
-  choose(g, 'fill pot · light yellow essence');
-  assert.equal(g.turn, 335);
-  assert.deepEqual(pot.doses.map(d => d.color), ['light yellow']);
+test('the earlier forage, clothing and thorn rules preserve the original two-pot checkpoints', () => {
+  for (const format of [17, 18, 19]) {
+    const rules = {};
+    const api = {
+      newGame: options => withLegacyRules(rules, format, () => newGame(options, rules)),
+      view: g => withLegacyRules(g, format, () => view(g)),
+      act: (g, input) => withLegacyRules(g, format, () => act(g, input)),
+    };
+    const blackWater = reachBlackWater(api, format).g;
+    assert.equal(blackWater.turn, 228);
+    const [, packed] = pots(blackWater);
+    api.act(blackWater, { type: 'menu', id: 'act' });
+    withLegacyRules(blackWater, format, () => choose(blackWater, 'fill pot · in pack'));
+    api.act(blackWater, { type: 'gained', key: packed.gainKey });
+    withLegacyRules(blackWater, format, () => choose(blackWater, 'wash scratch'));
+    assert.equal(packed.water, false);
+    assert.ok(blackWater.injuries.find(w => w.name === 'scratch').festering);
+    assert.equal(reachCookingFire(api, format).g.turn, 299);
+    const { g } = reachPoolOnWater(api, format);
+    const square = format < 18 ? [3, 3] : [4, 1];
+    assert.deepEqual([g.depth, g.room, g.x, g.y, g.turn], [5, 4, ...square, 334]);
+    const [pot] = pots(g);
+    assert.deepEqual([pot.gainKey, pot.slot], ['item-50', 'hand']);
+    api.act(g, { type: 'menu', id: 'act' });
+    withLegacyRules(g, format, () => choose(g, 'fill pot · light yellow essence'));
+    assert.equal(g.turn, 335);
+    assert.deepEqual(pot.doses.map(d => d.color), ['light yellow']);
+  }
 });

@@ -2,9 +2,11 @@ import { expandJourney, journeyAction, journeyTokens } from './astra-journeys.js
 
 // The seed-27 campaign passes the D5 workshop. Take its pot, use the hatch,
 // and open the D7 workshop to collect a second one.
-const toShaft = '22 31 [pot] back 33 [open hatch] back 33 [climb down] s wait*15 s*2 22 s 14';
+const openHatch = '22 31 [pot] back 33 [open hatch] back';
+const throughHatch = '33 [climb down] s wait*15 s*2 22 s 14';
+const toShaft = openHatch + ' ' + throughHatch;
 const toPot = '[climb down] 23 32 n*8 [raise bars] wait*16 n e 54 [pot] back';
-const toBlackWater = [toShaft, toPot, '34 23 w*2 42 [climb down] inventory [rope] [drop] firstPotLink [take out] back'];
+const afterSecondPot = '34 23 w*2 42 [climb down] inventory [rope] [drop] firstPotLink [take out] back';
 const toFire = [
   toShaft, '[secure the rope and let it down] back 14', toPot, '54 [matches] back inventory [backpack] [put a thing in] [pot] back*2',
   '34 23 w*2 n 41 abilities [take desert herb] 32 23 w*2 [open door] wait w 42 w 21 [candle] back',
@@ -13,13 +15,17 @@ const toFire = [
 ];
 const toPool = [
   ...toFire, '[boil desert herb · in pack, 1 of 2] 34 s*2 42 53 e*2 s candleLink [unequip] back secondPotLink [take out] back',
-  // The new forage patch changes where the otter and traveller meet. From
-  // the northern arrival, walk round the open shaft to the otter's bank.
-  g => g.y === 3 ? '22 31 secondPotLink [pour water on otter] e' : 'e*2 secondPotLink [pour water on otter] n',
+  (g, format) => {
+    // After a slower thorn crossing the stag occupies the direct eastern step.
+    // Walk up the bank and onto the shallows, within reach of the otter.
+    if (format >= 20) return '13 22 33 secondPotLink [pour water on otter]';
+    // The earlier forage change altered which bank the traveller reached.
+    return g.y === 3 ? '22 31 secondPotLink [pour water on otter] e' : 'e*2 secondPotLink [pour water on otter] n';
+  },
   'firstPotLink [pour out] firstPotLink [drop]',
 ];
 
-function campaignRoute({ newGame, act, view }, route) {
+function campaignRoute({ newGame, act, view }, route, format, exposeLeg = false) {
   const g = newGame({ seed: 27 });
   const inputs = [];
   function apply(t) {
@@ -35,9 +41,22 @@ function campaignRoute({ newGame, act, view }, route) {
     inputs.push(action);
     act(g, action);
   }
+  function follow(directions) {
+    for (const token of expandJourney([directions])) apply(token);
+  }
+  function dress(label) {
+    follow('inventory [pants] [' + label + ']');
+    while (g.page) apply('back');
+  }
   let recoveredRope = false;
-  for (const t of journeyTokens(27)) {
+  for (const t of journeyTokens(27, format)) {
     if (g.depth === 5 && g.room === 5) break;
+    if (exposeLeg && t === 's' && g.depth === 5 && g.room === 1 && g.x === 3 && g.y === 4) {
+      dress('take off');
+      apply(t);
+      dress('put on');
+      continue;
+    }
     // This route also runs against the genuine earlier editions. They let the
     // player keep holding the rope at the flooded passage. In the new edition
     // lifting it uses one turn of the rest before opening the dream house.
@@ -51,12 +70,16 @@ function campaignRoute({ newGame, act, view }, route) {
     else apply(t);
   }
   for (const leg of route) {
-    const directions = typeof leg === 'function' ? leg(g) : leg;
-    for (const t of expandJourney([directions])) apply(t);
+    const directions = typeof leg === 'function' ? leg(g, format) : leg;
+    follow(directions);
   }
   return { g, inputs };
 }
 
-export const reachBlackWater = api => campaignRoute(api, toBlackWater);
-export const reachCookingFire = api => campaignRoute(api, toFire);
-export const reachPoolOnWater = api => campaignRoute(api, toPool);
+export function reachBlackWater(api, format = 20, { exposeLeg = false } = {}) {
+  // The wounded traveller needs to recover stamina before the first descent.
+  const approach = exposeLeg ? [openHatch, 'wait*3', throughHatch] : [toShaft];
+  return campaignRoute(api, [...approach, toPot, afterSecondPot], format, exposeLeg);
+}
+export const reachCookingFire = (api, format = 20) => campaignRoute(api, toFire, format);
+export const reachPoolOnWater = (api, format = 20) => campaignRoute(api, toPool, format);
