@@ -4,6 +4,7 @@ import { here } from './resources-carry.js';
 import { bodies, distance, occupies } from './life-space.js';
 import { lighting, obstacles } from './map.js';
 import { effectiveWill } from './resources-body.js';
+import { usesPreFormat14Rules } from './save-legacy.js';
 
 // Age here is time on the body, independent of the level a condition came from.
 const illnesses = {
@@ -115,7 +116,7 @@ export function cicadaSong(g) {
   const singsIn = (it) =>
     (it.name === 'cicadas' && !it.dead) ||
     (it.vented && it.specimen?.name === 'cicadas' && !it.specimen.dead) ||
-    it.contents?.some(({ item }) => singsIn(item));
+    ((it.name !== 'jar' || it.vented || usesPreFormat14Rules(g)) && it.contents?.some(({ item }) => singsIn(item)));
   const carried = g.items.some(singsIn);
   const fallen = room.features.filter((f) => f.item && singsIn(f.item));
   if (!carried && !colony && !fallen.length) return null;

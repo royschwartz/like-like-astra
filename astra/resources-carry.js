@@ -6,7 +6,7 @@ import { fixtureBlocks } from './map.js';
 import { wasPocketSupply } from './resources-catalog.js';
 import { afloatItem, gearUnderWater, setGearImmersion, waterPosition } from './resources-water.js';
 import {
-  usesPreFormat9Rules, usesPreFormat10Rules, usesPreFormat12Rules, usesPreFormat13Rules,
+  usesPreFormat9Rules, usesPreFormat10Rules, usesPreFormat12Rules, usesPreFormat13Rules, usesPreFormat14Rules,
 } from './save-legacy.js';
 
 export const here = (g) => g.dungeon.levels[g.depth].rooms[g.room];
@@ -540,16 +540,24 @@ export function canStore(g, holder, it) {
     return !['pack', 'strap'].includes(it.slot) && !!firstFit(g, it, ['pack', 'strap']);
   return roomIn(g, holder, it);
 }
+const jarSpecimen = (g, holder, it) => holder.name === 'jar' && it.kind === 'small' && !usesPreFormat14Rules(g);
+function transferTurns(g, holder, it) {
+  return Number(!!holder.bag || holder.kind === 'pack' || jarSpecimen(g, holder, it));
+}
 export function storeCarried(g, holder, it) {
   if (!canStore(g, holder, it)) return 0;
   if (holder.kind === 'pack' && holder.slot === 'worn') setSlot(it, firstFit(g, it, ['pack', 'strap']));
-  else {
+  else if (jarSpecimen(g, holder, it) && !holder.contents?.length) {
+    removeItem(g, it);
+    holder.specimen = it;
+    holder.closedTurns = 0;
+  } else {
     stowItem(g, it);
     if (isFoldedBag(g, holder)) setSlot(holder, 'hand');
     enclose(holder, { item: it, slot: 'pack' });
   }
   g.logLine?.(TEXT.log.putIn(itemName(it), itemName(holder)));
-  return Number(!!holder.bag || holder.kind === 'pack');
+  return transferTurns(g, holder, it);
 }
 export function retrieveCarried(g, holder, it) {
   const index = (holder.contents ?? []).findIndex((entry) => entry.item === it);
@@ -570,5 +578,5 @@ export function retrieveCarried(g, holder, it) {
   holder.contents.splice(index, 1);
   if (holder.name === 'plastic bag' && !holder.contents.length) holder.size = 'tiny';
   takeItem(g, it);
-  return Number(!!holder.bag || holder.kind === 'pack');
+  return transferTurns(g, holder, it);
 }
