@@ -5,6 +5,8 @@ import { extname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import { choose, event, level, openTile, wake } from './controls.js';
+import * as campaign from '../../astra/game.js';
+import { reachBlackWater, reachCookingFire, reachPoolOnWater } from '../fixtures/astra-water-pots.js';
 
 const git = promisify(execFile);
 const root = fileURLToPath(new URL('../../', import.meta.url));
@@ -16,6 +18,7 @@ const v12 = '5ecf5c6786fb29d351ec9e79ada0e33dea3354bf';
 const v13 = '378adb000a54d58db64f2a6edcf3afe0f65117c5';
 const v14 = 'efbf77b8cfa2d7a4d6c13ae71c0cc3810e3993be';
 const v15 = '32eb21a1c0b05f90a8c2b7baaf7391f2cd20abe6';
+const v16 = 'a3ca857055ae8cf2551b9a2d266cd4cbae28517f';
 const types = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.woff2': 'font/woff2', '.png': 'image/png' };
 
 async function oldFile(file, revision) {
@@ -28,11 +31,139 @@ async function oldFile(file, revision) {
     [v13]: process.env.ASTRA_V13_DIR,
     [v14]: process.env.ASTRA_V14_DIR,
     [v15]: process.env.ASTRA_V15_DIR,
+    [v16]: process.env.ASTRA_V16_DIR,
   }[revision];
   if (directory) return readFile(resolve(directory, file));
   const result = await git('git', ['show', revision + ':' + file], { cwd: root, encoding: 'buffer', maxBuffer: 16 * 1024 * 1024 });
   return result.stdout;
 }
+
+async function oldPotKit(page, inputs) {
+  await oldClient(page, v16);
+  await page.goto('/?seed=27');
+  await page.waitForFunction(() => !!window.__likelike);
+  await page.evaluate(async inputs => {
+    const { act, newGame } = await import('./astra/game.js');
+    const { openSave } = await import('./astra/save.js');
+    const g = newGame({ seed: 27 });
+    for (const input of inputs) act(g, input);
+    await (await openSave(indexedDB, sessionStorage)).start(g);
+  }, inputs);
+  await page.goto('/');
+  await page.waitForFunction(() => !!window.__likelike);
+}
+
+function potState(page) {
+  return page.evaluate(() => {
+    const g = window.__likelike.game;
+    return {
+      turn: g.turn, at: [g.depth, g.room, g.x, g.y], hp: g.hp,
+      pots: g.items.filter(it => it.name === 'pot').map(it => ({
+        key: it.gainKey, slot: it.slot, water: !!it.water, foul: !!it.foul, doses: it.doses.map(d => d.color),
+      })),
+    };
+  });
+}
+
+for (const surface of ['HUD', 'second row', 'saved second cursor']) {
+  test('V16 keeps the original water pot selected by the ' + surface, async ({ page, context }) => {
+    await oldPotKit(page, reachBlackWater(campaign).inputs);
+    if (surface !== 'HUD') {
+      // Step onto dry rock and back. Shout and rest stay on the HUD; the old
+      // star now lists both pots as "fill pot", in inventory order.
+      await page.keyboard.press('ArrowUp');
+      await page.keyboard.press('ArrowDown');
+      await page.locator('#btn-act').tap();
+    }
+    const old = page.getByRole('button', { name: 'fill pot', exact: true });
+    await expect(old).toHaveCount(surface === 'HUD' ? 1 : 2);
+    const before = await potState(page);
+    expect(before.at).toEqual([8, 1, 4, 2]);
+    expect(before.pots.map(p => [p.slot, p.water])).toEqual([['pocket', false], ['pack', false]]);
+    const selected = surface === 'HUD' ? 0 : 1;
+    const expected = { ...before, turn: before.turn + 1,
+      pots: before.pots.map((p, i) => i === selected ? { ...p, water: true, foul: true } : p) };
+    if (surface === 'saved second cursor') {
+      const labels = await page.evaluate(() => window.__likelike.view(window.__likelike.game).event.options.map(o => o.label));
+      for (let i = 0; i < labels.lastIndexOf('fill pot'); i++) await page.keyboard.press('ArrowDown');
+      await expect(old.nth(1)).toHaveClass(/cursor/);
+      await page.waitForFunction(() => !sessionStorage.getItem('likelike.astra.uncommitted'));
+      await page.close();
+    } else {
+      await page.waitForFunction(() => !sessionStorage.getItem('likelike.astra.uncommitted'));
+      const holder = await context.newPage();
+      await holdDatabase(holder);
+      await old.nth(selected).tap();
+      expect(await potState(page)).toEqual(expected);
+      const journal = await pendingJournal(page);
+      expect(journal.choiceFormat).toBe(7);
+      const input = journal.actions.at(-1);
+      if (surface === 'HUD') expect(input.id).toBe('fill pot');
+      else expect(input.choice).toMatchObject({ label: 'fill pot', count: 2, ordinal: 1 });
+      await page.close();
+      expect(await holder.evaluate(() => window.lastCommittedTurn)).toBe(before.turn);
+      await holder.evaluate(() => window.releaseGameStore());
+    }
+    const current = await context.newPage();
+    await current.goto('/');
+    await current.waitForFunction(() => !!window.__likelike);
+    if (surface === 'saved second cursor') {
+      const row = event(current).locator('button.cursor');
+      await expect(row).toHaveAccessibleName('fill pot · in pack');
+      await row.tap();
+    }
+    expect(await potState(current)).toEqual(expected);
+  });
+}
+
+for (const fire of [false, true]) {
+  test('a V16 pending ' + (fire ? 'boil' : 'water and essence choice') + ' keeps the exact old liquid and pot', async ({ page, context }) => {
+    await oldPotKit(page, (fire ? reachCookingFire : reachPoolOnWater)(campaign).inputs);
+    if (!fire) await page.locator('#btn-act').tap();
+    const label = fire ? 'boil desert herb' : 'fill pot';
+    const old = event(page).getByRole('button', { name: label, exact: true });
+    await expect(old).toHaveCount(1);
+    const before = await potState(page);
+    await page.waitForFunction(() => !sessionStorage.getItem('likelike.astra.uncommitted'));
+    const holder = await context.newPage();
+    await holdDatabase(holder);
+    await old.tap();
+    const accepted = await potState(page);
+    expect(accepted.turn).toBe(before.turn + (fire ? 20 : 1));
+    expect(accepted.pots[0]).toMatchObject({ key: before.pots[0].key, slot: 'pocket', doses: ['light yellow'] });
+    if (fire) expect(accepted.pots[1]).toEqual(before.pots[1]);
+    else expect(accepted.pots[0].water).toBe(false);
+    const journal = await pendingJournal(page);
+    expect(journal.choiceFormat).toBe(7);
+    expect(journal.actions.at(-1).choice.label).toBe(label);
+    await page.close();
+    expect(await holder.evaluate(() => window.lastCommittedTurn)).toBe(before.turn);
+    await holder.evaluate(() => window.releaseGameStore());
+    const resumed = await context.newPage();
+    await resumed.goto('/');
+    await resumed.waitForFunction(() => !!window.__likelike);
+    expect(await potState(resumed)).toEqual(accepted);
+  });
+}
+
+test('a V16 herb cursor stays on the pocket pot, while the packed pot is independently usable', async ({ page, context }) => {
+  await oldPotKit(page, reachCookingFire(campaign).inputs);
+  await expect(event(page).locator('button.cursor')).toHaveAccessibleName('chew desert herb');
+  await page.waitForFunction(() => !window.__likelike.renderer.busy());
+  await page.keyboard.press('ArrowDown');
+  await expect(event(page).locator('button.cursor')).toHaveAccessibleName('burn desert herb');
+  await page.keyboard.press('ArrowDown');
+  await expect(event(page).locator('button.cursor')).toHaveAccessibleName('boil desert herb');
+  await page.waitForFunction(() => !sessionStorage.getItem('likelike.astra.uncommitted'));
+  await page.close();
+  const current = await context.newPage();
+  await current.goto('/');
+  await expect(event(current).locator('button.cursor')).toHaveAccessibleName('boil desert herb · in pocket');
+  await event(current).getByRole('button', { name: 'boil desert herb · in pack', exact: true }).tap();
+  const result = await potState(current);
+  expect(result.turn).toBe(319);
+  expect(result.pots.map(p => [p.slot, p.doses])).toEqual([['pocket', []], ['pack', ['light yellow']]]);
+});
 
 function toadState(page) {
   return page.evaluate(() => {

@@ -1,0 +1,123 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { act, newGame, view } from '../astra/game.js';
+import { journalInput, replayInput } from '../astra/save.js';
+import { reachBlackWater, reachCookingFire, reachPoolOnWater } from './fixtures/astra-water-pots.js';
+
+const kit = () => reachBlackWater({ newGame, act, view }).g;
+function choose(g, label) {
+  const i = view(g).event.options.findIndex(o => o.label === label);
+  assert.ok(i >= 0, label);
+  act(g, { type: 'choose', index: i });
+}
+const pots = g => g.items.filter(i => i.name === 'pot');
+
+test('both authored pots can be filled separately, and washing draws from the chosen pot', () => {
+  const g = kit();
+  const [pocket, pack] = pots(g);
+  assert.deepEqual([g.depth, g.room, g.x, g.y, g.turn], [8, 1, 4, 2, 227]);
+  assert.deepEqual([pocket.slot, pack.slot], ['pocket', 'pack']);
+  act(g, { type: 'menu', id: 'act' });
+  const fills = view(g).event.options.filter(o => o.water);
+  assert.deepEqual(fills.map(o => [o.label, o.water.key]), [
+    ['fill pot · in pocket', pocket.gainKey], ['fill pot · in pack', pack.gainKey],
+  ]);
+  choose(g, 'fill pot · in pack');
+  assert.equal(pack.water && pack.foul, true);
+  assert.ok(!pocket.water);
+  act(g, { type: 'menu', id: 'act' });
+  choose(g, 'fill pot');
+  assert.equal(pocket.water && pocket.foul, true);
+  act(g, { type: 'gained', key: pack.gainKey });
+  choose(g, 'wash scratch');
+  assert.equal(pack.water, false);
+  assert.equal(pocket.water, true);
+  assert.equal(g.injuries.find(w => w.name === 'scratch').festering, true);
+});
+
+test('pots sharing one carrying location use visible ordinals', () => {
+  const g = kit();
+  const [first, second] = pots(g);
+  act(g, { type: 'gained', key: second.gainKey });
+  choose(g, 'take out');
+  while (g.page) act(g, { type: 'back' });
+  assert.equal(second.slot, first.slot);
+  act(g, { type: 'menu', id: 'act' });
+  choose(g, 'fill pot · in pocket, 2 of 2');
+  assert.equal(second.water, true);
+  assert.ok(!first.water);
+});
+
+test('newly queued fills need the original pot and water and survive a change of label', () => {
+  for (const surface of ['star', 'HUD']) {
+    for (const change of ['other filled', 'pot replaced', 'water changed']) {
+      const g = kit();
+      if (surface === 'star') act(g, { type: 'menu', id: 'act' });
+      const v = view(g);
+      const choices = v.event?.options ?? v.abilities;
+      const selected = choices.find(o => o.water);
+      const action = v.event ? { type: 'choose', index: choices.indexOf(selected) } : { type: 'ability', id: selected.id };
+      const input = journalInput(g, action, v.event, v.abilities);
+      const [first, second] = pots(g);
+      assert.equal((input.choice ?? input).water.key, first.gainKey);
+      if (change === 'other filled') second.water = true;
+      if (change === 'pot replaced') g.items.splice(g.items.indexOf(first), 1, { ...first, gainKey: 'different pot' });
+      if (change === 'water changed') g.dungeon.levels[g.depth].rooms[g.room].tiles[g.y * 7 + g.x] = 'shallow water';
+      const turn = g.turn;
+      const accepted = change === 'other filled';
+      assert.equal(replayInput(g, input, 8), accepted);
+      assert.equal(g.turn, turn + Number(accepted));
+      assert.equal(!!first.water, accepted);
+    }
+  }
+});
+
+test('two wet pots at a fire can each receive the herb, with one 20-turn boil', () => {
+  for (const slot of ['pocket', 'pack']) {
+    const { g } = reachCookingFire({ newGame, act, view });
+    const [first, second] = pots(g);
+    const rows = view(g).event.options.filter(o => o.water?.kind === 'boil');
+    assert.deepEqual(rows.map(o => o.water.key), [first.gainKey, second.gainKey]);
+    assert.equal(g.turn, 299);
+    choose(g, 'boil desert herb · in ' + slot);
+    assert.equal(g.turn, 319);
+    assert.ok(!g.items.some(i => i.name === 'desert herb'));
+    for (const pot of [first, second])
+      assert.deepEqual(pot.doses.map(d => d.color), pot.slot === slot ? ['light yellow'] : []);
+  }
+});
+
+test('a single wet pot keeps its original boil action and a queued choice refuses a missing pot', () => {
+  const { g } = reachCookingFire({ newGame, act, view });
+  const herb = g.page.item;
+  const [, packed] = pots(g);
+  const event = view(g).event;
+  const index = event.options.findIndex(o => o.water?.key === packed.gainKey);
+  const input = journalInput(g, { type: 'choose', index }, event);
+  act(g, { type: 'back' });
+  act(g, { type: 'gained', key: packed.gainKey });
+  choose(g, 'drop');
+  act(g, { type: 'gained', key: herb.gainKey });
+  const turn = g.turn;
+  assert.equal(replayInput(g, input, 8), false);
+  assert.equal(g.turn, turn);
+  assert.ok(g.items.includes(herb));
+  assert.deepEqual(view(g).event.options.filter(o => o.water).map(o => o.label), ['boil desert herb']);
+});
+
+test('one pot on shallow water beside essence can take either liquid', () => {
+  for (const source of ['shallow water', 'light yellow essence']) {
+    const { g } = reachPoolOnWater({ newGame, act, view });
+    const [pot] = pots(g);
+    const room = g.dungeon.levels[g.depth].rooms[g.room];
+    const pool = room.features.find(f => f.kind === 'pool' && f.x === g.x && f.y === g.y);
+    act(g, { type: 'menu', id: 'act' });
+    const options = view(g).event.options.filter(o => o.label.startsWith('fill pot'));
+    assert.deepEqual(options.map(o => o.pool?.key ?? o.water?.key), [pot.gainKey, pot.gainKey]);
+    choose(g, 'fill pot · ' + source);
+    assert.equal(g.turn, 335);
+    assert.equal(room.features.includes(pool), source === 'shallow water');
+    assert.equal(!!pot.water, source === 'shallow water');
+    assert.deepEqual(pot.doses.map(d => d.color), source === 'shallow water' ? [] : ['light yellow']);
+  }
+});

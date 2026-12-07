@@ -961,6 +961,7 @@ export function view(g) {
         ...(a.shaft && { shaft: a.shaft }),
         ...(a.ground && { ground: a.ground }),
         ...(a.pool && { pool: a.pool }),
+        ...(a.water && { water: a.water }),
         ...(a.creature && { creature: a.creature }),
       }] : [],
     ),

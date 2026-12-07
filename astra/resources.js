@@ -475,25 +475,35 @@ function soakLights(g, room) {
     it.dampUntil = g.turn + 60;
   }
 }
-// The same pool can fill a vessel in either pocket or pack. Give matching
-// vessels their visible locations, and number them only if those still match.
+// Give identical vessel names their carrying locations. Number the vessels
+// only when those locations and visible fittings also match.
+function fillLocation(v, vessels, waterQuality = false) {
+  const sameName = vessels.filter(other => other.name === v.name);
+  if (sameName.length < 2) return '';
+  const describe = it => [
+    vesselLocation(it), it.vented && 'lid with holes', waterQuality && (it.foul ? 'foul water' : 'water'),
+  ].filter(Boolean).join(', ');
+  const place = describe(v);
+  const peers = sameName.filter(other => describe(other) === place);
+  const number = peers.length > 1 ? (peers.indexOf(v) + 1) + ' of ' + peers.length : '';
+  return [place, number].filter(Boolean).join(', ');
+}
+
+const emptyWaterPot = it => it.name === 'pot' && !it.water && !it.doses.length;
+
 function poolFillActions(g, room, pool, target) {
   const vessels = g.items.filter(v => v.kind === 'vessel' && !(v.wear >= 3) && !v.gas &&
     !v.contents?.length && !v.specimen && v.doses.length < v.capacity);
   const otherPool = !target && room.features.some(f =>
     f !== pool && f.kind === 'pool' && f.dose && distance(g, f) <= 1);
-  const describe = v => [vesselLocation(v), v.vented && 'lid with holes'].filter(Boolean).join(', ');
   return vessels.map(v => {
     const label = 'fill ' + v.name;
     const parts = [];
     if (!usesPreFormat6Rules(g)) {
-      const sameName = vessels.filter(other => other.name === v.name);
-      if (sameName.length > 1) {
-        const place = describe(v);
-        const peers = sameName.filter(other => describe(other) === place);
-        const number = peers.length > 1 ? (peers.indexOf(v) + 1) + ' of ' + peers.length : '';
-        parts.push([place, number].filter(Boolean).join(', '));
-      }
+      const place = fillLocation(v, vessels);
+      if (place) parts.push(place);
+      if (!usesPreFormat8Rules(g) && emptyWaterPot(v) && (!target || same(target, g)) &&
+          room.tiles[g.y * 7 + g.x].includes('water')) parts.push(pool.dose.color + ' essence');
       if (otherPool) parts.push(directionFrom(g, pool));
     }
     return {
@@ -503,6 +513,30 @@ function poolFillActions(g, room, pool, target) {
       run() {
         addDose(v, drawFromPool(room, pool));
         g.logLine?.('you fill the ' + v.name);
+        return 1;
+      },
+    };
+  });
+}
+
+function waterPotActions(g, terrain, poolChoices) {
+  const pots = g.items.filter(emptyWaterPot);
+  return pots.map(pot => {
+    const label = 'fill pot';
+    const key = actionItemKey(g, pot);
+    const details = [];
+    if (!usesPreFormat8Rules(g)) {
+      const place = fillLocation(pot, pots);
+      if (place) details.push(place);
+      if (poolChoices.some(o => o.pool?.key === key)) details.push(terrain);
+    }
+    return {
+      label: [label, ...details].join(' · '),
+      at: g,
+      water: { x: g.x, y: g.y, kind: terrain, key, label },
+      run() {
+        pot.water = true;
+        pot.foul = /foul|black/.test(terrain);
         return 1;
       },
     };
@@ -648,18 +682,7 @@ export function resourceActions(
   }
   const terrain = r.tiles[g.y * 7 + g.x];
   if ((!target || same(target, g)) && terrain.includes('water')) {
-    for (const pot of g.items.filter((i) => i.name === 'pot' && !i.water && !i.doses.length))
-      a.push(
-        action(
-          'fill pot',
-          () => {
-            pot.water = true;
-            pot.foul = /foul|black/.test(terrain);
-            return 1;
-          },
-          g,
-        ),
-      );
+    a.push(...waterPotActions(g, terrain, a));
     a.push(...washActions(g, /foul|black/.test(terrain), g));
     if (!g.effects.drinking)
       a.push(
@@ -1044,17 +1067,23 @@ export function inventoryActions(g, it, includeCarry = true) {
           return 1;
         }),
       );
-    const pot = g.items.find((v) => v.name === 'pot' && v.water && v.doses.length < v.capacity);
-    if (flame && pot && canWork(g))
-      a.push(
-        action('boil ' + it.name, () =>
-          duration(20, 'tend', () => {
+    if (flame && canWork(g)) {
+      const pots = g.items.filter(v => v.name === 'pot' && v.water && v.doses.length < v.capacity);
+      const label = 'boil ' + it.name;
+      const legacy = usesPreFormat8Rules(g);
+      for (const pot of legacy ? pots.slice(0, 1) : pots) {
+        const place = !legacy && fillLocation(pot, pots, pots.some(v => !!v.foul !== !!pot.foul));
+        a.push({
+          label: place ? label + ' · ' + place : label,
+          water: { x: g.x, y: g.y, kind: 'boil', key: actionItemKey(g, pot), label },
+          run: () => duration(20, 'tend', () => {
             removeItem(g, it);
             addDose(pot, { color: it.color, weight: it.weight >= 5 ? 3 : 1, source: it.name });
             if (pot.doses.length === pot.capacity) pot.water = false;
           }),
-        ),
-      );
+        });
+      }
+    }
   }
   if (it.kind === 'meat' && !it.cooked && flame)
     a.push(
