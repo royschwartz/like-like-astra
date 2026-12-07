@@ -37,6 +37,7 @@ async function originFor(old, packaged) {
     if (state.offline) return req.socket.destroy();
     const path = decodeURIComponent(new URL(req.url, 'http://localhost').pathname);
     if (path === scope) state.rootReads++;
+    if (req.url === scope && state.pauseCanonical) await state.pauseCanonical();
     if (path === '/checkpoint') return res.writeHead(200, { 'Content-Type': 'text/html' }).end('<!doctype html><title>checkpoint</title>');
     if (!path.startsWith(scope)) return res.writeHead(404).end();
     const leaf = path.slice(scope.length) || 'index.html';
@@ -153,39 +154,44 @@ async function holdCheckpoint(p) {
   }));
 }
 
+async function openDuringHandoff(page, context, state, url) {
+  await context.addInitScript(() => {
+    window.reportedTo = [];
+    const send = ServiceWorker.prototype.postMessage;
+    ServiceWorker.prototype.postMessage = function (...args) {
+      if (args[0]?.type === 'remember-game') {
+        window.reportedTo.push(this);
+        window.lastManifest = args[0];
+      }
+      return send.apply(this, args);
+    };
+  });
+  await wake(page, url);
+  await saved(page);
+  await cachedShell(page, oldEntry, url);
+  await holdCheckpoint(page);
+  const current = await context.newPage();
+  state.stage = 'handoff';
+  await current.goto(url, { waitUntil: 'commit' });
+  const next = await entered(current);
+  expect(next).toMatch(/releases\/[a-f0-9]{64}\/src\/main\.js/);
+  // The new shell is open, still waiting for its save. Meanwhile another
+  // tab gets the prior index from a partially updated static host. The V9
+  // worker now correctly rejects the new game's manifest for that index.
+  expect(await page.evaluate(async () => (await (await fetch('index.html')).text()).includes('./src/main.js?v=30'))).toBe(true);
+  await page.evaluate(async () => { releaseCheckpoint(); await released; });
+  await loaded(current);
+  await expect.poll(() => current.evaluate(() => reportedTo.length)).toBe(1);
+  expect(await current.evaluate(() => reportedTo[0] === navigator.serviceWorker.controller)).toBe(true);
+  await cachedShell(current, oldEntry, url);
+  return { current, next };
+}
+
 test('a running game hands its manifest to the replacement controller after V9 rejects it', async ({ page, context }, info) => {
   const { old, packaged } = await releases(info);
   const { state, server, url } = await originFor(old, packaged);
   try {
-    await context.addInitScript(() => {
-      window.reportedTo = [];
-      const send = ServiceWorker.prototype.postMessage;
-      ServiceWorker.prototype.postMessage = function (...args) {
-        if (args[0]?.type === 'remember-game') {
-          window.reportedTo.push(this);
-          window.lastManifest = args[0];
-        }
-        return send.apply(this, args);
-      };
-    });
-    await wake(page, url);
-    await saved(page);
-    await cachedShell(page, oldEntry, url);
-    await holdCheckpoint(page);
-    const current = await context.newPage();
-    state.stage = 'handoff';
-    await current.goto(url, { waitUntil: 'commit' });
-    const next = await entered(current);
-    expect(next).toMatch(/releases\/[a-f0-9]{64}\/src\/main\.js/);
-    // The new shell is open, still waiting for its save. Meanwhile another
-    // tab gets the prior index from a partially updated static host. The V9
-    // worker now correctly rejects the new game's manifest for that index.
-    expect(await page.evaluate(async () => (await (await fetch('index.html')).text()).includes('./src/main.js?v=30'))).toBe(true);
-    await page.evaluate(async () => { releaseCheckpoint(); await released; });
-    await loaded(current);
-    await expect.poll(() => current.evaluate(() => reportedTo.length)).toBe(1);
-    expect(await current.evaluate(() => reportedTo[0] === navigator.serviceWorker.controller)).toBe(true);
-    await cachedShell(current, oldEntry, url);
+    const { current, next } = await openDuringHandoff(page, context, state, url);
     state.stage = 'complete';
     await current.evaluate(async () => (await navigator.serviceWorker.ready).update());
     await current.waitForFunction(() => navigator.serviceWorker.controller !== reportedTo[0]);
@@ -204,6 +210,50 @@ test('a running game hands its manifest to the replacement controller after V9 r
     expect(await entered(current)).toBe(next);
     expect(await snapshot(current)).toEqual(before);
   } finally {
+    state.offline = false;
+    await context.setOffline(false);
+    server.closeAllConnections();
+    await new Promise(done => server.close(done));
+  }
+});
+
+test('a second tab closing on the same edition still leaves the upgraded game playable offline', async ({ page, context }, info) => {
+  const { old, packaged } = await releases(info);
+  const { state, server, url } = await originFor(old, packaged);
+  let release;
+  try {
+    const { current, next } = await openDuringHandoff(page, context, state, url);
+    const before = await snapshot(current);
+    // The replacement worker has not served a navigation. Its first manifest
+    // fetches the canonical page, which is allowed to arrive after the second tab.
+    const pending = new Promise(resolve => { release = resolve; });
+    const requested = new Promise(resolve => {
+      state.pauseCanonical = () => {
+        delete state.pauseCanonical;
+        resolve();
+        return pending;
+      };
+    });
+    state.stage = 'complete';
+    await current.evaluate(async () => (await navigator.serviceWorker.ready).update());
+    await requested;
+    await holdCheckpoint(page);
+    const second = await context.newPage();
+    await second.goto(url + 'index.html', { waitUntil: 'commit' });
+    expect(await entered(second)).toBe(next);
+    expect(await second.evaluate(() => !window.__likelike && !reportedTo.length)).toBe(true);
+    await second.close();
+    await page.evaluate(async () => { releaseCheckpoint(); await released; });
+    release();
+    await cachedShell(current, next, url);
+    state.offline = true;
+    await context.setOffline(true);
+    await current.reload();
+    await loaded(current);
+    expect(await entered(current)).toBe(next);
+    expect(await snapshot(current)).toEqual(before);
+  } finally {
+    release?.();
     state.offline = false;
     await context.setOffline(false);
     server.closeAllConnections();

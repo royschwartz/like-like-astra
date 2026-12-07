@@ -7,6 +7,9 @@ const shell = (url) => url.pathname === root.pathname || url.pathname === root.p
 const dungeonArt = (url) => /\/astra\/art\/[^/]+\.png$/.test(url.pathname);
 let latestPage;
 
+const shellBytes = async page => new Uint8Array(await page.clone().arrayBuffer());
+const sameBytes = (a, b) => a.length === b.length && a.every((byte, i) => byte === b[i]);
+
 self.addEventListener('install', (event) => event.waitUntil(self.skipWaiting()));
 self.addEventListener('activate', (event) => event.waitUntil(self.clients.claim()));
 
@@ -57,14 +60,12 @@ async function servePage(network) {
   }
   const saved = await previous;
   if (!next.ok) return (next.status >= 500 && saved) || next;
-  if (saved) {
-    const html = await next.clone().text();
-    if (html !== (await saved.clone().text())) {
-      const assets = requiredFiles(html);
-      if (assets.length && !(await rememberFiles(await store, assets, true))) return saved;
-    }
+  const bytes = await shellBytes(next);
+  if (saved && !sameBytes(bytes, await shellBytes(saved))) {
+    const assets = requiredFiles(new TextDecoder().decode(bytes));
+    if (assets.length && !(await rememberFiles(await store, assets, true))) return saved;
   }
-  latestPage = next.clone();
+  latestPage = { response: next.clone(), bytes };
   return next;
 }
 
@@ -129,10 +130,11 @@ self.addEventListener('message', (event) => {
         } catch {}
       }
       const candidate = latestPage;
-      const page = candidate?.clone() ?? (await fetch(scope, { cache: 'no-cache' }));
+      const page = candidate?.response.clone() ?? (await fetch(scope, { cache: 'no-cache' }));
       if (!page.ok) return;
       // A slow tab may report its imports after another tab loaded a new edition.
-      const expected = requiredFiles(await page.clone().text());
+      const bytes = candidate?.bytes ?? await shellBytes(page);
+      const expected = requiredFiles(new TextDecoder().decode(bytes));
       if (!expected.length || !expected.every((url) => urls.has(url))) return;
       const cache = await caches.open(cacheName);
       // A first-time player can resume with the fallback font and without a
@@ -146,7 +148,9 @@ self.addEventListener('message', (event) => {
       for (const url of optional) urls.delete(url);
       const artworkAndFonts = rememberFiles(cache, optional);
       const ready = await rememberFiles(cache, [...urls]);
-      if (ready && candidate === latestPage) {
+      // A second tab may have opened the same edition and closed before it
+      // could report. Its response is new, but the validated document still applies.
+      if (ready && (candidate === latestPage || (latestPage && sameBytes(bytes, latestPage.bytes)))) {
         await cache.put(scope, page);
         event.ports[0]?.postMessage('ready');
       }
