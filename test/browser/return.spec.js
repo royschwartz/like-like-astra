@@ -55,8 +55,15 @@ test('a traveller returns from the twelfth floor to the bedroom with the belt th
   await page.clock.setFixedTime(new Date(805 * 2147483647 + 11));
   await wake(page);
   const provisionsOf = () => page.evaluate(provisions);
+  let originalBelt;
   for (const [depth, room, touches] of foragingOutwardAndHome) {
-    for (const token of returnGestures(touches)) await gesture(page, token);
+    for (const token of returnGestures(touches)) {
+      await gesture(page, token);
+      if (!originalBelt && token === '[belt + holster]') {
+        originalBelt = (await provisionsOf()).carriedBelt;
+        expect(originalBelt).toMatch(/^item-\d+$/);
+      }
+    }
     const place = await page.evaluate(() => {
       const { game } = window.__likelike;
       return [game.depth, game.room, game.hp > 0, game.page?.id ?? null];
@@ -71,7 +78,7 @@ test('a traveller returns from the twelfth floor to the bedroom with the belt th
         ['rope', 7, true],
         ['rope', 7, true],
       ],
-      cachedBelt: 'item-2',
+      cachedBelt: originalBelt,
       carriedBelt: null,
     });
     await page.reload();
@@ -86,7 +93,7 @@ test('a traveller returns from the twelfth floor to the bedroom with the belt th
       ['rope', 6, true],
     ],
     cachedBelt: null,
-    carriedBelt: 'item-2',
+    carriedBelt: originalBelt,
   });
   await expect(page.locator('#map [data-cell="30"]')).toHaveAttribute('aria-label', 'you');
 });
