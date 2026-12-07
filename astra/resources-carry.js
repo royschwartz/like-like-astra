@@ -1,9 +1,10 @@
 import { TEXT } from '../src/text.js';
 import { CONFIG } from '../src/config.js';
+import { chance, deriveSeed, makeRng } from '../src/rng.js';
 import { NEIGHBOURS } from '../src/path.js';
 import { fixtureBlocks } from './map.js';
 import { wasPocketSupply } from './resources-catalog.js';
-import { usesPreFormat9Rules } from './save-legacy.js';
+import { usesPreFormat9Rules, usesPreFormat10Rules } from './save-legacy.js';
 
 export const here = (g) => g.dungeon.levels[g.depth].rooms[g.room];
 // Most gear already has a pickup-log key. Finds on the floor and older carried
@@ -290,14 +291,51 @@ export function resettle(g) {
     }
   }
 }
+const holderConditions = [TEXT.condition.good, TEXT.condition.fair, TEXT.condition.poor];
+export const isSoftHolder = it => it.kind === 'pack' || ['sack', 'plastic bag', 'pouch'].includes(it.name);
+
+export function reportHolderCondition(g, it) {
+  g.logLine?.(it.wear >= 3 ? TEXT.log.breaks(itemName(it), TEXT.condition.ruined)
+    : TEXT.log.wears(itemName(it), holderConditions[it.wear]));
+}
+
+function wearLoadedHolder(g, holder, landing) {
+  holder.wear = (holder.wear ?? 0) + 1;
+  reportHolderCondition(g, holder);
+  if (holder.wear < 3) return;
+  for (const entry of holder.contents.splice(0)) {
+    loose(g, entry.item, landing.x, landing.y);
+  }
+  if (holder.name === 'plastic bag') holder.size = 'tiny';
+  g.logLine?.('its contents fall out');
+}
+
+// Paused on the ground or when folded. The count belongs to the particular bag,
+// so storing it or changing floors cannot restore the material.
+export function ageCarriedBags(g) {
+  if (usesPreFormat10Rules(g)) return;
+  for (const bag of g.items) {
+    if (bag.name !== 'plastic bag' || bag.wear >= 3 || !bag.contents?.length) continue;
+    bag.loadedTurns = (bag.loadedTurns ?? 0) + 1;
+    if (bag.loadedTurns >= 100) {
+      bag.loadedTurns = 0;
+      wearLoadedHolder(g, bag, g);
+    }
+  }
+}
+
 function drop(g, it) {
   if (!g.items.includes(it)) return 0;
   const worn = it.slot === 'worn';
   closePack(g, it);
   removeItem(g, it);
   if (it.meals > 0) it.laidByPlayer = true;
-  loose(g, it);
+  const landing = loose(g, it);
   g.logLine?.(TEXT.log.drops(itemName(it)));
+  if (!usesPreFormat10Rules(g) && it.name === 'sack' && it.contents?.length && !(it.wear >= 3)) {
+    g.bagWearRng ??= makeRng(deriveSeed(g.seed));
+    if (chance(g.bagWearRng, 0.05)) wearLoadedHolder(g, it, landing);
+  }
   if (worn) resettle(g);
   return 1;
 }

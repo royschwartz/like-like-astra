@@ -20,6 +20,7 @@ const v14 = 'efbf77b8cfa2d7a4d6c13ae71c0cc3810e3993be';
 const v15 = '32eb21a1c0b05f90a8c2b7baaf7391f2cd20abe6';
 const v16 = 'a3ca857055ae8cf2551b9a2d266cd4cbae28517f';
 const v17 = 'fca35c52a8f66d6a6ef437db9d68957b669396b0';
+const v18 = '2d4acf7cd99e6021109ffae39ce1d11f898c2132';
 const types = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.woff2': 'font/woff2', '.png': 'image/png' };
 
 async function oldFile(file, revision) {
@@ -34,6 +35,7 @@ async function oldFile(file, revision) {
     [v15]: process.env.ASTRA_V15_DIR,
     [v16]: process.env.ASTRA_V16_DIR,
     [v17]: process.env.ASTRA_V17_DIR,
+    [v18]: process.env.ASTRA_V18_DIR,
   }[revision];
   if (directory) return readFile(resolve(directory, file));
   const result = await git('git', ['show', revision + ':' + file], { cwd: root, encoding: 'buffer', maxBuffer: 16 * 1024 * 1024 });
@@ -171,6 +173,56 @@ test('a V16 herb cursor stays on the pocket pot, while the packed pot is indepen
   const result = await potState(current);
   expect(result.turn).toBe(319);
   expect(result.pots.map(p => [p.slot, p.doses])).toEqual([['pocket', []], ['pack', ['light yellow']]]);
+});
+
+test('a closed V39 tab replays one hundred loaded bag turns with its original condition', async ({ page, context }) => {
+  await oldClient(page, v18);
+  await page.goto('/?seed=27');
+  await page.waitForFunction(() => !!window.__likelike);
+  await page.evaluate(async () => {
+    const { act, newGame, view } = await import('./astra/game.js');
+    const { openSave } = await import('./astra/save.js');
+    const { expandJourney, journeyAction } = await import('./test/fixtures/astra-journeys.js');
+    const g = newGame({ seed: 27 });
+    const route = [
+      'next*4 [rise from your bed] [rise!] e 31 [pants] [belt + holster] [rope] back wait*3 s 34 [climb down]',
+      '43 e*2 24 35 s*2 43 [secure the rope and let it down] [climb down] 32 22 [sewing kit] back',
+      '22 [candle] back 22 [plastic bag] back inventory [plastic bag] [put a thing in] [candle] back*2',
+    ];
+    for (const t of expandJourney(route)) act(g, journeyAction(t, t.startsWith('[') ? view(g).event : null));
+    await (await openSave(indexedDB, sessionStorage)).start(g);
+  });
+  await page.goto('/');
+  async function bagState(tab) {
+    return tab.evaluate(() => {
+      const g = window.__likelike.game;
+      const bag = g.items.find(it => it.name === 'plastic bag');
+      return { turn: g.turn, key: bag.gainKey, slot: bag.slot, wear: bag.wear, loaded: bag.loadedTurns ?? 0,
+        contents: bag.contents.map(entry => entry.item.gainKey) };
+    });
+  }
+  await page.waitForFunction(() => !!window.__likelike);
+  const before = { turn: 22, key: 'item-12', slot: 'hand', wear: 0, loaded: 0, contents: ['item-11'] };
+  expect(await bagState(page)).toEqual(before);
+  const blocker = await context.newPage();
+  await holdDatabase(blocker);
+  for (let i = 0; i < 100; i++) await page.locator('#btn-wait').tap();
+  const accepted = { ...before, turn: 122 };
+  expect(await bagState(page)).toEqual(accepted);
+  const journal = await pendingJournal(page);
+  expect(journal.choiceFormat).toBe(9);
+  expect(journal.actions.filter(a => a.type === 'wait')).toHaveLength(100);
+  await page.close();
+  expect(await blocker.evaluate(() => window.lastCommittedTurn)).toBe(22);
+  await blocker.evaluate(() => window.releaseGameStore());
+  const current = await context.newPage();
+  await current.goto('/');
+  await current.waitForFunction(() => !!window.__likelike);
+  expect(await bagState(current)).toEqual(accepted);
+  for (let i = 0; i < 99; i++) await current.locator('#btn-wait').tap();
+  expect(await bagState(current)).toEqual({ ...accepted, turn: 221, loaded: 99 });
+  await current.locator('#btn-wait').tap();
+  expect(await bagState(current)).toEqual({ ...accepted, turn: 222, wear: 1 });
 });
 
 test('a V38 pocket transfer survives closing, then the same pot moves by the current carrying rules', async ({ page, context }) => {

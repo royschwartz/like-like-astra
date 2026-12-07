@@ -5,6 +5,7 @@ import { chance } from '../src/rng.js';
 import { goods, isGlassContainer, newItem } from './resources-catalog.js';
 import {
   actionItemKey,
+  ageCarriedBags,
   carryActions,
   canPutBack,
   intoContainer,
@@ -12,9 +13,12 @@ import {
   canWear,
   hand,
   here,
+  isSoftHolder,
+  itemLocation,
   loose,
   layDown,
   removeItem,
+  reportHolderCondition,
   resettle,
   takeItem,
   vesselLocation,
@@ -27,7 +31,7 @@ import { readingRefusal, readingActions, spellActions } from './resources-magic.
 import { canWork, cicadaSong, countDanceStep, infect } from './resources-conditions.js';
 import { visibleHostile } from './perception.js';
 import { fixtureBlocks } from './map.js';
-import { usesOldClimbingRules, usesPreFormat6Rules, usesPreFormat8Rules } from './save-legacy.js';
+import { usesOldClimbingRules, usesPreFormat6Rules, usesPreFormat8Rules, usesPreFormat10Rules } from './save-legacy.js';
 import { bodies, distance, occupies } from './life-space.js';
 import { douseLantern, receiveLordDose, touches } from './life-domain.js';
 
@@ -475,18 +479,20 @@ function soakLights(g, room) {
     it.dampUntil = g.turn + 60;
   }
 }
-// Give identical vessel names their carrying locations. Number the vessels
-// only when those locations and visible fittings also match.
-function fillLocation(v, vessels, waterQuality = false) {
-  const sameName = vessels.filter(other => other.name === v.name);
+// A number is only needed when the player sees two otherwise identical choices.
+function choiceLocation(item, candidates, describe) {
+  const sameName = candidates.filter(other => other.name === item.name);
   if (sameName.length < 2) return '';
-  const describe = it => [
-    vesselLocation(it), it.vented && 'lid with holes', waterQuality && (it.foul ? 'foul water' : 'water'),
-  ].filter(Boolean).join(', ');
-  const place = describe(v);
+  const place = describe(item);
   const peers = sameName.filter(other => describe(other) === place);
-  const number = peers.length > 1 ? (peers.indexOf(v) + 1) + ' of ' + peers.length : '';
+  const number = peers.length > 1 ? (peers.indexOf(item) + 1) + ' of ' + peers.length : '';
   return [place, number].filter(Boolean).join(', ');
+}
+
+function fillLocation(v, vessels, waterQuality = false) {
+  return choiceLocation(v, vessels, it => [
+    vesselLocation(it), it.vented && 'lid with holes', waterQuality && (it.foul ? 'foul water' : 'water'),
+  ].filter(Boolean).join(', '));
 }
 
 const emptyWaterPot = it => it.name === 'pot' && !it.water && !it.doses.length;
@@ -908,23 +914,32 @@ function toolActions(g, it) {
         }),
       );
   if (['whetstone', 'sewing kit', 'tape'].includes(it.name)) {
-    for (const w of g.items.filter((w) => w.wear > 0 && !(w.element && w.wear >= 3))) {
-      if (
-        (it.name === 'whetstone' && (!w.blade || w.wear >= 3)) ||
-        (it.name === 'sewing kit' && !['clothing', 'book', 'pack'].includes(w.kind)) ||
-        (it.name === 'tape' && (w.blade || w.kind === 'rope' || w.kind === 'book' ||
-          (isRopeLadder(w) && !usesOldClimbingRules(g)) ||
-          (isGlassContainer(w) && !usesPreFormat8Rules(g))))
-      )
-        continue;
-      a.push(
-        action('mend ' + w.name, () =>
-          duration(it.name === 'whetstone' ? 10 : it.name === 'sewing kit' ? 20 : 5, 'tend', () => {
-            w.wear--;
-            finishUse(g, it);
-          }),
-        ),
+    const formerMenu = usesPreFormat10Rules(g);
+    const targets = g.items.filter(w => {
+      if (!(w.wear > 0) || (w.element && w.wear >= 3)) return false;
+      if (it.name === 'whetstone') return w.blade && w.wear < 3;
+      if (it.name === 'sewing kit')
+        return ['clothing', 'book', 'pack'].includes(w.kind) || (!formerMenu && isSoftHolder(w));
+      return !w.blade && w.kind !== 'rope' && w.kind !== 'book' &&
+        !(isRopeLadder(w) && !usesOldClimbingRules(g)) && !(isGlassContainer(w) && !usesPreFormat8Rules(g));
+    });
+    for (const w of targets) {
+      const repair = action('mend ' + w.name, () =>
+        duration(it.name === 'whetstone' ? 10 : it.name === 'sewing kit' ? 20 : 5, 'tend', () => {
+          w.wear--;
+          finishUse(g, it);
+          if (!formerMenu && isSoftHolder(w)) reportHolderCondition(g, w);
+        }),
       );
+      // Old menus had no place text. Their previously selected row can still
+      // be followed to its current location if the held item already has an ID.
+      repair.itemKey = formerMenu ? w.actionKey ?? w.gainKey : actionItemKey(g, w);
+      if (!formerMenu) {
+        const place = choiceLocation(w, targets, item =>
+          [itemLocation(item), brokenWord(item) || wearWords[item.wear]].filter(Boolean).join(', '));
+        if (place) repair.place = place;
+      }
+      a.push(repair);
     }
   }
   if (['snare', 'jaw trap'].includes(it.name))
@@ -1259,6 +1274,7 @@ export function tickBody(g, effort) {
       if (--room.essenceGas.left <= 0) delete room.essenceGas;
     }
   }
+  ageCarriedBags(g);
   if (g.mood > 0 && effort !== 'attack') g.mood = Math.max(0, g.mood - 0.001);
 }
 export { balks } from './resources-conditions.js';
@@ -1324,10 +1340,17 @@ export function describeItem(g, it) {
     lines.push(it.uses <= 0 || brokenWord(it) ? 'broken' : TEXT.inCondition(condition));
   } else if (
     it.name === 'torch' ||
-    ['weapon', 'ammo', 'clothing', 'armour', 'pack', 'bag', 'book', 'ladder', 'tool'].includes(it.kind)
+    ['weapon', 'ammo', 'clothing', 'armour', 'pack', 'book', 'ladder', 'tool'].includes(it.kind) ||
+    (it.kind === 'bag' && (isSoftHolder(it) || usesPreFormat10Rules(g)))
   )
     lines.push(brokenWord(it) || TEXT.inCondition(wearWords[it.wear ?? 0]));
   else if (brokenWord(it)) lines.push(brokenWord(it));
+  if (['sewing kit', 'tape', 'whetstone'].includes(it.name) && !usesPreFormat10Rules(g)) {
+    const left = it.uses;
+    if (left === 0) lines.push(TEXT.burn.out);
+    else if (left === 1) lines.push(TEXT.burn.low);
+    else if (left === 2) lines.push(TEXT.burn.half);
+  }
   if (it.kind === 'battery') lines.push('■'.repeat(it.charges) + '□'.repeat(8 - it.charges));
   if (it.kind === 'book') {
     lines.push(it.color + ' cover');
