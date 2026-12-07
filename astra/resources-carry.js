@@ -320,6 +320,11 @@ export function brokenWord(it) {
   return ruined ? TEXT.condition.ruined : TEXT.condition.broken;
 }
 
+export function wearingProtection(g, matches) {
+  return g.items.some(it => it.slot === 'worn' && matches(it) &&
+    (usesPreFormat19Rules(g) || !(it.wear >= 3)));
+}
+
 // A landing or a blow can wear one of the things actually worn. Use the same
 // independent stream as the original so a change of clothes never alters an injury roll.
 export function wearWorn(g, probability, places = null) {

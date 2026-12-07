@@ -1,6 +1,6 @@
 import { chance, makeRng, pick } from '../src/rng.js';
 import { isStep, NEIGHBOURS } from '../src/path.js';
-import { here } from './resources-carry.js';
+import { here, wearingProtection } from './resources-carry.js';
 import { bodies, distance, occupies } from './life-space.js';
 import { lighting, obstacles } from './map.js';
 import { effectiveWill } from './resources-body.js';
@@ -193,7 +193,7 @@ export function conditionsTurn(g, effort) {
   if (
     stock?.name === 'dance spiders' &&
     step &&
-    !g.items.some((i) => i.slot === 'worn' && i.place === 'feet')
+    !wearingProtection(g, it => it.place === 'feet')
   )
     infect(g, 'dance', 0.3);
   if (stock?.name === 'scorpions' && step && chance(g.bodyRng, 0.2))
@@ -201,7 +201,7 @@ export function conditionsTurn(g, effort) {
   if (stock?.name === 'lovers' && g.turn % 50 === 0) g.love = Math.max(0, g.love - 1);
   if (wet) g.effects.wet = { left: 60, power: 1 };
   if (tile === 'ice' || tile === 'cold water')
-    if (!g.items.some((i) => i.slot === 'worn' && i.name === 'coat')) g.effects.cold = { left: 60, power: 1 };
+    if (!wearingProtection(g, it => it.name === 'coat')) g.effects.cold = { left: 60, power: 1 };
   for (const [name, d] of Object.entries(g.illnesses)) {
     if (name === 'dance') continue;
     if (name !== 'cough' || !smoke) d.age++;

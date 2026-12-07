@@ -2,6 +2,9 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { act, newGame, view } from '../astra/game.js';
 import { newItem } from '../astra/resources-catalog.js';
+import { conditionsTurn } from '../astra/resources-conditions.js';
+import { withLegacyRules } from '../astra/save-legacy.js';
+import { makeRng } from '../src/rng.js';
 import { journeyAction, journeyTokens } from './fixtures/astra-journeys.js';
 
 test('A spider bite in the field of ashes turns wait into a step', () => {
@@ -86,6 +89,37 @@ test('Deep water costs two turns; dry footing, a bridge, solid water and a worn 
     act(g, { type: 'move', dir: 'e' });
     assert.deepEqual([g.x, g.y], [4, 3], support);
     assert.equal(g.turn, support === 'none' ? 2 : 1, support);
+  }
+});
+
+test('after a vest, coat or shoes are ruined their physical item stays worn but its protection ends', () => {
+  for (const [name, terrain, danger] of [
+    ['life vest', 'deep water', 'swim'],
+    ['coat', 'ice', 'cold'],
+    ['sneakers', 'salt', 'dance'],
+  ]) {
+    for (const [wear, format, protectedHere] of [[2, 19, true], [3, 18, true], [3, 19, false]]) {
+      const g = newGame({ seed: 9, opening: false });
+      const item = newItem(name, { slot: 'worn', wear });
+      g.items.push(item);
+      Object.assign(g, { depth: 1, room: 4, x: 3, y: 3 });
+      const room = g.dungeon.levels[1].rooms[4];
+      room.tiles[3 * 7 + (danger === 'swim' ? 4 : 3)] = terrain;
+      if (danger === 'swim') {
+        withLegacyRules(g, format, () => act(g, { type: 'move', dir: 'e' }));
+        assert.equal(g.x, 4);
+        assert.equal(g.turn, protectedHere ? 1 : 2);
+      } else {
+        if (danger === 'dance') {
+          room.stocks.push({ name: 'dance spiders', x: 3, y: 3, count: 1 });
+          g.bodyRng = makeRng(7);
+        }
+        withLegacyRules(g, format, () => conditionsTurn(g, 'move'));
+        assert.equal(!!(danger === 'cold' ? g.effects.cold : g.illnesses.dance), !protectedHere, name);
+      }
+      assert.ok(g.items.includes(item));
+      assert.equal(item.slot, 'worn');
+    }
   }
 });
 

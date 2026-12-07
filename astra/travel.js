@@ -1,7 +1,7 @@
 import { chamberLedge } from './chamber.js';
 import { fixtureBlocks, landingDescription, lighting } from './map.js';
 import { bodies, occupies } from './life-space.js';
-import { carrySize, collectGround, hand, loose, pickupSlot, releaseOnStroke, removeItem, wearWorn } from './resources-carry.js';
+import { carrySize, collectGround, hand, loose, pickupSlot, releaseOnStroke, removeItem, wearingProtection, wearWorn } from './resources-carry.js';
 import { chance } from '../src/rng.js';
 import { directionFrom } from '../src/grid.js';
 import { CONFIG } from '../src/config.js';
@@ -11,7 +11,7 @@ import { climbingWear, isRopeLadder, takeItem, wound, status } from './resources
 import { openBlastHole, environmentAt, hasGoldenKey } from './world.js';
 import { soundAt } from './world-environment.js';
 import { usableMatches } from './resources-water.js';
-import { usesPreFormat11Rules, usesPreFormat16Rules, usesPreFormat19Rules, usesLegacyRules, usesOldClimbingRules, usesOldHookRules, usesOldShaftChoices } from './save-legacy.js';
+import { usesPreFormat11Rules, usesPreFormat16Rules, usesLegacyRules, usesOldClimbingRules, usesOldHookRules, usesOldShaftChoices } from './save-legacy.js';
 
 export const roomOf = (g) => g.dungeon.levels[g.depth].rooms[g.room];
 export const at = (p, q) => p && q && p.x === q.x && p.y === q.y;
@@ -226,11 +226,7 @@ function land(g) {
     return;
   }
   wearWorn(g, CONFIG.wears.landing, ['legs', 'feet']);
-  if (
-    ground.terrain === 'shards' &&
-    !g.items.some(it => it.slot === 'worn' && it.place === 'feet' &&
-      (usesPreFormat19Rules(g) || !(it.wear >= 3)))
-  ) {
+  if (ground.terrain === 'shards' && !wearingProtection(g, it => it.place === 'feet')) {
     wound(g, 'bleeding feet', 1);
     g.logLine('the shards cut your feet');
   }
