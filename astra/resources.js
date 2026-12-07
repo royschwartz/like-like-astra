@@ -2,7 +2,6 @@ import { TEXT } from '../src/text.js';
 import { directionFrom } from '../src/grid.js';
 import { CONFIG } from '../src/config.js';
 import { chance } from '../src/rng.js';
-import { directionFrom } from '../src/grid.js';
 import { goods, newItem } from './resources-catalog.js';
 import {
   actionItemKey,
