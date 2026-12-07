@@ -108,7 +108,7 @@ export function bindInput(root, dispatch, timing = {}, size = CONFIG.roomSize, t
       e.preventDefault(); // no focus, no emulated mouse events, no selecting
       if (gesture) return; // one gesture at a time: another finger on the map is ignored
       if (dispatch({ type: 'press', x: cell.x, y: cell.y }) === false) return;
-      startGesture(e, cell, el.parentElement || el);
+      startGesture(e, cell, el.closest('#map') || el.parentElement || el);
       return;
     }
     const action = el && root.contains(el) && !el.disabled ? elementAction(el) : null;
@@ -257,7 +257,10 @@ export function bindInput(root, dispatch, timing = {}, size = CONFIG.roomSize, t
     if (inspectedSpell && e.detail !== 0) return;
     if (e.detail !== 0 && !scrollChoice(el)) return;
     if (!el || !root.contains(el) || el.disabled) return;
-    const action = elementAction(el);
+    const cell = cellOf(el, size);
+    // A screen reader may activate the sign without first giving it DOM focus.
+    if (cell) el.focus({ preventScroll: true });
+    const action = cell ? { type: 'tap', ...cell } : elementAction(el);
     if (action) dispatch(action);
   });
   // A pointer leaving the button it pressed lets go of it. pointerleave does not bubble,
