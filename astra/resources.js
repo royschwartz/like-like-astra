@@ -5,6 +5,7 @@ import { chance } from '../src/rng.js';
 import { goods, isGlassContainer, newItem } from './resources-catalog.js';
 import {
   actionItemKey,
+  ageCarriedBags,
   carryActions,
   canPutBack,
   intoContainer,
@@ -12,9 +13,11 @@ import {
   canWear,
   hand,
   here,
+  isSoftHolder,
   loose,
   layDown,
   removeItem,
+  reportHolderCondition,
   resettle,
   takeItem,
   vesselLocation,
@@ -27,7 +30,7 @@ import { readingRefusal, readingActions, spellActions } from './resources-magic.
 import { canWork, cicadaSong, countDanceStep, infect } from './resources-conditions.js';
 import { visibleHostile } from './perception.js';
 import { fixtureBlocks } from './map.js';
-import { usesOldClimbingRules, usesPreFormat6Rules, usesPreFormat8Rules } from './save-legacy.js';
+import { usesOldClimbingRules, usesPreFormat6Rules, usesPreFormat8Rules, usesPreFormat10Rules } from './save-legacy.js';
 import { bodies, distance, occupies } from './life-space.js';
 import { douseLantern, receiveLordDose, touches } from './life-domain.js';
 
@@ -909,22 +912,24 @@ function toolActions(g, it) {
       );
   if (['whetstone', 'sewing kit', 'tape'].includes(it.name)) {
     for (const w of g.items.filter((w) => w.wear > 0 && !(w.element && w.wear >= 3))) {
+      const softHolder = isSoftHolder(w) && !usesPreFormat10Rules(g);
       if (
         (it.name === 'whetstone' && (!w.blade || w.wear >= 3)) ||
-        (it.name === 'sewing kit' && !['clothing', 'book', 'pack'].includes(w.kind)) ||
+        (it.name === 'sewing kit' && !['clothing', 'book', 'pack'].includes(w.kind) && !softHolder) ||
         (it.name === 'tape' && (w.blade || w.kind === 'rope' || w.kind === 'book' ||
           (isRopeLadder(w) && !usesOldClimbingRules(g)) ||
           (isGlassContainer(w) && !usesPreFormat8Rules(g))))
       )
         continue;
-      a.push(
-        action('mend ' + w.name, () =>
-          duration(it.name === 'whetstone' ? 10 : it.name === 'sewing kit' ? 20 : 5, 'tend', () => {
-            w.wear--;
-            finishUse(g, it);
-          }),
-        ),
+      const repair = action('mend ' + w.name, () =>
+        duration(it.name === 'whetstone' ? 10 : it.name === 'sewing kit' ? 20 : 5, 'tend', () => {
+          w.wear--;
+          finishUse(g, it);
+          if (softHolder) reportHolderCondition(g, w);
+        }),
       );
+      if (softHolder) repair.itemKey = actionItemKey(g, w);
+      a.push(repair);
     }
   }
   if (['snare', 'jaw trap'].includes(it.name))
@@ -1259,6 +1264,7 @@ export function tickBody(g, effort) {
       if (--room.essenceGas.left <= 0) delete room.essenceGas;
     }
   }
+  ageCarriedBags(g);
   if (g.mood > 0 && effort !== 'attack') g.mood = Math.max(0, g.mood - 0.001);
 }
 export { balks } from './resources-conditions.js';
@@ -1324,10 +1330,17 @@ export function describeItem(g, it) {
     lines.push(it.uses <= 0 || brokenWord(it) ? 'broken' : TEXT.inCondition(condition));
   } else if (
     it.name === 'torch' ||
-    ['weapon', 'ammo', 'clothing', 'armour', 'pack', 'bag', 'book', 'ladder', 'tool'].includes(it.kind)
+    ['weapon', 'ammo', 'clothing', 'armour', 'pack', 'book', 'ladder', 'tool'].includes(it.kind) ||
+    (it.kind === 'bag' && (isSoftHolder(it) || usesPreFormat10Rules(g)))
   )
     lines.push(brokenWord(it) || TEXT.inCondition(wearWords[it.wear ?? 0]));
   else if (brokenWord(it)) lines.push(brokenWord(it));
+  if (['sewing kit', 'tape', 'whetstone'].includes(it.name) && !usesPreFormat10Rules(g)) {
+    const left = it.uses;
+    if (left === 0) lines.push(TEXT.burn.out);
+    else if (left === 1) lines.push(TEXT.burn.low);
+    else if (left === 2) lines.push(TEXT.burn.half);
+  }
   if (it.kind === 'battery') lines.push('■'.repeat(it.charges) + '□'.repeat(8 - it.charges));
   if (it.kind === 'book') {
     lines.push(it.color + ' cover');
