@@ -19,6 +19,8 @@ From soft grass on level one, tap the east passage beside the wall lantern. If y
 
 The rooms, routes, creatures, and supplies start in the same places each game. The water, air, animals, and lords change as you play. A level you leave keeps its state. A lord can visit another level and retreat to its temple.
 
+Inspect the roots on the damp banks of the first level to find snails. On level two, you can fish the stream with a line or search the roots under the hanged tree. Animals feed from the same patches you gather. A picked patch takes time on its own floor to grow again.
+
 The eleven lord signs are cut from the original one-bit sheet in reading order. The signs span the squares a lord occupies. Water uses the original one-bit mesh. Other objects use the inherited drawings or characters from Crooked Hand.
 
 ## Run locally

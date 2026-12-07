@@ -10,7 +10,7 @@ const beginning = [
   "[put on] back*2 n 42 e abilities [take deep green staff] wait*12 33 s*4 e 52 s e 24 34 s*2",
   "[open door] wait*12",
 ];
-const finishes = {
+const finishes = (format) => ({
   27: [
     "wait s 22 13 w n*2 [climb down] wait*6 s*2 e s [climb down] 23 32 n*3 44 e 63 abilities",
     "[descend] 22 31 42 wait*12 53 e abilities [take rope] e abilities [take rope] 32 abilities [take rope] abilities [take flesh mace] wait*9 23 abilities [take rope] 34 abilities [take rope] s*2 22",
@@ -19,7 +19,8 @@ const finishes = {
     "42 [ask about tree] inventory [flesh mace] [equip] back*2 wait*18 42 [set jaw trap] 42*3",
     "abilities [throw] [deep green staff] 11 41 31 n wait*4 s wait*3 n wait*3 s wait*3 n wait*3 s",
     "wait*3 n inventory [can of fish] [eat can of fish] wait*2 s wait*93 w abilities",
-    "[take deep green staff] inventory [deep green staff] [equip] back*2 e n 44 33 n 43 e*3 34 e 53",
+    // Walk above the eternal bird sleeping in the luminous cave.
+    `[take deep green staff] inventory [deep green staff] [equip] back*2 e n 44 33 n 43 e*3 ${format >= 18 ? '33' : '34'} e 53`,
     "e 22 31 wait*25 n abilities [throw] [deep green staff] 33 n abilities [take deep green staff]",
     "s*2 42 53 e 24 35 s abilities [take deep green staff] 42 abilities [take deep green staff] 53 e*6 22 31 n wait*25 inventory [light yellow sword] [equip] back*2 s",
     "abilities [throw] [flesh mace] 33 abilities [throw] [deep green staff] 33 wait*14 s 33 n",
@@ -48,11 +49,12 @@ const finishes = {
     "[throw] [deep green staff] 33 abilities back inventory [backpack] [drop] 22 13 w 42 31 n*4 31",
     "[use computer]",
   ],
-};
+});
 
-export function* journeyTokens(seed) {
-  if (!finishes[seed]) throw Error('No recorded journey for seed ' + seed);
-  yield* expandJourney([...beginning, ...finishes[seed]]);
+export function* journeyTokens(seed, format = 18) {
+  const ending = finishes(format)[seed];
+  if (!ending) throw Error('No recorded journey for seed ' + seed);
+  yield* expandJourney([...beginning, ...ending]);
 }
 
 export function* expandJourney(lines) {

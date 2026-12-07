@@ -22,7 +22,7 @@ test('a first visit can retry the entry and continue the original waking sequenc
   await expect(page.locator('#event')).toContainText('awake! sleeper');
 });
 
-for (const module of ['astra/game.js', 'src/render.js', 'src/main.js', 'astra/save.js']) {
+for (const module of ['astra/game.js', 'src/render.js', 'src/main.js', 'astra/save.js', 'esoteric/stairs.js']) {
   test('retrying a failed ' + module + ' download reopens the same rope and floor', async ({ page, context }) => {
     await wake(page);
     await openTile(page, 'closet', 'closet');
@@ -45,9 +45,15 @@ for (const module of ['astra/game.js', 'src/render.js', 'src/main.js', 'astra/sa
     await page.close();
 
     const resumed = await context.newPage();
+    const pageErrors = [];
+    resumed.on('pageerror', error => pageErrors.push(error.message));
     await resumed.route(url => url.pathname.endsWith('/' + module),
       route => route.fulfill({ status: 503, body: '' }), { times: 1 });
+    // The save module can be requested after the rest of the graph on a cold phone.
+    const failedModule = resumed.waitForResponse(response =>
+      new URL(response.url()).pathname.endsWith('/' + module) && response.status() === 503);
     await resumed.goto('/');
+    await failedModule;
     const retry = resumed.getByRole('button', { name: 'try again' });
     await expect(retry).toBeVisible();
     await expect(resumed.locator('#event')).toContainText('your game could not be loaded');
@@ -57,6 +63,7 @@ for (const module of ['astra/game.js', 'src/render.js', 'src/main.js', 'astra/sa
     await expect(resumed.locator('#event')).toContainText('6 yards');
     await expect(retry).toHaveCount(0);
     expect(await position(resumed)).toEqual(before);
+    expect(pageErrors).toEqual([]);
     await choose(resumed, 'back');
     await expect(resumed.locator('#event')).toHaveAttribute('data-id', 'inventory');
   });

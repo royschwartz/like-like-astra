@@ -1,4 +1,13 @@
 import { affect, loadResidue, status } from './resources-body.js';
+import { usesPreFormat17Rules } from './save-legacy.js';
+
+// A full patch has no missing helping to grow. Its first loss starts the clock
+// on this floor. Taking another helping leaves that first one growing.
+export function takeFromStock(g, room, stock, quantity = 1) {
+  if (stock.regrow && stock.count === stock.capacity && !usesPreFormat17Rules(g))
+    stock.growAt = (room.localTurn ?? 0) + stock.regrow;
+  stock.count -= quantity;
+}
 
 export const faces = {
   red: ['strong', 'enraged', 'light blue'],

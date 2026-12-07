@@ -1,3 +1,4 @@
+import { usesPreFormat18Rules } from './save-legacy.js';
 import { receiveLove } from './resources-body.js';
 import { shuffle } from '../src/rng.js';
 
@@ -73,6 +74,7 @@ export function free(g, e, depth, room, x, y, spawn = false) {
           (f) =>
             f.x === sx &&
             f.y === sy &&
+            !(f.stock && !usesPreFormat18Rules(g)) &&
             !['item', 'carcass', 'stock', 'lantern'].includes(f.kind) &&
             !(f.kind === 'hole' && f.hatch?.shut) &&
             !(f.kind === 'ceiling' && f.abyss),

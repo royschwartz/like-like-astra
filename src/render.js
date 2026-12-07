@@ -92,6 +92,9 @@ export function createRenderer(root = document, { marks: withMarks = true, cellP
   const morePicture = (el, svg) => typePicture(el, svg, 0.75);
   const stats = buildStats(statRow);
   const logEls = new Map(); // Line.id -> { el, text, turn }
+  let walkHintSeen = false;
+  let walkHint = null;
+  let walkHintTimer = null;
   let invKey = null; // what the inventory screen last showed
   let eventKey = null; // what the event panel last showed
   let eventDrawn = { sig: null, texts: [] }; // the open event, and the text of each passage drawn
@@ -217,6 +220,16 @@ export function createRenderer(root = document, { marks: withMarks = true, cellP
     drawMap(view);
     const onStairs = !!oldMap && stairs.play({ oldMap, newMap: copyMap(), before, after: view, way: stairway.type === 'descend' ? 'down' : 'up' });
     drawLog(view.log, view.fresh, !!view.event);
+    if (events.some(e => e.type === 'restart')) walkHintSeen = false;
+    if (walkHint && (fresh || page || before?.turn !== view.turn)) clearWalkHint();
+    if (!walkHintSeen && events.some(e => e.type === 'walkHurt')) {
+      walkHintSeen = true;
+      walkHint = logLines.ownerDocument.createElement('div');
+      walkHint.className = 'walk-hint';
+      walkHint.textContent = 'tap there again to keep walking';
+      logLines.before(walkHint);
+      walkHintTimer = setTimeout(clearWalkHint, 6000);
+    }
     drawScreenMode(view);
     drawInv(view.inv);
     drawEvent(view.event);
@@ -607,6 +620,12 @@ export function createRenderer(root = document, { marks: withMarks = true, cellP
   }
 
   // --- log: one list. The lines the latest action said are bright; older ones dim. ---
+
+  function clearWalkHint() {
+    clearTimeout(walkHintTimer);
+    walkHint?.remove();
+    walkHint = null;
+  }
 
   function drawLog(log, fresh, covered) {
     const lines = Array.isArray(log) ? log.filter(Boolean).slice(-LOG_KEEP).reverse() : [];
@@ -1355,6 +1374,7 @@ export function createRenderer(root = document, { marks: withMarks = true, cellP
     clearTimeout(blinkOff);
     stopWave();
     stopLogBlink();
+    clearWalkHint();
     map.removeEventListener('animationend', onWaveCellEnd);
     screen.classList.remove('blink');
     endSlide();

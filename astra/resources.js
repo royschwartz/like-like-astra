@@ -29,7 +29,7 @@ import {
   weaponInHand,
 } from './resources-carry.js';
 import { affect, eat, stateOfMind, status, tickPhysiology, tread as treadFeet } from './resources-body.js';
-import { addDose, applyDose, doseAnimal, materials, squeezeable } from './resources-matter.js';
+import { addDose, applyDose, doseAnimal, materials, squeezeable, takeFromStock } from './resources-matter.js';
 import { readingRefusal, readingActions, spellActions } from './resources-magic.js';
 import { canWork, cicadaSong, countDanceStep, infect } from './resources-conditions.js';
 import { visibleHostile } from './perception.js';
@@ -182,18 +182,26 @@ function getItemActions(g, at, it, remove, position) {
     choice.ground = { x: at.x, y: at.y, key: actionItemKey(g, it), label: choice.label };
   return choices;
 }
+function helpingFrom(stock) {
+  return {
+    ...materials[stock.name],
+    meals: stock.meals,
+    weight: stock.weight,
+    ...(stock.edible === false && { edible: false }),
+  };
+}
 function materialAt(g, s) {
-  const m = { ...materials[s.name], meals: s.meals, weight: s.weight };
+  const m = helpingFrom(s);
   if (!takeItem(g, m)) {
     g.logLine?.('hands full');
     return 0;
   }
-  s.count--;
+  takeFromStock(g, here(g), s);
   return duration(1, s.kind === 'small' ? 'work' : 'move');
 }
 function sweepNet(g, net, stock) {
   if (chance(g.bodyRng, 0.6)) {
-    const caught = { ...materials[stock.name], meals: stock.meals, weight: stock.weight };
+    const caught = helpingFrom(stock);
     if (stock.count === stock.capacity && stock.regrow) stock.growAt = (here(g).localTurn ?? 0) + stock.regrow;
     stock.count--;
     stock.found = true;
@@ -1547,7 +1555,7 @@ export function splashVessel(g, vessel, end) {
         room.tiles[cell] = room.tiles[cell].includes('shallow') ? 'mud' : 'shallow water';
       if (d.color === 'deep green' && room.tiles[cell] === 'dirt') room.tiles[cell] = 'grass';
       const stock = (room.stocks ?? []).find((s) => same(s, p));
-      if (stock && d.color === 'violet' && stock.kind !== 'stone') stock.count = 0;
+      if (stock?.count && d.color === 'violet' && stock.kind !== 'stone') takeFromStock(g, room, stock, stock.count);
       if (stock && ['light green', 'deep green'].includes(d.color))
         stock.count = Math.min(stock.capacity, stock.count + 1);
     }

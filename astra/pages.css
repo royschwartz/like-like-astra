@@ -1,3 +1,23 @@
+/* The walking hint shares the live log band. New injury lines keep their place
+   next to the map, and the hint never covers a square or an acquisition link. */
+#log:has(.walk-hint) {
+  display: flex;
+  flex-direction: column;
+}
+#log:has(.walk-hint) #log-lines {
+  flex: 1;
+  min-height: 0;
+}
+.walk-hint {
+  flex: none;
+  padding-top: calc(.5 * var(--u));
+  font-size: calc(.9 * var(--text-size));
+  line-height: 1.2;
+  text-wrap: balance;
+  color: var(--log-now);
+  opacity: .82;
+}
+
 /* Keep the original title against the top and the choices midway below it.
    If the whole page exceeds a phone's height its list scrolls as one piece. */
 #event[data-scroll-page] {

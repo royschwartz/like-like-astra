@@ -31,7 +31,7 @@ import {
 import { affect, eat as eatMeal, incomingHitChance, outgoingDamage, status } from './resources-body.js';
 import { takeItem, removeItem, weaponInHand, loose } from './resources-carry.js';
 import { newItem } from './resources-catalog.js';
-import { doseAnimal, materials } from './resources-matter.js';
+import { doseAnimal, materials, takeFromStock } from './resources-matter.js';
 import { specialTurn, startle } from './life-natures.js';
 
 const byName = new Map(ANIMALS.map((a) => [a.name, a]));
@@ -289,7 +289,7 @@ function eat(g, e, level, room) {
     } else {
       swallow(e, source, level.lifeTurn);
       if (source === corpse) source.meat--;
-      else source.count--;
+      else takeFromStock(g, room, source);
     }
   } else if (e.diet === 'grazer') {
     const i = e.y * 7 + e.x;
@@ -972,7 +972,7 @@ function animalActions(g, e, level) {
           )
             return 0;
           e.lastGift = level.lifeTurn;
-          stock.count--;
+          takeFromStock(g, level.rooms[e.room], stock);
           return name === 'fleece' ? 30 : 3;
         },
       });
