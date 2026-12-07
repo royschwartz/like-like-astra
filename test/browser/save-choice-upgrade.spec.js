@@ -4,7 +4,8 @@ import { readFile } from 'node:fs/promises';
 import { extname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
-import { choose, event, level, openTile, wake } from './controls.js';
+import { choose, event, level, openJourneySetup, openTile, wake } from './controls.js';
+import { lightCandle, reachFalls, swimTo, waterGear } from '../fixtures/astra-swimming-gear.js';
 import * as campaign from '../../astra/game.js';
 import { reachBlackWater } from '../fixtures/astra-water-pots.js';
 
@@ -21,6 +22,7 @@ const v15 = '32eb21a1c0b05f90a8c2b7baaf7391f2cd20abe6';
 const v16 = 'a3ca857055ae8cf2551b9a2d266cd4cbae28517f';
 const v17 = 'fca35c52a8f66d6a6ef437db9d68957b669396b0';
 const v18 = '2d4acf7cd99e6021109ffae39ce1d11f898c2132';
+const v19 = '40cf106203946d6d4c49cee8b7256c83dd22bd11';
 const types = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.woff2': 'font/woff2', '.png': 'image/png' };
 
 async function oldFile(file, revision) {
@@ -36,10 +38,63 @@ async function oldFile(file, revision) {
     [v16]: process.env.ASTRA_V16_DIR,
     [v17]: process.env.ASTRA_V17_DIR,
     [v18]: process.env.ASTRA_V18_DIR,
+    [v19]: process.env.ASTRA_V19_DIR,
   }[revision];
   if (directory) return readFile(resolve(directory, file));
   const result = await git('git', ['show', revision + ':' + file], { cwd: root, encoding: 'buffer', maxBuffer: 16 * 1024 * 1024 });
   return result.stdout;
+}
+
+for (const readOnShore of [false, true]) {
+  const decision = readOnShore ? 'reading the pamphlet after swimming' : 'swimming with the exposed pamphlet';
+  test('closing V40 after ' + decision + ' keeps its accepted choices', async ({ page, context }) => {
+    await oldClient(page, v19);
+    await reachFalls(page, await openJourneySetup(page), lightCandle);
+    await swimTo(page, 4, 2);
+    const before = await waterGear(page);
+    expect(before).toMatchObject({ area: [2, 2, 4, 2], lit: true, matches: 9 });
+    await page.waitForFunction(() => !sessionStorage.getItem('likelike.astra.uncommitted'));
+    const holder = await context.newPage();
+    await holdDatabase(holder);
+    await swimTo(page, 3, 2);
+    const submerged = await waterGear(page);
+    expect(submerged).toEqual({
+      ...before, area: [2, 2, 3, 2], turn: before.turn + 2, breadAge: before.breadAge + 2,
+      lit: false, dampUntil: before.turn + 62,
+    });
+
+    if (readOnShore) {
+      await swimTo(page, 4, 3);
+      await openTile(page, 'you', 'inventory');
+      await choose(page, 'pamphlet');
+      await choose(page, 'equip');
+      await choose(page, 'read act 1 · 100');
+      await page.waitForFunction(() => window.__likelike.game.magic.learned['inner fire']);
+    }
+    const accepted = await waterGear(page);
+    const journal = await pendingJournal(page);
+    expect(journal.choiceFormat).toBe(10);
+    expect(journal.actions[0]).toMatchObject({ type: 'travel', x: 3, y: 2 });
+    await page.close();
+    expect(await holder.evaluate(() => window.lastCommittedTurn)).toBe(before.turn);
+    await holder.evaluate(() => window.releaseGameStore());
+
+    const current = await context.newPage();
+    await current.goto('./');
+    await current.waitForFunction(() => !!window.__likelike);
+    expect(await waterGear(current)).toEqual(accepted);
+    if (readOnShore) {
+      expect(await current.evaluate(() => window.__likelike.game.magic.learned['inner fire'])).toBe('dim');
+      await swimTo(current, 3, 2);
+    } else {
+      await current.locator('#btn-wait').tap();
+    }
+    const soaked = await waterGear(current);
+    expect(soaked).toMatchObject({ keys: before.keys, paperWear: 3, matchWear: 3, matches: 9 });
+    expect(soaked.breadAge).toBe(accepted.breadAge + (soaked.turn - accepted.turn) + soaked.keeps);
+    if (readOnShore)
+      expect(await current.evaluate(() => window.__likelike.game.magic.learned['inner fire'])).toBe('dim');
+  });
 }
 
 async function oldPotKit(page, routeName, revision = v16) {
