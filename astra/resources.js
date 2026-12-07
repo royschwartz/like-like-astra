@@ -30,8 +30,9 @@ import { addDose, applyDose, doseAnimal, materials, squeezeable } from './resour
 import { readingRefusal, readingActions, spellActions } from './resources-magic.js';
 import { canWork, cicadaSong, countDanceStep, infect } from './resources-conditions.js';
 import { visibleHostile } from './perception.js';
+import { gearUnderWater, setGearImmersion, usableMatches } from './resources-water.js';
 import { fixtureBlocks } from './map.js';
-import { usesOldClimbingRules, usesPreFormat6Rules, usesPreFormat8Rules, usesPreFormat10Rules } from './save-legacy.js';
+import { usesOldClimbingRules, usesPreFormat6Rules, usesPreFormat8Rules, usesPreFormat10Rules, usesPreFormat11Rules } from './save-legacy.js';
 import { bodies, distance, occupies } from './life-space.js';
 import { douseLantern, receiveLordDose, touches } from './life-domain.js';
 
@@ -445,6 +446,7 @@ function lightChoice(g) {
   const it = hand(g);
   if (it?.kind !== 'light' || it.lit || it.fuel <= 0 || it.wear >= 3 || it.dampUntil > g.turn) return null;
   const room = here(g);
+  if (!usesPreFormat11Rules(g) && gearUnderWater(g, room)) return null;
   const flame =
     (room.lights ?? []).some((light) => {
       if (!(light.radius > 0) || distance(g, light) > 1) return false;
@@ -457,7 +459,7 @@ function lightChoice(g) {
         distance(g, { x: k % 7, y: Math.floor(k / 7) }) <= 1,
     ) ||
     room.features.some((f) => f.item?.lit && f.item.name !== 'safety lamp' && distance(g, f) <= 1);
-  const match = g.items.find((i) => i.name === 'matches' && i.uses > 0 && !(i.dampUntil > g.turn));
+  const match = g.items.find(it => usableMatches(g, it));
   if (!flame && !match) return null;
   return {
     ...action('light ' + it.name, () => {
@@ -469,7 +471,7 @@ function lightChoice(g) {
     color: 'light-yellow',
   };
 }
-function soakLights(g, room) {
+function legacySoakLights(g, room) {
   const hereTile = room.tiles[g.y * 7 + g.x];
   if (!['under water', 'deep water', 'cold water', 'foul water'].includes(hereTile)) return;
   if (status(g, 'solid water') || room.features.some((f) => f.kind === 'bridge' && same(f, g))) return;
@@ -917,6 +919,7 @@ function toolActions(g, it) {
     const formerMenu = usesPreFormat10Rules(g);
     const targets = g.items.filter(w => {
       if (!(w.wear > 0) || (w.element && w.wear >= 3)) return false;
+      if (w.name === 'matches' && w.wear >= 3 && !usesPreFormat11Rules(g)) return false;
       if (it.name === 'whetstone') return w.blade && w.wear < 3;
       if (it.name === 'sewing kit')
         return ['clothing', 'book', 'pack'].includes(w.kind) || (!formerMenu && isSoftHolder(w));
@@ -1207,9 +1210,10 @@ function age(g, item, carried = false, cool = false) {
     g.logLine?.(item.name + ' · gone');
   }
 }
-export function tickBody(g, effort) {
+export function tickBody(g, effort, floodedPassage = false) {
   tickPhysiology(g, effort);
-  soakLights(g, here(g));
+  if (usesPreFormat11Rules(g)) legacySoakLights(g, here(g));
+  else setGearImmersion(g, floodedPassage || gearUnderWater(g, here(g)));
   for (const scheduled of g.delayedDoses ?? []) if (scheduled.on === g.turn) applyDose(g, scheduled.dose);
   if (g.delayedDoses) g.delayedDoses = g.delayedDoses.filter((s) => s.on > g.turn);
   for (const i of [...g.items]) age(g, i, true);
@@ -1297,7 +1301,7 @@ export function climbingCondition(it) {
 }
 
 export function brokenWord(it) {
-  return it.wear >= 3 ? (['pack', 'clothing', 'bag', 'book'].includes(it.kind) ? 'ruined' : 'broken') : '';
+  return it.wear >= 3 ? (['pack', 'clothing', 'bag', 'book'].includes(it.kind) || it.name === 'matches' ? 'ruined' : 'broken') : '';
 }
 function fuelWord(left, total) {
   if (left <= 0) return TEXT.burn.out;

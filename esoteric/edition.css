@@ -123,6 +123,20 @@
   margin: 0;
   background-color: transparent;
 }
+/* The sign is drawn by its cell. Its sole keyboard and assistive target fills
+   the same square, with the ordinary button outline when focused by keyboard. */
+.player-control {
+  position: absolute;
+  inset: 0;
+  appearance: none;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  color: inherit;
+  cursor: inherit;
+}
+
 /* Only the ink is masked. The hit area and the trail still occupy the whole cell. */
 .map .c[data-drawing]::before,
 .map .c[data-glints]::after {

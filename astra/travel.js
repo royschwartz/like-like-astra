@@ -10,7 +10,8 @@ import { affect } from './resources-body.js';
 import { climbingWear, isRopeLadder, takeItem, wound, status } from './resources.js';
 import { openBlastHole, environmentAt, hasGoldenKey } from './world.js';
 import { soundAt } from './world-environment.js';
-import { usesLegacyRules, usesOldClimbingRules, usesOldHookRules, usesOldShaftChoices } from './save-legacy.js';
+import { usableMatches } from './resources-water.js';
+import { usesPreFormat11Rules, usesLegacyRules, usesOldClimbingRules, usesOldHookRules, usesOldShaftChoices } from './save-legacy.js';
 
 export const roomOf = (g) => g.dungeon.levels[g.depth].rooms[g.room];
 export const at = (p, q) => p && q && p.x === q.x && p.y === q.y;
@@ -694,7 +695,9 @@ export function blastAction(g) {
   if (!stick || g.depth < 1 || g.depth >= 12 || g.fuse) return [];
   if (
     environmentAt(roomOf(g), g.x, g.y).water ||
-    !g.items.some((i) => i.lit || i.kind === 'matches' || i.name === 'matches')
+    !g.items.some(i => i.lit || (usesPreFormat11Rules(g)
+      ? i.kind === 'matches' || i.name === 'matches'
+      : usableMatches(g, i)))
   )
     return [];
   return [

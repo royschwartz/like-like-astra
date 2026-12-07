@@ -68,6 +68,17 @@ export function createRenderer(root = document, { marks: withMarks = true, cellP
 
   screen.style.setProperty('--room-size', size);
   const cells = buildMap(map, size);
+  // The painted squares keep their identity for trails and effects. Only the
+  // square occupied by the player contains a native control.
+  const playerControl = astra ? map.ownerDocument.createElement('button') : null;
+  if (playerControl) {
+    playerControl.type = 'button';
+    // Safari can skip implicit button tab stops when full keyboard access is off.
+    playerControl.tabIndex = 0;
+    playerControl.className = 'player-control';
+    playerControl.title = TEXT.button.inventory;
+  }
+  let returnToPlayer = false;
   const lastPaint = new Array(size * size).fill(null);
   // One bit on the screen: how many screen pixels a square is across, and a drawing as the
   // picture for that (or the drawing itself, without the edition's pixels).
@@ -159,6 +170,8 @@ export function createRenderer(root = document, { marks: withMarks = true, cellP
     if (!view) return;
     events = Array.isArray(events) ? events : [];
     const changingPage = astra && shownPage !== page;
+    if (changingPage && !shownPage && page)
+      returnToPlayer = map.ownerDocument.activeElement === playerControl;
     if (changingPage && shownPage && eventEl.hasAttribute('data-scroll-page')) {
       const frame = eventEl.getBoundingClientRect();
       const selected = eventEl.querySelector(`[data-choose="${shownPage.cursor}"]`)?.getBoundingClientRect();
@@ -198,11 +211,11 @@ export function createRenderer(root = document, { marks: withMarks = true, cellP
 
     // Taking stairs: the map still shows the floor you were on until it is drawn.
     const stairway = stairs ? events.find((e) => e && (e.type === 'descend' || e.type === 'ascend')) : null;
-    const oldMap = stairway ? map.cloneNode(true) : null;
+    const oldMap = stairway ? copyMap() : null;
 
     drawLook(view);
     drawMap(view);
-    const onStairs = !!oldMap && stairs.play({ oldMap, newMap: map.cloneNode(true), before, after: view, way: stairway.type === 'descend' ? 'down' : 'up' });
+    const onStairs = !!oldMap && stairs.play({ oldMap, newMap: copyMap(), before, after: view, way: stairway.type === 'descend' ? 'down' : 'up' });
     drawLog(view.log, view.fresh, !!view.event);
     drawScreenMode(view);
     drawInv(view.inv);
@@ -212,6 +225,17 @@ export function createRenderer(root = document, { marks: withMarks = true, cellP
       if (view.menu) streamPassages(); // A map menu has no opening paragraph.
     }
     drawEventLinks(view.event, view.menu);
+    if (changingPage && returnToPlayer) {
+      if (page) {
+        // Choices are hidden until the page has finished printing.
+        eventEl.tabIndex = -1;
+        eventEl.focus({ preventScroll: true });
+        if (!passageTimer) focusPageChoice();
+      } else {
+        returnToPlayer = false;
+        playerControl.focus({ preventScroll: true });
+      }
+    }
     if (changingPage && page && eventEl.hasAttribute('data-scroll-page')) {
       const saved = menuPositions.get(page);
       eventEl.scrollTop = saved?.top ?? 0;
@@ -292,6 +316,13 @@ export function createRenderer(root = document, { marks: withMarks = true, cellP
     const list = Array.isArray(view.cells) ? view.cells : [];
     const p = view.player || { x: -99, y: -99 };
     const env = { look: view.look, px: p.x, py: p.y, key: view.room ? view.room.key : 0, style: view.room?.style ?? null, cells: list, size, turn: view.turn ?? 0 };
+    const followPlayer = playerControl && map.ownerDocument.activeElement === playerControl;
+    const previous = playerControl?.parentElement;
+    const here = inRoom(p.x, p.y) ? cells[p.y * size + p.x] : null;
+    if (previous && previous !== here) {
+      previous.dataset.cell = playerControl.dataset.cell;
+      playerControl.remove();
+    }
     for (let i = 0; i < size * size; i++) {
       const x = i % size;
       const y = (i - x) / size;
@@ -323,7 +354,15 @@ export function createRenderer(root = document, { marks: withMarks = true, cellP
         if (paint.glintInk) el.style.setProperty('--glint-ink', paint.glintInk);
         else el.style.removeProperty('--glint-ink');
       }
-      if (last?.label !== paint.label) {
+      if (playerControl && el === here) {
+        if (el !== previous) {
+          playerControl.dataset.cell = String(i);
+          delete el.dataset.cell;
+          el.removeAttribute('role');
+          el.removeAttribute('aria-label');
+        }
+        setAttr(playerControl, 'aria-label', paint.label);
+      } else if (last?.label !== paint.label || el === previous) {
         if (paint.label) {
           el.setAttribute('role', 'img');
           el.setAttribute('aria-label', paint.label);
@@ -338,6 +377,10 @@ export function createRenderer(root = document, { marks: withMarks = true, cellP
       if (!last || last.bold !== paint.bold) el.classList.toggle('b', !!paint.bold);
       lastPaint[i] = paint;
     }
+    if (playerControl && here && playerControl.parentElement !== here) {
+      here.appendChild(playerControl);
+      if (followPlayer) playerControl.focus({ preventScroll: true });
+    }
   }
 
   function drawLook(view) {
@@ -348,10 +391,18 @@ export function createRenderer(root = document, { marks: withMarks = true, cellP
 
   // --- room slide ---
 
+  // Room and stair animations get drawings only. A second copy of the player
+  // button, even in an aria-hidden layer, would be an extra Tab stop.
+  function copyMap() {
+    const copy = map.cloneNode(true);
+    copy.querySelector('.player-control')?.remove();
+    return copy;
+  }
+
   function startSlide(dir) {
     endSlide();
     if (win.matchMedia?.('(prefers-reduced-motion: reduce)').matches) return;
-    const ghost = map.cloneNode(true);
+    const ghost = copyMap();
     ghost.removeAttribute('id');
     ghost.setAttribute('aria-hidden', 'true');
     ghost.className = `map ghost out-${dir}`;
@@ -680,6 +731,11 @@ export function createRenderer(root = document, { marks: withMarks = true, cellP
 
   // --- an event: its own scrollable text and links, with the system menu below ---
 
+  function focusPageChoice() {
+    if (returnToPlayer && map.ownerDocument.activeElement === eventEl)
+      eventEl.querySelector('button.cursor:not(:disabled)')?.focus({ preventScroll: true });
+  }
+
   function stopPassages() {
     clearTimeout(passageTimer);
     passageTimer = null;
@@ -694,7 +750,11 @@ export function createRenderer(root = document, { marks: withMarks = true, cellP
     for (const chunk of rest) for (const p of chunk) p.style.visibility = 'hidden';
     let i = 0;
     function advance() {
-      if (i >= rest.length) return stopPassages();
+      if (i >= rest.length) {
+        stopPassages();
+        focusPageChoice();
+        return;
+      }
       for (const p of rest[i++]) p.style.visibility = '';
       passageTimer = setTimeout(advance, passageMs);
     }

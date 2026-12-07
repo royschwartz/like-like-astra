@@ -22,6 +22,7 @@ const waters = {
   'burning water': 1,
   'running water': 1,
 };
+export const waterDepthAt = (room, x, y) => waters[terrainAt(room, x, y)] ?? 0;
 const fuels = {
   straw: 3,
   web: 1,

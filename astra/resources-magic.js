@@ -1,5 +1,5 @@
 import { survey, surveyReport } from './plan.js';
-import { usesPreFormat6Rules } from './save-legacy.js';
+import { usesPreFormat6Rules, usesPreFormat11Rules } from './save-legacy.js';
 import { lighting, vision } from './map.js';
 import { los } from '../src/fov.js';
 import { canWork, diseaseWords } from './resources-conditions.js';
@@ -120,6 +120,7 @@ export function readingJob(g, bookmark) {
     activity: { ...bookmark, kind: 'read' },
     quiet: true,
     stopped: 'you stop reading',
+    interrupted: () => !usesPreFormat11Rules(g) && it.wear >= 3,
     progress() {
       it.progress ??= {};
       it.progress[readKey] = Math.min(normalTime, (it.progress[readKey] ?? 0) + rate);

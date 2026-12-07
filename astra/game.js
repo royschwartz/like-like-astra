@@ -16,6 +16,7 @@ import { creatureTarget } from './life-space.js';
 import { sensedRoom, worthSensing, visibleCreatures, visibleHostile, observeSquare } from './perception.js';
 import { collectGround } from './resources-carry.js';
 import { affect } from './resources-body.js';
+import { setGearImmersion } from './resources-water.js';
 import { cicadaSong } from './resources-conditions.js';
 import { chamber, furnitureActions } from './chamber.js';
 import { crownSlots } from './crowns.js';
@@ -49,7 +50,7 @@ import {
   observedDetails,
   climbingCondition,
 } from './resources.js';
-import { usesOldClimbingRules, usesOldCreatureChoices } from './save-legacy.js';
+import { usesOldClimbingRules, usesOldCreatureChoices, usesPreFormat11Rules } from './save-legacy.js';
 import {
   near,
   at,
@@ -206,6 +207,9 @@ function hazards(g, effort) {
   const room = roomOf(g),
     h = environmentAt(room, g.x, g.y);
   const bridge = room.features.some((f) => f.kind === 'bridge' && at(f, g));
+  // Water can drain or change around a player who stayed still.
+  const swimming = !bridge && h.water >= 2 && !status(g, 'solid water');
+  if (!usesPreFormat11Rules(g) && swimming !== (g.immersedAt != null)) setGearImmersion(g, swimming);
   if (!bridge && h.fire && !status(g, 'fireproof')) {
     g.hp--;
     g.logLine('the fire burns you', 'bad');
@@ -257,7 +261,7 @@ function spend(g, result, events) {
   for (let i = 0; i < turns; i++) {
     const health = g.hp, energy = g.energy, mood = g.mood, firstEvent = events.length;
     g.turn++;
-    tickBody(g, i < effortTurns ? effort : 'idle');
+    tickBody(g, i < effortTurns ? effort : 'idle', i === 0 && job.floodedPassage);
     job.progress?.();
     if (g.depth > 0) stepEnvironment(g.dungeon.levels[g.depth], g.dungeon);
     tickLife(g, events);
@@ -714,8 +718,8 @@ function cross(g, edge, dir, events) {
   enter(g, landing);
   tread(g);
   events.push({ type: 'room', dir });
-  const submerged = passage.kind === 'flooded' && !status(g, 'solid water') &&
-    !g.items.some(it => it.slot === 'worn' && it.name === 'life vest');
+  const floodedPassage = passage.kind === 'flooded' && !status(g, 'solid water');
+  const submerged = floodedPassage && !g.items.some(it => it.slot === 'worn' && it.name === 'life vest');
   if (submerged) {
     affect(g, 'wet', 60);
     if (!status(g, 'holding breath')) g.energy = Math.max(0, g.energy - 1);
@@ -724,7 +728,7 @@ function cross(g, edge, dir, events) {
     wound(g, 'scratch', 1);
     g.hp--;
   }
-  spend(g, { turns: Math.max(stepTime(g), submerged ? 2 : 1), effort: submerged ? 'hardStep' : 'move' }, events);
+  spend(g, { turns: Math.max(stepTime(g), submerged ? 2 : 1), effort: submerged ? 'hardStep' : 'move', floodedPassage }, events);
 }
 function move(g, target, events, explicit = false) {
   const room = roomOf(g);

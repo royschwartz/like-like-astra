@@ -617,7 +617,10 @@ test('a cold wall lantern cannot light a torch; swimming puts it out and a lamp 
   tick(g, 1);
   assert.equal(torch.lit, false);
   assert.ok(describeItem(g, torch).includes('wet'));
+  assert.equal(matches.wear, 3);
+  assert.equal(matches.uses, 9);
   go(g, 0, 0, 1, 2);
+  g.items.push(newItem('matches', { slot: 'pocket' }));
   tick(g, 59);
   assert.ok(!resourceActions(g).some((a) => a.label === 'light torch'));
   tick(g, 1);
