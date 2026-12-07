@@ -8,6 +8,8 @@ Tap to move or interact. Hold a square to observe it. Tap your own sign for inve
 
 Walk onto a loose item to pick it up. Tap the chest or closet to take something or put it back. Carry the rope down a hole to keep it with you, or secure it above if you want to climb back. Below the bedroom, put a dagger or torch away before climbing a rope. If your hands are full, you can still jump down an open shaft. Sense gives you clues about nearby passages.
 
+Jumping can wear your pants or shoes. A blow can wear anything you have on. If a pocket, holster or pack is ruined, its contents move to another available slot or fall at your feet. You can check a garment’s condition in your inventory.
+
 A large item slips from your hand when you swim. You can take a floating item from the bank. For something that sank, swim onto its square and choose “dive for” from the star.
 
 <details>

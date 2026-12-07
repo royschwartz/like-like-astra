@@ -12,7 +12,7 @@ import {
 import { visibleHostile } from './perception.js';
 import { carrySize, here, resettle } from './resources-carry.js';
 import { normalizeItem } from './resources-catalog.js';
-import { usesLegacyRules } from './save-legacy.js';
+import { usesLegacyRules, usesPreFormat19Rules } from './save-legacy.js';
 
 export function initBody(g) {
   g.items = (g.items ?? []).map(normalizeItem);
@@ -272,6 +272,12 @@ export function mirrorReadings(g) {
     ...diseaseWords(g, { incubating: true }).map((word) => word + ' · coming'),
   ];
 }
+function injuryName(wound) {
+  if (wound.name === 'broken leg') return TEXT.affliction.broken;
+  if (wound.name === 'sprained ankle') return TEXT.affliction.sprain;
+  return wound.name;
+}
+
 export function attributes(g, includeReadings = true) {
   let breath = '';
   const weak = weakness(g);
@@ -303,7 +309,7 @@ export function attributes(g, includeReadings = true) {
       w.festering && 'festering',
     ];
     values.push(
-      w.name +
+      injuryName(w) +
         care
           .filter(Boolean)
           .map((word) => ' [' + word + ']')
@@ -406,7 +412,8 @@ export function tickPhysiology(g, effort = 'wait') {
         if (w.grade < 4) w.remaining -= speed * (effort === 'sleep' ? 2 : 1) * (w.festering ? 0.5 : 1);
         if (w.remaining <= 0)
           g.logLine?.(
-            w.name === TEXT.affliction.feet ? TEXT.affliction.healsFeet : TEXT.affliction.heals(w.name),
+            w.name === TEXT.affliction.feet ? TEXT.affliction.healsFeet
+              : TEXT.affliction.heals(usesPreFormat19Rules(g) ? w.name : injuryName(w)),
             'good',
           );
       }

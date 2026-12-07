@@ -1,13 +1,14 @@
 import { TEXT } from '../src/text.js';
 import { CONFIG } from '../src/config.js';
-import { chance, deriveSeed, makeRng } from '../src/rng.js';
+import { statusLines } from '../src/game.js';
+import { chance, deriveSeed, makeRng, pick } from '../src/rng.js';
 import { NEIGHBOURS } from '../src/path.js';
 import { fixtureBlocks } from './map.js';
 import { goods, wasPocketSupply } from './resources-catalog.js';
 import { afloatItem, gearUnderWater, setGearImmersion, waterPosition } from './resources-water.js';
 import {
   usesPreFormat9Rules, usesPreFormat10Rules, usesPreFormat12Rules, usesPreFormat13Rules, usesPreFormat14Rules,
-  usesPreFormat15Rules,
+  usesPreFormat15Rules, usesPreFormat19Rules,
 } from './save-legacy.js';
 
 export const here = (g) => g.dungeon.levels[g.depth].rooms[g.room];
@@ -312,6 +313,43 @@ export function resettle(g) {
     }
   }
 }
+
+export function brokenWord(it) {
+  if (!(it.wear >= 3)) return '';
+  const ruined = ['pack', 'clothing', 'bag', 'book'].includes(it.kind) || it.name === 'matches';
+  return ruined ? TEXT.condition.ruined : TEXT.condition.broken;
+}
+
+export function wearingProtection(g, matches) {
+  return g.items.some(it => it.slot === 'worn' && matches(it) &&
+    (usesPreFormat19Rules(g) || !(it.wear >= 3)));
+}
+
+// A landing or a blow can wear one of the things actually worn. Use the same
+// independent stream as the original so a change of clothes never alters an injury roll.
+export function wearWorn(g, probability, places = null) {
+  if (usesPreFormat19Rules(g)) return;
+  const worn = g.items.filter(it =>
+    it.slot === 'worn' &&
+    (it.wear ?? it.ruin ?? 0) < 3 &&
+    (!places || places.includes(it.place)),
+  );
+  if (!worn.length) return;
+  g.wearRng ??= makeRng((g.seed ^ 0xc107) >>> 0);
+  if (!chance(g.wearRng, probability)) return;
+  const item = pick(g.wearRng, worn);
+  item.wear = (item.wear ?? item.ruin ?? 0) + 1;
+  if (item.wear < 3) return;
+
+  const line = TEXT.log.breaks(itemName(item), brokenWord(item));
+  let lines = statusLines(line);
+  for (let i = (g.log?.length ?? 0) - 1; i >= 0 && g.log[i].actionId === g.actionStart; i--) {
+    lines += statusLines(g.log[i].text);
+  }
+  if (lines <= CONFIG.saysAtMost) g.logLine?.(line);
+  resettle(g);
+}
+
 const holderConditions = [TEXT.condition.good, TEXT.condition.fair, TEXT.condition.poor];
 export const isSoftHolder = it => it.kind === 'pack' || ['sack', 'plastic bag', 'pouch'].includes(it.name);
 

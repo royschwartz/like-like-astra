@@ -29,7 +29,7 @@ import {
   wetFootprint,
 } from './life-space.js';
 import { affect, eat as eatMeal, incomingHitChance, outgoingDamage, status } from './resources-body.js';
-import { takeItem, removeItem, weaponInHand, loose } from './resources-carry.js';
+import { takeItem, removeItem, weaponInHand, loose, wearWorn } from './resources-carry.js';
 import { newItem } from './resources-catalog.js';
 import { doseAnimal, materials, takeFromStock } from './resources-matter.js';
 import { specialTurn, startle } from './life-natures.js';
@@ -230,6 +230,7 @@ function bodyBlow(g, e, damage, events) {
   const harm = incomingBlow(g, e, Math.max(1, damage + Math.min(0, e.vigour)), events);
   if (!harm) return;
   g.hp = Math.max(0, g.hp - harm);
+  if (g.hp > 0) wearWorn(g, CONFIG.wears.struck);
   g.mood = Math.max(g.mood || 0, 0.65);
   if (e.species === 61) g.belly = Math.max(0, g.belly - 1);
   else if (e.species === 62) affect(g, 'asleep', 30);

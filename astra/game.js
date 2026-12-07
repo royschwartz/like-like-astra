@@ -14,7 +14,7 @@ import { guideTradePage, lordPageLines, treeAtPassage, rootTollPage } from './li
 import { animalName } from './life-watch.js';
 import { creatureTarget } from './life-space.js';
 import { sensedRoom, worthSensing, visibleCreatures, visibleHostile, observeSquare } from './perception.js';
-import { collectGround, releaseOnStroke } from './resources-carry.js';
+import { collectGround, releaseOnStroke, wearingProtection } from './resources-carry.js';
 import { affect } from './resources-body.js';
 import { sides } from './world-environment.js';
 import { setGearImmersion } from './resources-water.js';
@@ -203,6 +203,8 @@ function wakingPlace(g) {
   return nearby ? { ...place, ...nearby } : place;
 }
 
+const wearsLifeVest = g => wearingProtection(g, it => it.name === 'life vest');
+
 function hazards(g, effort, diving = false) {
   if (!g.depth) return;
   const room = roomOf(g),
@@ -217,7 +219,7 @@ function hazards(g, effort, diving = false) {
     g.mood = Math.max(0.55, g.mood);
   }
   const mask = filtersAir(g);
-  const afloat = status(g, 'solid water') || g.items.some((i) => i.slot === 'worn' && i.name === 'life vest');
+  const afloat = status(g, 'solid water') || wearsLifeVest(g);
   if (!bridge && h.water && !afloat) affect(g, 'wet', 20);
   if (h.thick && h.gas === 'fume' && !mask && !status(g, 'holding breath')) {
     if (!status(g, 'poisoned')) g.logLine('the fumes catch in your throat', 'bad');
@@ -730,7 +732,7 @@ function cross(g, edge, dir, events) {
   enter(g, landing, true, floodedPassage ? sides[dir].opposite : null);
   tread(g);
   events.push({ type: 'room', dir });
-  const submerged = floodedPassage && !g.items.some(it => it.slot === 'worn' && it.name === 'life vest');
+  const submerged = floodedPassage && !wearsLifeVest(g);
   if (submerged) {
     affect(g, 'wet', 60);
     if (!status(g, 'holding breath')) g.energy = Math.max(0, g.energy - 1);
@@ -811,7 +813,7 @@ function footfall(g, target) {
   tread(g);
   const wading = g.depth > 0 && environmentAt(room, target.x, target.y).water >= 2 &&
     !room.features.some((p) => p.kind === 'bridge' && at(p, target)) &&
-    !status(g, 'solid water') && !g.items.some((it) => it.slot === 'worn' && it.name === 'life vest');
+    !status(g, 'solid water') && !wearsLifeVest(g);
   return { turns: Math.max(wading ? 2 : 1, stepTime(g)), effort: wading ? 'hardStep' : 'move' };
 }
 function shortcuts(g) {

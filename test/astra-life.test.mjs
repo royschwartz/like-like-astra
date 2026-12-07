@@ -8,6 +8,7 @@ import { recognizeNearby } from '../astra/life-watch.js';
 import { splashVessel } from '../astra/resources.js';
 import { tickLords, treeAtPassage } from '../astra/life-domain.js';
 import { entitiesAt, lifeActions, observeEntity, populateLife, strike, tickLife } from '../astra/life.js';
+import { withLegacyRules } from '../astra/save-legacy.js';
 
 function game(seed = 27) {
   const g = {
@@ -27,6 +28,76 @@ function game(seed = 27) {
   return g;
 }
 const near = (g, e) => Object.assign(g, { depth: e.depth, room: e.room, x: e.x - 1, y: e.y });
+
+function faceToad(g) {
+  const toad = g.dungeon.levels[1].animals.find(a => a.species === 1);
+  near(g, toad);
+  Object.assign(toad, { state: 'hostile', hostile: true, hit: 100, blow: 1, energy: 8 });
+  return toad;
+}
+
+test('a surviving toad hit can ruin the worn belt and leave its physical torch on the ground', () => {
+  const g = game(3);
+  faceToad(g);
+  const belt = newItem('belt + holster', { slot: 'worn', wear: 2 });
+  const spear = newItem('wooden spear', { slot: 'hand' });
+  const torch = newItem('torch', { slot: 'holster', gainKey: 'the-bedroom-torch' });
+  g.items.push(belt, spear, torch);
+  withLegacyRules(g, 18, () => tickLife(g, []));
+  assert.equal(g.hp, 9);
+  assert.equal(belt.wear, 2);
+  assert.equal(torch.slot, 'holster');
+  assert.equal(g.wearRng, undefined);
+
+  tickLife(g, []);
+  assert.equal(g.hp, 8);
+  assert.equal(belt.wear, 3);
+  assert.deepEqual(g.items, [belt, spear]);
+  assert.equal(belt.slot, 'worn');
+  const landing = g.dungeon.levels[g.depth].rooms[g.room].features.find(f => f.item === torch);
+  assert.deepEqual([landing.x, landing.y, torch.gainKey], [g.x, g.y, 'the-bedroom-torch']);
+});
+
+test('missed, warded, blocked and fatal blows leave the ordinary clothing wear roll for a later hit', () => {
+  for (const outcome of ['missed', 'warded', 'blocked', 'fatal']) {
+    const g = game(3);
+    const toad = faceToad(g);
+    const pants = newItem('pants', { slot: 'worn' });
+    g.items.push(pants);
+    if (outcome === 'missed') toad.hit = 0;
+    if (outcome === 'warded') g.effects.luck = { power: 1, left: 2 };
+    if (outcome === 'blocked') g.items.push(newItem('jacket', { slot: 'worn', cover: 100 }));
+    if (outcome === 'fatal') g.hp = 1;
+    const events = [];
+    tickLife(g, events);
+    const blow = events.find(e => e.type === 'attack');
+    assert.ok(blow, outcome);
+    assert.equal(blow.hit, outcome === 'fatal', outcome);
+    if (outcome === 'blocked') assert.equal(blow.blockedBy, 'jacket');
+    assert.equal(g.hp, outcome === 'fatal' ? 0 : 10, outcome);
+    assert.equal(pants.wear, 0, outcome);
+    assert.equal(g.wearRng, undefined, outcome);
+  }
+});
+
+test('a lord wears clothing only if the player survives both the blow and its love drain', () => {
+  for (const love of [1, 10]) {
+    const g = game(3);
+    const lord = g.lords.find(l => l.id === 9);
+    near(g, lord);
+    g.turn = 1;
+    g.love = love;
+    const pants = newItem('pants', { slot: 'worn' });
+    g.items.push(pants);
+    Object.assign(lord, { state: 'roused', hit: 100, blow: 1 });
+    const events = [];
+    tickLords(g, events);
+    assert.ok(events.some(e => e.type === 'attack' && e.hit));
+    assert.equal(g.love, love - 1);
+    assert.equal(g.hp, love === 1 ? 0 : 9);
+    assert.equal(pants.wear, love === 1 ? 0 : 1);
+  }
+});
 
 test('The authored inhabitants and three temple footprints are independent of the seed', () => {
   const a = game(),
