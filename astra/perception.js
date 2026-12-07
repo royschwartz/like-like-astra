@@ -2,7 +2,7 @@
 // ground here, and signs that actually carry through an adjoining passage.
 import { TEXT } from '../src/text.js';
 import { bodies, occupies } from './life-space.js';
-import { corpseName, vision, squareDescription } from './map.js';
+import { corpseName, fuseAt, litGroundItem, vision, squareDescription } from './map.js';
 import { brokenWord } from './resources.js';
 import { cicadaSong } from './resources-conditions.js';
 import { itemName } from './resources-carry.js';
@@ -128,10 +128,11 @@ export function observeSquare(g, x, y, f) {
   const r = TEXT.readout;
   const ground = terrain === 'floor' || terrain === 'tile' ? r.ground.plainTile :
     terrain === 'glowing grass' ? r.ground.grass : terrain;
+  if (fuseAt(g, x, y)) return squareDescription(g, x, y, ground);
   if (f?.kind === 'item') {
     const it = f.item;
     const name = it.kind === 'clothing' ? r.who.pile : [brokenWord(it), itemName(it)].filter(Boolean).join(' ');
-    return r.line([name, ground]);
+    return r.line([name, ...(litGroundItem(it) ? ['lit'] : []), ground]);
   }
   if (f?.kind === 'hole' || f?.kind === 'ceiling') {
     if (f.kind === 'hole' && f.hatch?.shut) return squareDescription(g, x, y);
@@ -143,5 +144,5 @@ export function observeSquare(g, x, y, f) {
   if (f?.kind === 'goldenDoor') return r.who.golddoor;
   if (f?.kind === 'carcass' || f?.kind === 'corpse') return r.line([corpseName(f), ground]);
   if (!f && (terrain === 'floor' || terrain === 'tile' || terrain === 'glowing grass')) return ground;
-  return squareDescription(g, x, y);
+  return squareDescription(g, x, y, ground);
 }

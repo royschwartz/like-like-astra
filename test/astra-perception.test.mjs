@@ -78,3 +78,42 @@ test('tapping a bare overhead hole walks underneath, and the next self tap opens
   tap(g, 3, 4);
   assert.equal(view(g).event.id, 'inventory');
 });
+
+test('holding on a dropped lit candle names its flame, while a dropped torch has gone out', () => {
+  const g = start();
+  const pick = (x, y, labels) => {
+    tap(g, x, y);
+    for (const label of labels) choose(g, label);
+    choose(g, 'back');
+  };
+  const item = name => {
+    tap(g, g.x, g.y);
+    choose(g, name);
+  };
+  pick(3, 1, ['pants', 'belt + holster']);
+  pick(5, 2, ['torch']);
+  tap(g, 3, 4);
+  choose(g, 'jump down');
+  tap(g, 0, 3);
+  pick(2, 1, ['candle', 'matches']);
+  item('candle');
+  choose(g, 'equip');
+  choose(g, 'light it');
+  item('candle');
+  choose(g, 'drop');
+  const candle = roomOf(g).features.find(f => f.item?.name === 'candle');
+  act(g, { type: 'move', dir: 's' });
+  act(g, { type: 'observe', x: candle.x, y: candle.y });
+  assert.equal(g.log.at(-1).text, 'candle, lit, plain tile');
+  assert.ok(candle.item.lit);
+  item('torch');
+  choose(g, 'equip');
+  choose(g, 'light it');
+  item('torch');
+  choose(g, 'drop');
+  const torch = roomOf(g).features.find(f => f.item?.name === 'torch');
+  act(g, { type: 'move', dir: 's' });
+  act(g, { type: 'observe', x: torch.x, y: torch.y });
+  assert.equal(g.log.at(-1).text, 'torch, plain tile');
+  assert.equal(torch.item.lit, false);
+});
