@@ -29,7 +29,7 @@ import {
   weaponInHand,
 } from './resources-carry.js';
 import { affect, eat, stateOfMind, status, tickPhysiology, tread as treadFeet } from './resources-body.js';
-import { addDose, applyDose, doseAnimal, materials, squeezeable } from './resources-matter.js';
+import { addDose, applyDose, doseAnimal, materials, squeezeable, takeFromStock } from './resources-matter.js';
 import { readingRefusal, readingActions, spellActions } from './resources-magic.js';
 import { canWork, cicadaSong, countDanceStep, infect } from './resources-conditions.js';
 import { visibleHostile } from './perception.js';
@@ -188,7 +188,7 @@ function materialAt(g, s) {
     g.logLine?.('hands full');
     return 0;
   }
-  s.count--;
+  takeFromStock(g, here(g), s);
   return duration(1, s.kind === 'small' ? 'work' : 'move');
 }
 function sweepNet(g, net, stock) {
@@ -1547,7 +1547,7 @@ export function splashVessel(g, vessel, end) {
         room.tiles[cell] = room.tiles[cell].includes('shallow') ? 'mud' : 'shallow water';
       if (d.color === 'deep green' && room.tiles[cell] === 'dirt') room.tiles[cell] = 'grass';
       const stock = (room.stocks ?? []).find((s) => same(s, p));
-      if (stock && d.color === 'violet' && stock.kind !== 'stone') stock.count = 0;
+      if (stock?.count && d.color === 'violet' && stock.kind !== 'stone') takeFromStock(g, room, stock, stock.count);
       if (stock && ['light green', 'deep green'].includes(d.color))
         stock.count = Math.min(stock.capacity, stock.count + 1);
     }

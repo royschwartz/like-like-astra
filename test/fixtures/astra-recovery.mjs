@@ -12,7 +12,10 @@ const liftRope = ' abilities [take rope]';
 const climbWithMace = (square, freeHands) => freeHands
   ? `inventory [flesh mace] [unequip] back*2 ${square} [climb down] inventory [flesh mace] [equip] back*2`
   : square + ' [climb down]';
-const journey = (swimming, paidPackStow, footlocker, freeHands) => [
+// The old recording reopened this plant page repeatedly without advancing a turn.
+const herbVisits = '34 back '.repeat(179) + '34';
+const oldHerbApproach = Array(4).fill(herbVisits).join(' wait back ') + ' [step here]';
+const journey = (swimming, paidPackStow, footlocker, freeHands, timedRegrowth) => [
   // Wake, descend, suffer the spider bite and dance it out.
   "next*4 [rise from your bed] [rise!] e 31 [pants] [belt + holster] [rope] back wait*3 s 34 [climb down] 43",
   `e*2 24 35 s*2 43 [climb down] 32 n wait*12 n w 14 n w${swimming ? liftRope : ''} 44 w*2 13 w*2 34 s*2 [open door] wait*${swimming ? 12 : 13} s 42`,
@@ -50,8 +53,11 @@ const journey = (swimming, paidPackStow, footlocker, freeHands) => [
   `back n*2 e 54 n e 24 35 s n ${footlocker ? '' : 's n s n '}s*2 43 e*2 22 [flute] back w*2 32 n*2 24 13 w 42 31 n*3 abilities`,
   "back n abilities [inspect shallow water] abilities",
   // Fish in shallow water, feed the solar bird, and revisit the straw field.
-  "[fish] abilities [fish] abilities [fish] inventory [fish] [eat fish] abilities [fish] abilities [fish]",
-  "abilities [fish] inventory [fish] [eat fish] abilities [fish] abilities [fish] s*6 44 [climb down] 35 s",
+  '[fish] abilities [fish] abilities [fish] inventory [fish] [eat fish] abilities [fish] abilities [fish]',
+  timedRegrowth ? 'wait*10' : 'abilities [fish]',
+  'inventory [fish] [eat fish]',
+  timedRegrowth ? 'wait*20' : 'abilities [fish] abilities [fish]',
+  's*6 44 [climb down] 35 s',
   "32 51 psy back @31*3 31 [feed fish] @31*2 e*2 51 [cheese] [leftovers] [sandwich] [milk] back inventory",
   "back w n 43 e*2 22 31 n 44 53 e*5 wait*30 e 22 e*2 53 e s 25 e s*2 23 12",
   // Change at the D4 chest before feeding the otter. The vest goes straight on
@@ -106,62 +112,8 @@ const journey = (swimming, paidPackStow, footlocker, freeHands) => [
   "[sell rope · 1 love] inventory [flesh mace] [equip] back*2 42",
   // Bind the Guide, retreat from the lords and wake at the chamber bed.
   "[set jaw trap] 42*3 psy back abilities [throw] [deep green staff] 32 e*2 psy back 11 23 34 [jump down]",
-  "s*2 42 53 e*3 43 [jump down] 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34",
-  "back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34",
-  "back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34",
-  "back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34",
-  "back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34",
-  "back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34",
-  "back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34",
-  "back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34",
-  "back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34",
-  "back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34",
-  "back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34",
-  "back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34",
-  "back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34",
-  "back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34",
-  "back 34 wait back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back",
-  "34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back",
-  "34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back",
-  "34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back",
-  "34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back",
-  "34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back",
-  "34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back",
-  "34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back",
-  "34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back",
-  "34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back",
-  "34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back",
-  "34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back",
-  "34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back",
-  "34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 wait",
-  "back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34",
-  "back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34",
-  "back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34",
-  "back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34",
-  "back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34",
-  "back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34",
-  "back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34",
-  "back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34",
-  "back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34",
-  "back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34",
-  "back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34",
-  "back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34",
-  "back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34",
-  "back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 wait back 34 back",
-  "34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back",
-  "34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back",
-  "34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back",
-  "34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back",
-  "34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back",
-  "34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back",
-  "34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back",
-  "34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back",
-  "34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back",
-  "34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back",
-  "34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back",
-  "34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back",
-  "34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back",
-  "34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 [step here] 23 w*2 42 31 n 24",
+  // With the patch already gathered, a tap walks onto its bare square.
+  `s*2 42 53 e*3 43 [jump down] ${timedRegrowth ? '34' : oldHerbApproach} 23 w*2 42 31 n 24`,
   `13 w 43 34 s*2 42 [rope] back n wait*25 ${climbWithMace('44', freeHands)} 53 e 22 31 n 44 53 e*5 wait*20 e 22 e*2 53 e s 25`,
   "e s e 52 s 44 35 s 22 13 w [open door] w 42 31 [jar of honey] [crackers] back w 23 14 back inventory",
   "[jar of honey] [eat jar of honey] wait*35 34 43 e*2 22 31 n 43 e*2 w e w e w e w e w e w e w e w e w e w",
@@ -197,8 +149,8 @@ const journey = (swimming, paidPackStow, footlocker, freeHands) => [
   "[drop] 22 13 w 42 31 n*4 31 [use computer]",
 ];
 // Earlier editions keep both their recorded inputs and the rules that accepted them.
-export function replayRecovery(format = 16) {
-  if (format >= 16) return playRecovery(newGame({ seed: 7 }), format);
+export function replayRecovery(format = 17) {
+  if (format >= 17) return playRecovery(newGame({ seed: 7 }), format);
   const rules = {};
   const g = withLegacyRules(rules, format, () => newGame({ seed: 7 }, rules));
   return withLegacyRules(g, format, () => playRecovery(g, format));
@@ -210,7 +162,7 @@ function playRecovery(g, format) {
   const deaths = [];
   const seen = new Set();
   let restart, fallenRope, inputs = 0;
-  for (const token of expandJourney(journey(swimming, paidPackStow, format >= 15, format >= 16))) {
+  for (const token of expandJourney(journey(swimming, paidPackStow, format >= 15, format >= 16, format >= 17))) {
     const event = token.startsWith('[') ? view(g).event : null;
     const depth = g.depth;
     const before = g.nextLogId;
@@ -243,7 +195,7 @@ function playRecovery(g, format) {
     for (const line of g.log) if (line.id >= before) seen.add(line.text);
     inputs++;
   }
-  assert.equal(inputs, format >= 16 ? 5024 : format >= 15 ? 4984 : paidPackStow ? 4986 : swimming ? 4988 : 4938);
+  assert.equal(inputs, format >= 17 ? 3606 : format >= 16 ? 5024 : format >= 15 ? 4984 : paidPackStow ? 4986 : swimming ? 4988 : 4938);
   assert.deepEqual(deaths, [
     [6, 1283, 2], [11, 1694, 2], [11, swimming ? 473 : 468, 0],
     [9, swimming ? 1136 : 1132, 9], [11, swimming ? 1369 : 1365, 9],
@@ -260,5 +212,5 @@ function playRecovery(g, format) {
 }
 
 if (process.argv.includes('--replay')) {
-  for (const format of [10, 11, 12, 13, 14, 15, 16]) console.log({ format, ...replayRecovery(format) });
+  for (const format of [10, 11, 12, 13, 14, 15, 16, 17]) console.log({ format, ...replayRecovery(format) });
 }

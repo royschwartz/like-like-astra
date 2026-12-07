@@ -1,5 +1,6 @@
 // Behaviors special to the animals placed in Astra. Food and things transferred
 // here come from the actual stocks and items in the rooms.
+import { takeFromStock } from './resources-matter.js';
 import { distance, isWater, living } from './life-space.js';
 import { affect, status } from './resources-body.js';
 import { los } from '../src/fov.js';
@@ -40,7 +41,7 @@ function carryToDen(g, e, level, room, go, growing) {
       else {
         const { count, capacity, x, y, found, regrow, growAt, ...sprig } = stock;
         e.carried = sprig;
-        stock.count--;
+        takeFromStock(g, room, stock);
         e.nextSprig = level.lifeTurn + 250;
       }
       e.state = 'gathering';
@@ -67,7 +68,7 @@ function dig(g, e, level, room) {
     (s) => s.count && distance(e, s) <= 1 && (s.name.includes('root') || /worm|beetle/.test(s.name)),
   );
   if (!roots || e.dugUntil > level.lifeTurn) return false;
-  roots.count--;
+  takeFromStock(g, room, roots);
   const { x, y } = roots;
   const { capacity, count, found, regrow, growAt, ...harvest } = roots;
   room.features.push({ kind: 'item', x, y, name: roots.name, item: harvest });
