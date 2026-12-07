@@ -11,7 +11,7 @@ import { legacyGuideChoices, legacyMapAbility } from './save-guide.js';
 import { withLegacyRules } from './save-legacy.js';
 
 const VERSION = 1;
-const CHOICE_FORMAT = 13;
+const CHOICE_FORMAT = 14;
 const JOURNAL = 'likelike.astra.uncommitted';
 const PENDING = JOURNAL + '.';
 const headOf = (entry) => ({ revision: entry?.revision ?? 0, writer: entry?.writer ?? null });
@@ -78,10 +78,11 @@ function selectedIndex(g, choice, options, originalIndex) {
   if (field) return options.findIndex(row => sameTarget(row[field], choice[field]));
   if (choice.key) return options.findIndex(row =>
     row.kind === choice.kind && row.label === choice.label && row.itemKey === choice.key);
-  // V9 and V10 listed eligible pour destinations in inventory order with only the vessel name.
+  // Older pour destinations and jar specimens used indistinguishable names in inventory order.
   // Recover the old tap or keyboard cursor only if its ordinal, row and original count agree.
   if (g.page.id === 'item' && g.page.item?.kind === 'vessel' && choice.kind === 'action' &&
-      choice.label?.startsWith('pour into ') && !choice.place && !choice.color && choice.count > 1) {
+      (choice.label?.startsWith('pour into ') || (g.page.item.name === 'jar' && /^put .+ in jar$/.test(choice.label))) &&
+      !choice.place && !choice.color && choice.count > 1) {
     const old = options.flatMap((row, i) => row.kind === choice.kind && row.label === choice.label ? [i] : []);
     return old.length === choice.count && old[choice.ordinal] === originalIndex ? originalIndex : -1;
   }
@@ -106,7 +107,7 @@ function translateCursor(g) {
 // An existing selection follows the same target as rows
 // change between editions. Back remains safe when the target is gone.
 function moveActionCursors(g, from, to) {
-  if (![3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13].some(format => (from < format) !== (to < format))) return;
+  if (![3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14].some(format => (from < format) !== (to < format))) return;
   const active = g.page;
   try {
     for (const page of [...g.stack, active]) {

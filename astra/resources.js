@@ -15,12 +15,14 @@ import {
   here,
   isSoftHolder,
   itemLocation,
+  itemName,
   pickupSlot,
   loose,
   layDown,
   removeItem,
   reportHolderCondition,
   resettle,
+  storeCarried,
   takeItem,
   vesselLocation,
   wornOrTake,
@@ -33,7 +35,7 @@ import { canWork, cicadaSong, countDanceStep, infect } from './resources-conditi
 import { visibleHostile } from './perception.js';
 import { gearUnderWater, setGearImmersion, usableMatches, waterPosition } from './resources-water.js';
 import { fixtureBlocks } from './map.js';
-import { usesOldClimbingRules, usesPreFormat6Rules, usesPreFormat8Rules, usesPreFormat10Rules, usesPreFormat11Rules } from './save-legacy.js';
+import { usesOldClimbingRules, usesPreFormat6Rules, usesPreFormat8Rules, usesPreFormat10Rules, usesPreFormat11Rules, usesPreFormat14Rules } from './save-legacy.js';
 import { bodies, distance, occupies } from './life-space.js';
 import { douseLantern, receiveLordDose, touches } from './life-domain.js';
 
@@ -98,11 +100,18 @@ function identifyLooseFinds(g, room) {
   }
 }
 
-function pileDetails(pile) {
+function vesselContentsLabel(g, item) {
+  if (!item.doses) return '';
+  if (item.specimen) return item.specimen.name;
+  if (item.name === 'jar' && item.contents?.length && !usesPreFormat14Rules(g))
+    return item.contents.map(({ item: child }) => itemName(child)).join(', ');
+  return item.doses.map(d => d.color).join(' + ') || 'empty';
+}
+function pileDetails(g, pile) {
   const marks = pile.map(({ at: { item } }) => [
     item.wear != null ? brokenWord(item) || wearWords[item.wear] : '',
     item.kind === 'light' ? (item.lit ? 'lit' : 'unlit') : '',
-    item.doses ? item.specimen?.name || item.doses.map(d => d.color).join(' + ') || 'empty' : '',
+    vesselContentsLabel(g, item),
     item.name === 'jar' ? (item.vented ? 'lid with holes' : 'screw lid') : '',
     item.color,
   ]);
@@ -127,7 +136,7 @@ function nameLooseChoices(g, choices, target) {
       const pile = group.filter(o => same(o.at, choice.at));
       const parts = sameSquare ? [] : [places[i]];
       if (pile.length > 1) {
-        const details = pileDetails(pile);
+        const details = pileDetails(g, pile);
         const index = pile.indexOf(choice);
         const detail = details[index];
         if (detail) parts.push(detail);
@@ -1145,15 +1154,25 @@ export function inventoryActions(g, it, includeCarry = true) {
         }),
       );
   if (it.name === 'jar' && !(it.wear >= 3) && !it.doses.length && !it.contents?.length && !it.specimen) {
-    for (const m of g.items.filter((v) => v.kind === 'small' && !v.dead))
-      a.push(
-        action('put ' + m.name + ' in jar', () => {
+    const specimens = g.items.filter(v => v.kind === 'small' && !v.dead);
+    for (const m of specimens) {
+      const label = 'put ' + m.name + ' in jar';
+      if (usesPreFormat14Rules(g)) {
+        a.push(action(label, () => {
           removeItem(g, m);
           it.specimen = m;
           it.closedTurns = 0;
           return 1;
-        }),
-      );
+        }));
+      } else {
+        a.push({
+          label,
+          itemKey: actionItemKey(g, m),
+          place: choiceLocation(m, specimens, itemLocation) || undefined,
+          run: () => storeCarried(g, it, m),
+        });
+      }
+    }
   }
   if (it.specimen) a.push(takeFitting(g, it, 'specimen'));
   if (
@@ -1178,13 +1197,17 @@ export function inventoryActions(g, it, includeCarry = true) {
   if (includeCarry) a.push(...carryActions(g, it));
   return a;
 }
+function ageUnderLid(jar, occupant, timer) {
+  timer.closedTurns = (timer.closedTurns ?? 0) + 1;
+  if (!jar.vented && timer.closedTurns >= 100) occupant.dead = true;
+}
 function age(g, item, carried = false, cool = false) {
   if (item.coat && item.coat.until <= g.turn) delete item.coat;
   if (item.specimen) {
     const m = item.specimen;
     m.age = (m.age ?? 0) + 1;
-    item.closedTurns = (item.closedTurns ?? 0) + 1;
-    if (m.age >= m.keeps || (!item.vented && item.closedTurns >= 100)) m.dead = true;
+    if (m.age >= m.keeps) m.dead = true;
+    ageUnderLid(item, m, item);
   }
   if (item.kind === 'light' && item.lit) {
     if (--item.fuel <= 0) {
@@ -1216,7 +1239,12 @@ function age(g, item, carried = false, cool = false) {
     item.weight = 1;
   }
   for (const stored of item.contents ?? []) {
-    if (stored.item) age(g, stored.item, false, cool || (item.name === 'cooler' && !(item.wear >= 3)));
+    if (!stored.item) continue;
+    age(g, stored.item, false, cool || (item.name === 'cooler' && !(item.wear >= 3)));
+    // Jars packed from the old general storage page hold their original objects here.
+    // Their time under the lid starts with the first turn for which it is known.
+    if (item.name === 'jar' && stored.item.kind === 'small' && !usesPreFormat14Rules(g))
+      ageUnderLid(item, stored.item, stored);
   }
   if (
     carried &&
@@ -1397,7 +1425,13 @@ export function describeItem(g, it) {
           )
         : ['empty']),
     );
-  if (it.specimen) lines.push(it.specimen.name + ' · ' + (it.specimen.dead ? 'dead' : 'living'));
+  const specimens = it.specimen ? [it.specimen] : [];
+  if (it.name === 'jar' && !usesPreFormat14Rules(g)) {
+    for (const { item } of it.contents ?? []) {
+      if (item.kind === 'small') specimens.push(item);
+    }
+  }
+  for (const m of specimens) lines.push(m.name + ' · ' + (m.dead ? 'dead' : 'living'));
   if (it.name === 'jar' && it.vented) lines.push('lid with holes');
   if (it.name === 'pot' && it.water) lines.push(it.foul ? 'foul water' : 'water');
   if (it.name === 'gas mask' && (it.filter ?? 200) < 200)

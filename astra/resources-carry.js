@@ -6,7 +6,7 @@ import { fixtureBlocks } from './map.js';
 import { wasPocketSupply } from './resources-catalog.js';
 import { afloatItem, gearUnderWater, setGearImmersion, waterPosition } from './resources-water.js';
 import {
-  usesPreFormat9Rules, usesPreFormat10Rules, usesPreFormat12Rules, usesPreFormat13Rules,
+  usesPreFormat9Rules, usesPreFormat10Rules, usesPreFormat12Rules, usesPreFormat13Rules, usesPreFormat14Rules,
 } from './save-legacy.js';
 
 export const here = (g) => g.dungeon.levels[g.depth].rooms[g.room];
@@ -371,8 +371,15 @@ export function wornOrTake(g, it, worn) {
   gained(g, it, TEXT.log.take);
   return true;
 }
+// Free at-hand transfers keep the original inventory's timing. Fastening a
+// strap or putting something inside a pack or hand bag costs one turn.
+function storageTurns(g, slot) {
+  return Number(!usesPreFormat14Rules(g) && ['pack', 'strap', 'bag'].includes(slot));
+}
 function changeDress(g, it) {
   if (!g.items.includes(it)) return 0;
+  let turns = it.dressTurns ?? 0;
+  let replaced;
   if (it.slot === 'worn') {
     const to = takeOffTo(g, it);
     if (!to) {
@@ -385,19 +392,27 @@ function changeDress(g, it) {
       stowItem(g, it);
       enclose(bag, { item: it });
     } else setSlot(it, to);
+    turns += storageTurns(g, to);
     g.logLine?.(TEXT.log.takeOff(itemName(it)));
   } else {
-    const old = g.items.find((i) => i !== it && i.slot === 'worn' && i.place === it.place);
-    if (old) {
-      closePack(g, old);
-      setSlot(old, it.slot);
+    if (it.slot === 'pack') turns += storageTurns(g, 'pack');
+    replaced = g.items.find((i) => i !== it && i.slot === 'worn' && i.place === it.place);
+    if (replaced) {
+      closePack(g, replaced);
+      setSlot(replaced, it.slot);
     }
     setSlot(it, 'worn');
     openPack(g, it);
     g.logLine?.(TEXT.log.putOn(itemName(it)));
   }
   resettle(g);
-  return { turns: it.dressTurns ?? 0, effort: 'work' };
+  if (replaced) {
+    // A rigid piece may not fit where the folded one came from. Count its
+    // final place after the pockets and any displaced gear have settled.
+    const inBag = !replaced.slot && hand(g)?.contents?.some(e => e.item === replaced);
+    turns += storageTurns(g, inBag ? 'bag' : replaced.slot);
+  }
+  return { turns, effort: 'work' };
 }
 function takeOffTo(g, it) {
   return firstFit(
@@ -417,6 +432,7 @@ function stow(g, it, free) {
 function equip(g, it) {
   if (!g.items.includes(it)) return 0;
   const from = it.slot;
+  let stowed;
   if (it.slot === 'hand') {
     const to = stow(g, it);
     if (!to) return 0;
@@ -425,6 +441,7 @@ function equip(g, it) {
       stowItem(g, it);
       enclose(holder, { item: it });
     } else setSlot(it, to);
+    stowed = to;
     g.logLine?.(TEXT.log.putAway(itemName(it)));
   } else {
     const held = hand(g);
@@ -435,11 +452,13 @@ function equip(g, it) {
         return 0;
       }
       setSlot(held, to);
+      stowed = to;
     }
     setSlot(it, 'hand');
     g.logLine?.(TEXT.log.inHand(itemName(it)));
   }
-  return Number(from === 'pack' && it.slot === 'hand');
+  const drawTurns = Number(from === 'pack' && it.slot === 'hand');
+  return drawTurns + storageTurns(g, stowed);
 }
 export function readyActions(g, it) {
   const options = [];
@@ -540,16 +559,24 @@ export function canStore(g, holder, it) {
     return !['pack', 'strap'].includes(it.slot) && !!firstFit(g, it, ['pack', 'strap']);
   return roomIn(g, holder, it);
 }
+const jarSpecimen = (g, holder, it) => holder.name === 'jar' && it.kind === 'small' && !usesPreFormat14Rules(g);
+function transferTurns(g, holder, it) {
+  return Number(!!holder.bag || holder.kind === 'pack' || jarSpecimen(g, holder, it));
+}
 export function storeCarried(g, holder, it) {
   if (!canStore(g, holder, it)) return 0;
   if (holder.kind === 'pack' && holder.slot === 'worn') setSlot(it, firstFit(g, it, ['pack', 'strap']));
-  else {
+  else if (jarSpecimen(g, holder, it) && !holder.contents?.length) {
+    removeItem(g, it);
+    holder.specimen = it;
+    holder.closedTurns = 0;
+  } else {
     stowItem(g, it);
     if (isFoldedBag(g, holder)) setSlot(holder, 'hand');
     enclose(holder, { item: it, slot: 'pack' });
   }
   g.logLine?.(TEXT.log.putIn(itemName(it), itemName(holder)));
-  return Number(!!holder.bag || holder.kind === 'pack');
+  return transferTurns(g, holder, it);
 }
 export function retrieveCarried(g, holder, it) {
   const index = (holder.contents ?? []).findIndex((entry) => entry.item === it);
@@ -570,5 +597,5 @@ export function retrieveCarried(g, holder, it) {
   holder.contents.splice(index, 1);
   if (holder.name === 'plastic bag' && !holder.contents.length) holder.size = 'tiny';
   takeItem(g, it);
-  return Number(!!holder.bag || holder.kind === 'pack');
+  return transferTurns(g, holder, it);
 }
