@@ -1,5 +1,5 @@
 import { test, expect } from '@playwright/test';
-import { outwardAndHome, returnGestures } from '../fixtures/astra-return.js';
+import { foragingOutwardAndHome, returnGestures } from '../fixtures/astra-return.js';
 import { choose, event, wake } from './controls.js';
 
 function provisions() {
@@ -21,7 +21,11 @@ function provisions() {
     );
     return [opening.gear?.name, opening.gear?.uses ?? null, foot.gear === opening.gear];
   });
-  return { rigs, cachedBelt: chest.items.some(belt), carriedBelt: g.items.some(belt) };
+  return {
+    rigs,
+    cachedBelt: chest.items.find(belt)?.gainKey ?? null,
+    carriedBelt: g.items.find(belt)?.gainKey ?? null,
+  };
 }
 
 const settle = (page) =>
@@ -51,7 +55,7 @@ test('a traveller returns from the twelfth floor to the bedroom with the belt th
   await page.clock.setFixedTime(new Date(805 * 2147483647 + 11));
   await wake(page);
   const provisionsOf = () => page.evaluate(provisions);
-  for (const [depth, room, touches] of outwardAndHome) {
+  for (const [depth, room, touches] of foragingOutwardAndHome) {
     for (const token of returnGestures(touches)) await gesture(page, token);
     const place = await page.evaluate(() => {
       const { game } = window.__likelike;
@@ -67,8 +71,8 @@ test('a traveller returns from the twelfth floor to the bedroom with the belt th
         ['rope', 7, true],
         ['rope', 7, true],
       ],
-      cachedBelt: true,
-      carriedBelt: false,
+      cachedBelt: 'item-2',
+      carriedBelt: null,
     });
     await page.reload();
     await page.waitForFunction(() => window.__likelike?.game.depth === 12);
@@ -81,8 +85,8 @@ test('a traveller returns from the twelfth floor to the bedroom with the belt th
       ['rope', 6, true],
       ['rope', 6, true],
     ],
-    cachedBelt: false,
-    carriedBelt: true,
+    cachedBelt: null,
+    carriedBelt: 'item-2',
   });
   await expect(page.locator('#map [data-cell="30"]')).toHaveAttribute('aria-label', 'you');
 });
