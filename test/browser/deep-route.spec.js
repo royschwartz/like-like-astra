@@ -66,7 +66,7 @@ async function position(page) {
   });
 }
 async function settle(page) {
-  await page.waitForFunction(() => !window.__likelike.game.going);
+  await page.waitForFunction(() => !window.__likelike.game.going && !window.__likelike.renderer.busy());
   // The original event page types its lines before exposing the choices.
   if (await page.evaluate(() => !!window.__likelike.game.page))
     await page.locator('#event [data-choose]').first().waitFor({ state: 'visible' });

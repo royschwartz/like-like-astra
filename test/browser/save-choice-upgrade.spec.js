@@ -10,10 +10,11 @@ const git = promisify(execFile);
 const root = fileURLToPath(new URL('../../', import.meta.url));
 const v8 = 'f44e6ee5be46e1b583eea7c8f1e498fe758727a9';
 const v10 = '942d8c8e7e66fff0e3c0ae431bbb6d4387c46823';
+const v11 = '2626d157290530597fa1bfb2e2e1a1ff6eba0bca';
 const types = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.woff2': 'font/woff2', '.png': 'image/png' };
 
 async function oldFile(file, revision) {
-  const directory = revision === v8 ? process.env.ASTRA_V8_DIR : process.env.ASTRA_V10_DIR;
+  const directory = { [v8]: process.env.ASTRA_V8_DIR, [v10]: process.env.ASTRA_V10_DIR, [v11]: process.env.ASTRA_V11_DIR }[revision];
   if (directory) return readFile(resolve(directory, file));
   const result = await git('git', ['show', revision + ':' + file], { cwd: root, encoding: 'buffer', maxBuffer: 16 * 1024 * 1024 });
   return result.stdout;
@@ -116,45 +117,37 @@ for (const operation of ['drop', 'throw']) {
   });
 }
 
-async function oldCeiling(page, selection = 'set up ladder') {
-  await oldClient(page, v10);
+async function oldCeiling(page, selection = 'set up ladder', revision = v10) {
+  await oldClient(page, revision);
   await page.goto('/?seed=27');
   await page.waitForFunction(() => !!window.__likelike);
-  await page.evaluate(async (selection) => {
+  await page.evaluate(async ({ selection, useHook }) => {
     const { newGame, act, view } = await import('./astra/game.js');
     const { takeItem } = await import('./astra/resources-carry.js');
     const { openSave } = await import('./astra/save.js');
     const g = newGame({ seed: 27, opening: false });
-    const chest = g.dungeon.levels[6].rooms[2].features.find(f => f.kind === 'chest');
-    const ladder = chest.items.splice(chest.items.findIndex(i => i.name === 'rope ladder'), 1)[0];
-    takeItem(g, ladder);
+    function takeFrom(source, name) {
+      const i = source.items.findIndex(it => it.name === name);
+      if (i < 0 || !takeItem(g, source.items[i])) throw Error('Could not take ' + name);
+      source.items.splice(i, 1);
+    }
+    if (useHook) {
+      const closet = g.dungeon.levels[0].rooms[0].features.find(f => f.kind === 'closet');
+      takeFrom(closet, 'pants');
+      takeFrom(closet, 'rope');
+      takeFrom(g.dungeon.levels[4].rooms[6].features.find(f => f.kind === 'chest'), 'hook');
+    } else {
+      takeFrom(g.dungeon.levels[6].rooms[2].features.find(f => f.kind === 'chest'), 'rope ladder');
+    }
     Object.assign(g, { depth: 1, room: 4, x: 3, y: 3 });
     act(g, { type: 'travel', x: 3, y: 4 });
     g.page.cursor = view(g).event.options.findIndex(o => o.label === selection);
-    if (g.page.cursor < 0) throw Error('V10 ceiling did not offer ' + selection);
+    if (g.page.cursor < 0) throw Error('Old ceiling did not offer ' + selection);
     const store = await openSave(indexedDB, sessionStorage);
     await store.start(g);
-  }, selection);
+  }, { selection, useHook: revision === v11 });
   await page.goto('/');
-  await expect(page.getByRole('button', { name: 'set up ladder', exact: true })).toBeVisible();
-}
-
-for (const [oldLabel, newLabel, y] of [['set up ladder', 'back', 3], ['step here', 'step here', 4]]) {
-  test('a V10 ceiling cursor restores ' + oldLabel + ' as ' + newLabel, async ({ page, context }) => {
-    await oldCeiling(page, oldLabel);
-    const resumed = await context.newPage();
-    await resumed.goto('/');
-    await expect(resumed.getByRole('button', { name: 'back', exact: true })).toBeVisible();
-    await expect(resumed.getByRole('button', { name: 'set up ladder', exact: true })).toHaveCount(0);
-    await expect.poll(() => resumed.evaluate(() => {
-      const { game, view } = window.__likelike;
-      return view(game).event.options[game.page.cursor].label;
-    })).toBe(newLabel);
-    await resumed.keyboard.press('Enter');
-    await expect(resumed.locator('#event')).toBeHidden();
-    await expect.poll(() => resumed.evaluate(() => window.__likelike.game.items[0].name)).toBe('rope ladder');
-    expect(await resumed.evaluate(() => window.__likelike.game.y)).toBe(y);
-  });
+  await expect(page.getByRole('button', { name: selection, exact: true })).toBeVisible();
 }
 
 test('a V10 ladder already installed from below survives closing the old tab mid-save', async ({ page, context }) => {
@@ -185,3 +178,108 @@ test('a V10 ladder already installed from below survives closing the old tab mid
   await choose(resumed, 'climb up');
   await expect.poll(() => read(resumed)).toEqual([0, 0, before[2] + 2, before[3] - 1, 0, 'rope ladder', 15, true]);
 });
+
+function hookShaftState(page) {
+  return page.evaluate(() => {
+    const g = window.__likelike.game;
+    const upper = g.dungeon.levels[0].rooms[0].features.find(f => f.kind === 'hole').gear;
+    const lower = g.dungeon.levels[1].rooms[4].features.find(f => f.kind === 'ceiling').gear;
+    const gear = it => it ? {
+      name: it.name, key: it.gainKey, slot: it.slot ?? null, wear: it.wear,
+      uses: it.uses ?? null, hook: it.hook?.gainKey ?? null,
+    } : null;
+    return {
+      at: [g.depth, g.room, g.x, g.y], turn: g.turn, energy: g.energy,
+      carried: g.items.map(gear), upper: gear(upper), lower: gear(lower),
+      sameRope: !!upper && upper === lower,
+    };
+  });
+}
+
+test('closing V11 after a hook throw and ascent preserves the hanging rope and pocketed hook', async ({ page, context }) => {
+  await oldCeiling(page, 'hook the rope', v11);
+  const start = await hookShaftState(page);
+  expect(start.at).toEqual([1, 4, 3, 3]);
+  const rope = start.carried.find(it => it.name === 'rope');
+  const hook = start.carried.find(it => it.name === 'hook');
+  expect(rope).toMatchObject({ slot: 'hand', uses: 8, wear: 0 });
+  expect(hook).toMatchObject({ slot: 'pocket' });
+  const holder = await context.newPage();
+  await holdDatabase(holder);
+  await choose(page, 'hook the rope');
+  const thrown = await hookShaftState(page);
+  const hanging = { ...rope, slot: null };
+  expect(thrown).toEqual({
+    ...start, turn: start.turn + 2, energy: start.energy - 1,
+    carried: start.carried.filter(it => it.key !== rope.key),
+    upper: hanging, lower: hanging, sameRope: true,
+  });
+  await choose(page, 'climb up');
+  const accepted = await hookShaftState(page);
+  const used = { ...hanging, uses: 7 };
+  expect(accepted).toEqual({
+    ...thrown, at: [0, 0, 2, 4], turn: thrown.turn + 4, energy: thrown.energy - 2,
+    upper: used, lower: used,
+  });
+  const journal = await pendingJournal(page);
+  expect(journal.choiceFormat).toBe(3);
+  expect(journal.actions.map(a => [a.type, a.choice?.label])).toEqual([
+    ['choose', 'hook the rope'], ['choose', 'climb up'],
+  ]);
+  await page.close();
+  expect(await holder.evaluate(() => window.lastCommittedTurn)).toBe(start.turn);
+  await holder.evaluate(() => window.releaseGameStore());
+  const resumed = await context.newPage();
+  await resumed.goto('/');
+  await resumed.waitForFunction(() => !!window.__likelike);
+  expect(await hookShaftState(resumed)).toEqual(accepted);
+
+  // V11 saved no attachment marking how this rope was hung. Even after a new
+  // round trip it stays in the shaft until the traveller takes it from above.
+  await openTile(resumed, 'hole', 'hole');
+  await choose(resumed, 'climb down');
+  await resumed.locator('#btn-act').tap();
+  await choose(resumed, 'climb up');
+  const returned = await hookShaftState(resumed);
+  const climbed = { ...used, uses: 5 };
+  expect(returned).toMatchObject({
+    at: accepted.at, carried: accepted.carried, upper: climbed, lower: climbed, sameRope: true,
+  });
+  await openTile(resumed, 'hole', 'hole');
+  await choose(resumed, 'rope');
+  const pulled = await hookShaftState(resumed);
+  expect(pulled.upper).toBeNull();
+  expect(pulled.lower).toBeNull();
+  expect(pulled.carried).toEqual([...accepted.carried, { ...climbed, slot: 'hand' }]);
+  await choose(resumed, 'back');
+  await openTile(resumed, 'you', 'inventory');
+  await choose(resumed, 'rope');
+  await expect(resumed.locator('#event')).toContainText('fair condition');
+});
+
+const ceilingChanges = [
+  { version: 'V10', revision: v10, removed: 'set up ladder', carried: [['rope ladder', 'hand']] },
+  { version: 'V11', revision: v11, removed: 'hook the rope', carried: [['pants', 'worn'], ['rope', 'hand'], ['hook', 'pocket']] },
+];
+for (const { version, revision, removed, carried } of ceilingChanges) {
+  for (const [oldLabel, current, y] of [[removed, 'back', 3], ['step here', 'step here', 4]]) {
+    test('a ' + version + ' ceiling cursor restores ' + oldLabel + ' as ' + current, async ({ page, context }) => {
+      await oldCeiling(page, oldLabel, revision);
+      const resumed = await context.newPage();
+      await resumed.goto('/');
+      await expect(resumed.getByRole('button', { name: 'back', exact: true })).toBeVisible();
+      await expect(resumed.getByRole('button', { name: removed, exact: true })).toHaveCount(0);
+      await expect.poll(() => resumed.evaluate(() => {
+        const { game, view } = window.__likelike;
+        return view(game).event.options[game.page.cursor].label;
+      })).toBe(current);
+      await resumed.keyboard.press('Enter');
+      await expect(resumed.locator('#event')).toBeHidden();
+      const after = await hookShaftState(resumed);
+      expect(after.at).toEqual([1, 4, 3, y]);
+      expect(after.carried.map(it => [it.name, it.slot])).toEqual(carried);
+      expect(after.upper).toBeNull();
+      expect(after.lower).toBeNull();
+    });
+  }
+}

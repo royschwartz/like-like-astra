@@ -9,7 +9,7 @@ import { affect } from './resources-body.js';
 import { climbingWear, isRopeLadder, takeItem, wound, status } from './resources.js';
 import { openBlastHole, environmentAt, hasGoldenKey } from './world.js';
 import { soundAt } from './world-environment.js';
-import { usesLegacyRules, usesOldClimbingRules } from './save-legacy.js';
+import { usesLegacyRules, usesOldClimbingRules, usesOldHookRules } from './save-legacy.js';
 
 export const roomOf = (g) => g.dungeon.levels[g.depth].rooms[g.room];
 export const at = (p, q) => p && q && p.x === q.x && p.y === q.y;
@@ -123,6 +123,22 @@ function takeFixedGear(g, gear, detach) {
     },
   };
 }
+
+function putDown(g, gear) {
+  loose(g, gear);
+  g.logLine(TEXT.log.drops(gear.name));
+}
+
+function recoverHookedRope(g, rope, hook) {
+  // Give the climbing gear first claim on the player's real carrying space.
+  // Any loose things already on the rim are picked up in their normal order.
+  const overflow = [];
+  if (rope.uses > 0 && !takeItem(g, rope, () => TEXT.log.pullUp)) overflow.push(rope);
+  if (!takeItem(g, hook)) overflow.push(hook);
+  collectGround(g);
+  for (const gear of overflow) putDown(g, gear);
+}
+
 function useClimb(g, gear, fixture, other) {
   if (gear.protectedClimbs > 0 && gear.protectedUntil >= g.turn) {
     gear.protectedClimbs--;
@@ -384,8 +400,10 @@ export function travelActions(g, target) {
     const ladder = g.items.find(
       (i) => i.kind === 'ladder' && i.wear !== 3 && (oldRules || (climbingWear(i) < 3 && (below || !isRopeLadder(i)))),
     );
-    const hook = g.items.some((i) => i.name === 'hook');
+    const hook = g.items.find((i) => i.name === 'hook');
     const rig = f.gear;
+    const oldHookRules = usesOldHookRules(g);
+    const attachedHook = !oldHookRules && rig?.hook;
     const candidate = rig || (below && carried);
     const climb = candidate && (oldRules || climbingWear(candidate) < 3) ? candidate : null;
     const bedroomShaft = g.depth === 0 || f.to.depth === 0;
@@ -424,6 +442,7 @@ export function travelActions(g, target) {
               return;
             }
             const parted = wears && !useClimb(g, climb, f, other);
+            const pullUp = attachedHook && !below && !parted;
             const slide = f.way === 'slope' && g.items.some(outsideGear) && chance(g.rng, 0.05);
             if (f.way === 'wheel' || f.way === 'slope') soundAt(g.dungeon.levels[g.depth], g.room, slide);
             if (slide) {
@@ -438,12 +457,24 @@ export function travelActions(g, target) {
                 return;
               }
               if (stairs) collectGround(g, f);
-              enter(g, clear);
+              enter(g, clear, !pullUp);
             } else if (parted && !oldRules) {
               const foot = freeLanding(g, { depth: g.depth, room: g.room, x: f.x, y: f.y });
               if (foot) Object.assign(g, { x: foot.x, y: foot.y });
             }
-            if (wears && !oldRules && climb.uses === 0) loose(g, climb);
+            if (pullUp) {
+              delete f.gear;
+              delete other.gear;
+              delete climb.hook;
+              recoverHookedRope(g, climb, attachedHook);
+            }
+            if (wears && !oldRules && climb.uses === 0) {
+              loose(g, climb);
+              if (attachedHook && !pullUp) {
+                delete climb.hook;
+                loose(g, attachedHook);
+              }
+            }
             if (parted || slide) land(g);
           },
         };
@@ -495,8 +526,9 @@ export function travelActions(g, target) {
       continue;
     }
     if (!rig) {
+      const canThrowUp = hook && (oldHookRules || at(g, f));
       for (const [gear, label] of [
-        [below || hook ? carried : null, below ? 'secure the rope and let it down' : 'hook the rope'],
+        [below || canThrowUp ? carried : null, below ? 'secure the rope and let it down' : 'hook the rope'],
         [ladder, 'set up ladder'],
       ]) {
         if (!gear) continue;
@@ -508,9 +540,18 @@ export function travelActions(g, target) {
               effort: 'work',
               effortTurns: gear.kind === 'ladder' ? 2 : 1,
               complete() {
-                if (!below && gear === carried && !chance(g.rng, 0.5)) {
-                  g.logLine('miss');
-                  return;
+                if (!below && gear === carried) {
+                  if (!oldHookRules && (!g.items.includes(gear) || !g.items.includes(hook) || f.gear || other.gear))
+                    return;
+                  if (!chance(g.rng, 0.5)) {
+                    g.logLine(oldHookRules ? 'miss' : '[it falls back]');
+                    return;
+                  }
+                  if (!oldHookRules) {
+                    removeItem(g, hook);
+                    gear.hook = hook;
+                    g.logLine('[it catches]', 'good');
+                  }
                 }
                 g.items.splice(g.items.indexOf(gear), 1);
                 delete gear.slot;
@@ -531,6 +572,10 @@ export function travelActions(g, target) {
           takeFixedGear(g, rig, () => {
             delete f.gear;
             delete other.gear;
+            if (attachedHook) {
+              delete rig.hook;
+              if (!takeItem(g, attachedHook)) putDown(g, attachedHook);
+            }
           }),
         { keepPage: true, ...(onPage && { kind: 'item' }) },
       );

@@ -32,6 +32,142 @@ function shaft(name, depth, uses) {
 const lines = g => view(g).event.lines.map(line => line.text);
 const offered = (g, target) => travelActions(g, target).map(option => option.label);
 
+function throwKit(uses = 8) {
+  const { g, hole, ceiling, gear: rope } = shaft('rope', 2, uses);
+  delete hole.gear;
+  delete ceiling.gear;
+  const hook = newItem('hook', { slot: 'pocket', gainKey: 'the-hook' });
+  const pants = newItem('pants', { slot: 'worn', pockets: 1 });
+  Object.assign(rope, { slot: 'hand', gainKey: 'the-rope' });
+  g.items.push(pants, rope, hook);
+  return { g, hole, ceiling, rope, hook };
+}
+
+function catchHook(g) {
+  play(g, '33 *');
+  g.rng = makeRng(7);
+  play(g, '[hook the rope]');
+  assert.equal(g.log.at(-1).text, '[it catches]');
+}
+
+test('a throw from under the ceiling costs two turns; a miss keeps both items and a catch hangs them together', () => {
+  const { g, hole, ceiling, rope, hook } = throwKit();
+  assert.ok(!offered(g, ceiling).includes('hook the rope'));
+  play(g, '33 *');
+  const turn = g.turn;
+  g.rng = makeRng(1);
+  play(g, '[hook the rope]');
+  assert.equal(g.log.at(-1).text, '[it falls back]');
+  assert.equal(g.page.notice, '[it falls back]');
+  assert.equal(g.turn, turn + 2);
+  assert.equal(rope.uses, 8);
+  assert.equal(rope.slot, 'hand');
+  assert.equal(hook.slot, 'pocket');
+  assert.ok(!hole.gear && !ceiling.gear);
+  g.rng = makeRng(7);
+  play(g, '[hook the rope]');
+  assert.equal(g.turn, turn + 4);
+  assert.equal(g.log.at(-1).text, '[it catches]');
+  assert.equal(g.page.notice, '[it catches]');
+  assert.equal(hole.gear, rope);
+  assert.equal(ceiling.gear, rope);
+  assert.equal(rope.hook, hook);
+  assert.ok(!rope.slot && !hook.slot && !g.items.includes(hook) && !g.items.includes(rope));
+  assert.ok(!offered(g, ceiling).includes('hook the rope'));
+  play(g, '[climb up]');
+  assert.equal(g.depth, 1);
+  assert.equal(rope.uses, 7);
+  assert.ok(!hole.gear && !ceiling.gear && !rope.hook);
+  assert.ok(g.items.includes(rope) && g.items.includes(hook));
+  assert.deepEqual([rope.slot, hook.slot], ['hand', 'pocket']);
+});
+
+test('an interrupted, spent or blocked ascent preserves the hook and rope until they can be recovered', () => {
+  const { g, hole, ceiling, rope, hook } = throwKit();
+  catchHook(g);
+  g.energy = 0;
+  const before = g.turn;
+  play(g, '[climb up]');
+  assert.equal(g.turn, before);
+  g.energy = 10;
+  const lower = roomOf(g), at = g.y * 7 + g.x, ground = lower.tiles[at];
+  lower.tiles[at] = 'fire';
+  play(g, '[climb up]');
+  assert.equal(g.turn, before + 1);
+  lower.tiles[at] = ground;
+  const upper = g.dungeon.levels[1].rooms[5], tiles = [...upper.tiles];
+  upper.tiles.fill('wall');
+  if (!g.page) play(g, '*');
+  play(g, '[climb up]');
+  assert.equal(g.depth, 2);
+  assert.equal(rope.uses, 8);
+  assert.equal(hole.gear, rope);
+  assert.equal(ceiling.gear.hook, hook);
+  upper.tiles = tiles;
+  if (!g.page) play(g, '*');
+  play(g, '[climb up]');
+  assert.equal(g.depth, 1);
+  assert.ok(g.items.includes(hook) && g.items.includes(rope));
+});
+
+test('on a full landing rigging stays recoverable; a parted rope and its steel hook fall together', () => {
+  for (const parts of [false, true]) {
+    const { g, hole, ceiling, rope, hook } = throwKit(parts ? 2 : 8);
+    catchHook(g);
+    g.items.push(newItem('wooden spear', { slot: 'hand' }), newItem('battery', { slot: 'pocket' }));
+    g.rng = makeRng(7);
+    play(g, '[climb up]');
+    assert.equal(g.depth, parts ? 2 : 1);
+    assert.equal(rope.uses, parts ? 0 : 7);
+    assert.ok(!hole.gear && !ceiling.gear && !rope.hook);
+    assert.ok(!g.items.includes(rope) && !g.items.includes(hook));
+    for (const it of [rope, hook]) {
+      const loose = roomOf(g).features.filter(f => f.item === it);
+      assert.equal(loose.length, 1);
+      assert.ok(Math.max(Math.abs(loose[0].x - g.x), Math.abs(loose[0].y - g.y)) <= 1);
+      assert.ok(!roomOf(g).features.some(f => f.kind === 'hole' && f.x === loose[0].x && f.y === loose[0].y));
+    }
+  }
+});
+
+test('pulling up a hooked rope from the rim claims both pieces without displacing held gear', () => {
+  const { g, hole, ceiling, rope, hook } = throwKit();
+  catchHook(g);
+  enter(g, { depth: 1, room: 5, x: 2, y: 3 });
+  const spear = newItem('wooden spear', { slot: 'hand' });
+  const battery = newItem('battery', { slot: 'pocket' });
+  g.items.push(spear, battery);
+  play(g, '33 [rope]');
+  assert.equal(hole.gear, rope);
+  assert.equal(rope.hook, hook);
+  assert.equal(g.log.at(-1).text, '[your hands are full]');
+  play(g, 'back inventory [wooden spear] [drop] 33 [rope]');
+  assert.ok(!hole.gear && !ceiling.gear && !rope.hook);
+  assert.ok(g.items.includes(rope) && g.items.includes(battery));
+  assert.ok(!g.items.includes(hook));
+  assert.equal(roomOf(g).features.filter(f => f.item === hook).length, 1);
+  assert.equal(rope.uses, 8);
+});
+
+test('the last successful hooked ascent leaves a broken rope and returns the hook; a parted descent drops both below', () => {
+  for (const down of [false, true]) {
+    const { g, hole, ceiling, rope, hook } = throwKit(1);
+    catchHook(g);
+    if (down) {
+      enter(g, { depth: 1, room: 5, x: 2, y: 3 });
+      play(g, '33');
+    }
+    g.rng = makeRng(down ? 7 : 1);
+    play(g, down ? '[climb down]' : '[climb up]');
+    assert.equal(g.depth, down ? 2 : 1);
+    assert.ok(!hole.gear && !ceiling.gear && !rope.hook);
+    assert.equal(rope.wear, 3);
+    assert.equal(roomOf(g).features.filter(f => f.item === rope).length, 1);
+    assert.equal(roomOf(g).features.filter(f => f.item === hook).length, down ? 1 : 0);
+    assert.equal(g.items.includes(hook), !down);
+  }
+});
+
 test('the level-six chest supplies one rolled ladder for sixteen climbs and a recoverable last rung', () => {
   const g = newGame({ seed: 11, opening: false });
   for (const [, , sequence] of outwardAndHome.slice(0, 6)) play(g, sequence);

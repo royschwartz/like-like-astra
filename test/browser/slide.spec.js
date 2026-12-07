@@ -8,6 +8,7 @@ const position = (page) =>
   });
 
 test('fast touches during the room slide leave the next map alone', async ({ page }) => {
+  await page.clock.install();
   await wake(page);
   await openTile(page, 'hole', 'hole');
   await choose(page, 'jump down');
@@ -32,6 +33,10 @@ test('fast touches during the room slide leave the next map alone', async ({ pag
     points.push({ x: box.x + box.width / 2, y: box.y + box.height / 2 });
   }
   const [edge, middle, right] = points;
+  // Hold this transition open so slow automation still presses the moving
+  // room. Both CSS animationend and the game's fallback timer end a slide.
+  const paused = await page.addStyleTag({ content: '.map.ghost, #map.in-e { animation-play-state: paused; }' });
+  await page.clock.pauseAt(await page.evaluate(() => Date.now() + 1000));
   await page.touchscreen.tap(edge.x, edge.y);
   await expect(page.locator('.map.ghost')).toHaveCount(1);
   const arrival = await position(page);
@@ -41,6 +46,8 @@ test('fast touches during the room slide leave the next map alone', async ({ pag
   await page.touchscreen.tap(middle.x, middle.y);
   await page.touchscreen.tap(right.x, right.y);
   expect(await position(page)).toEqual(arrival);
+  await paused.evaluate(style => style.remove());
+  await page.clock.resume();
   await expect(page.locator('.map.ghost')).toHaveCount(0);
   await openTile(page, 'hole', 'hole');
   await expect(event(page).getByRole('button', { name: 'jump down' })).toBeVisible();

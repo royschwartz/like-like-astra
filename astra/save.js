@@ -11,7 +11,7 @@ import { legacyGuideChoices, legacyMapAbility } from './save-guide.js';
 import { withLegacyRules } from './save-legacy.js';
 
 const VERSION = 1;
-const CHOICE_FORMAT = 3;
+const CHOICE_FORMAT = 4;
 const JOURNAL = 'likelike.astra.uncommitted';
 const PENDING = JOURNAL + '.';
 const headOf = (entry) => ({ revision: entry?.revision ?? 0, writer: entry?.writer ?? null });
@@ -81,10 +81,10 @@ function translateCursor(g) {
   if (rows) g.page.cursor = rows[Math.min(g.page.cursor ?? 0, rows.length - 1)] ?? -1;
 }
 
-// A ladder hung from below or a taped rope rail used to have a menu row.
-// Keep the same selected action when it still exists, and choose Back if it vanished.
+// Climbing choices have moved as equipment rules changed. Preserve an existing
+// selection by its action, or select Back when the choice is gone.
 function moveClimbingCursors(g, from, to) {
-  if ((from < 3) === (to < 3)) return;
+  if ((from < 3) === (to < 3) && (from < 4) === (to < 4)) return;
   const active = g.page;
   try {
     for (const page of [...g.stack, active]) {
@@ -105,7 +105,7 @@ function moveClimbingCursors(g, from, to) {
 // A false result ends this pending sequence at the last known action. Its next tap may have
 // been a target for a throw, a purchase confirmation, or a choice inside the missing page.
 export function replayInput(g, action, format) {
-  if (format === undefined || format === 1 || format === 2)
+  if (format === undefined || (Number.isInteger(format) && format >= 1 && format < CHOICE_FORMAT))
     return withLegacyRules(g, format, () => replayAction(g, action, format));
   if (format !== CHOICE_FORMAT) return false;
   return replayAction(g, action, format);
