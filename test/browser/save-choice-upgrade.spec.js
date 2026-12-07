@@ -25,6 +25,7 @@ const v18 = '2d4acf7cd99e6021109ffae39ce1d11f898c2132';
 const v19 = '40cf106203946d6d4c49cee8b7256c83dd22bd11';
 const v20 = 'f36c7153e1c24c9e4daf2e2b1da39db6d3e8c6c1';
 const v21 = 'b3bec19a5a4b55e7d0268787294c3ce41e364cb5';
+const v44 = '739f2f4790e28cf2b580b453c37922dfc3a77d7a';
 const types = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.woff2': 'font/woff2', '.png': 'image/png' };
 
 async function oldFile(file, revision) {
@@ -43,6 +44,7 @@ async function oldFile(file, revision) {
     [v19]: process.env.ASTRA_V19_DIR,
     [v20]: process.env.ASTRA_V20_DIR,
     [v21]: process.env.ASTRA_V21_DIR,
+    [v44]: process.env.ASTRA_V44_DIR,
   }[revision];
   if (directory) return readFile(resolve(directory, file));
   const result = await git('git', ['show', revision + ':' + file], { cwd: root, encoding: 'buffer', maxBuffer: 16 * 1024 * 1024 });
@@ -1238,23 +1240,27 @@ async function strappedRope(page) {
   });
 }
 
+async function reachFirstBackpack(page, revision) {
+  await oldClient(page, revision);
+  const journey = await openJourneySetup(page);
+  await page.evaluate(async journey => {
+    const { newGame, act, view } = await import('./astra/game.js');
+    const { openSave } = await import('./astra/save.js');
+    const { journeyTokens, journeyAction } = await import(journey);
+    const g = newGame({ seed: 27 });
+    for (const token of journeyTokens(27)) {
+      act(g, journeyAction(token, token.startsWith('[') && view(g).event));
+      if (g.items.some(it => it.name === 'backpack')) break;
+    }
+    while (g.page) act(g, { type: 'back' });
+    await (await openSave(indexedDB, sessionStorage)).start(g);
+  }, journey);
+  await page.goto('/');
+}
+
 for (const pendingDrop of [false, true]) {
   test('a V42 strapped rope retains its ' + (pendingDrop ? 'accepted drop' : 'Back cursor and can be taken out'), async ({ page, context }) => {
-    await oldClient(page, v21);
-    const journey = await openJourneySetup(page);
-    await page.evaluate(async journey => {
-      const { newGame, act, view } = await import('./astra/game.js');
-      const { openSave } = await import('./astra/save.js');
-      const { journeyTokens, journeyAction } = await import(journey);
-      const g = newGame({ seed: 27 });
-      for (const token of journeyTokens(27)) {
-        act(g, journeyAction(token, token.startsWith('[') && view(g).event));
-        if (g.items.some(it => it.name === 'backpack')) break;
-      }
-      while (g.page) act(g, { type: 'back' });
-      await (await openSave(indexedDB, sessionStorage)).start(g);
-    }, journey);
-    await page.goto('/');
+    await reachFirstBackpack(page, v21);
     await openTile(page, 'you', 'inventory');
     await choose(page, 'backpack');
     await choose(page, 'put a thing in');
@@ -1306,3 +1312,97 @@ for (const pendingDrop of [false, true]) {
     await expect(event(current).getByRole('button', { name: 'take out' })).toHaveCount(0);
   });
 }
+
+test('a V44 torch keeps the turn of its accepted stow and charges a turn for its next one', async ({ page, context }) => {
+  await reachFirstBackpack(page, v44);
+  await openTile(page, 'you', 'inventory');
+  for (const label of ['backpack', 'put a thing in', 'rope', 'back', 'back']) await choose(page, label);
+  await openTile(page, 'chest', 'chest');
+  for (const label of ['put items back', 'belt + holster', 'back', 'torch', 'back']) await choose(page, label);
+  await openTile(page, 'you', 'inventory');
+  await choose(page, 'torch');
+  const state = tab => tab.evaluate(() => {
+    const g = window.__likelike.game;
+    const torch = g.items.find(it => it.name === 'torch');
+    const pack = g.items.find(it => it.name === 'backpack');
+    const rope = g.items.find(it => it.name === 'rope');
+    return { turn: g.turn, torch: [torch.gainKey, torch.slot, torch.fuel],
+      rope: [rope.gainKey, rope.slot, rope.uses], pack: [pack.gainKey, pack.slot], open: g.page?.item === torch };
+  });
+  const before = await state(page);
+  expect(before).toMatchObject({ turn: 89, torch: ['item-25', 'hand', expect.any(Number)],
+    pack: ['item-22', 'worn'], rope: ['item-4', 'strap', 5], open: true });
+  await page.waitForFunction(() => !sessionStorage.getItem('likelike.astra.uncommitted'));
+  const holder = await context.newPage();
+  await holdDatabase(holder);
+  await choose(page, 'unequip');
+  const packed = { ...before, torch: [before.torch[0], 'pack', before.torch[2]] };
+  expect(await state(page)).toEqual(packed);
+  const journal = await pendingJournal(page);
+  expect(journal.choiceFormat).toBe(13);
+  expect(journal.actions.at(-1).choice.label).toBe('unequip');
+  await page.close();
+  await holder.evaluate(() => window.releaseGameStore());
+
+  const current = await context.newPage();
+  await current.goto('/');
+  await current.waitForFunction(() => !!window.__likelike);
+  expect(await state(current)).toEqual(packed);
+  await choose(current, 'equip');
+  expect(await state(current)).toEqual({ ...before, turn: 90 });
+  await choose(current, 'unequip');
+  expect(await state(current)).toEqual({ ...packed, turn: 91 });
+});
+
+test('a V44 jar keeps its accepted moths and the original row still takes those moths out', async ({ page, context }) => {
+  await oldClient(page, v44);
+  await page.clock.setFixedTime(new Date(812 * 2147483647 + 1357636743));
+  await wake(page);
+  await openTile(page, 'closet', 'closet');
+  for (const label of ['pants', 'rope', 'search closet']) await choose(page, label);
+  await openTile(page, 'closet', 'closet');
+  await choose(page, 'gather poor moths');
+  await openTile(page, 'hole', 'hole');
+  await choose(page, 'climb down');
+  await level(page, 1, 'soft grass');
+  await page.locator('#map').getByLabel('east passage', { exact: true }).tap();
+  await level(page, 1, 'lantern room');
+  await openTile(page, 'chest', 'chest');
+  await choose(page, 'jar');
+  await choose(page, 'back');
+  await openTile(page, 'you', 'inventory');
+  await choose(page, 'jar');
+  await choose(page, 'put a thing in');
+  const state = tab => tab.evaluate(() => {
+    const g = window.__likelike.game;
+    const jar = g.items.find(it => it.name === 'jar');
+    const moths = jar.specimen ?? jar.contents?.[0]?.item ?? g.items.find(it => it.name === 'poor moths');
+    return { turn: g.turn, jar: jar.gainKey, moth: moths.gainKey, age: moths.age, dead: !!moths.dead,
+      location: g.items.includes(moths) ? moths.slot : 'jar', open: g.page?.item === jar };
+  });
+  const before = await state(page);
+  expect(before).toMatchObject({ turn: 12, age: 10, dead: false, location: 'pocket', open: false });
+  await page.waitForFunction(() => !sessionStorage.getItem('likelike.astra.uncommitted'));
+  const holder = await context.newPage();
+  await holdDatabase(holder);
+  await choose(page, 'poor moths');
+  const accepted = await state(page);
+  expect(accepted).toEqual({ ...before, location: 'jar', open: true });
+  expect((await pendingJournal(page)).actions.at(-1).choice).toMatchObject({
+    label: 'poor moths', key: before.moth,
+  });
+  await page.close();
+  await holder.evaluate(() => window.releaseGameStore());
+
+  const current = await context.newPage();
+  await current.goto('/');
+  await current.waitForFunction(() => !!window.__likelike);
+  expect(await state(current)).toEqual(accepted);
+  await expect(event(current)).toContainText('poor moths · living');
+  await choose(current, 'poor moths');
+  expect(await state(current)).toEqual({ ...before, turn: 13, age: 11, open: true });
+  await choose(current, 'put a thing in');
+  await choose(current, 'poor moths');
+  expect(await state(current)).toEqual({ ...accepted, turn: 14, age: 12 });
+  await expect(event(current).getByRole('button', { name: 'take poor moths' })).toBeVisible();
+});
