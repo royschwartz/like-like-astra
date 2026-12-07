@@ -22,6 +22,7 @@ import {
   POINTS,
   swallow,
   updateHealth,
+  wetFootprint,
 } from './life-space.js';
 import { affect, eat as eatMeal, outgoingDamage, status } from './resources-body.js';
 import { takeItem, removeItem, weaponInHand, loose } from './resources-carry.js';
@@ -115,7 +116,7 @@ function refreshLights(g, level) {
     }
     for (const lord of g.lords) {
       if (!living(lord) || lord.inTransit || lord.depth !== level.depth || lord.room !== room.id) continue;
-      if (lord.id === 7 && (lord.heldUntil > g.turn || lord.held > 0)) continue;
+      if (lord.id === 7 && (lord.heldUntil > g.turn || lord.held > 0 || wetFootprint(room, lord))) continue;
       const radius = lord.id === 7 && lord.state !== 'asleep' ? 7 : 1.5;
       room.lights.push({ kind: 'creature', x: lord.x, y: lord.y, radius });
     }

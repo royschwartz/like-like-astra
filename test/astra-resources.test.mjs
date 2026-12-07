@@ -149,8 +149,11 @@ test('a pamphlet takes a night and an act consumes love; reading is blocked in t
   const g = fresh(),
     b = book('vital magic', 1);
   takeItem(g, b);
-  go(g, 8, 4, 1, 1);
+  go(g, 8, 4, 2, 1);
   assert.ok(!inventoryActions(g, b).some((a) => a.label.startsWith('read')));
+  // The neighbouring square receives real light from the passage.
+  go(g, 8, 4, 1, 1);
+  assert.ok(inventoryActions(g, b).some((a) => a.label.startsWith('read')));
   go(g, 0, 0, 2, 2);
   const job = takeAction(inventoryActions(g, b), 'read act 1 · 100');
   assert.equal(g.magic.known.length, 0);
@@ -628,4 +631,43 @@ test('inspecting food or a dressing explains why the player cannot use it', () =
   g.bleeding = 1;
   assert.ok(describeItem(g, food).some((l) => l.includes('cannot eat')));
   assert.ok(describeItem(g, bandage).some((l) => l.includes('quiet moment')));
+});
+
+test('an empty or weak healing machine explains the missing three charges at its fixture page', () => {
+  const g = fresh(),
+    room = g.dungeon.levels[9].rooms[5],
+    machine = room.features.find((f) => f.kind === 'healingMachine');
+  go(g, 9, 5, machine.x, machine.y + 1);
+  g.hp = 3;
+  act(g, { type: 'travel', x: machine.x, y: machine.y });
+  const page = () => view(g).event.lines.map((line) => line.text);
+  assert.ok(page().includes('empty battery socket'));
+  assert.ok(page().includes('a treatment takes 3 charges'));
+  machine.battery = newItem('battery', { charges: 1 });
+  assert.ok(!page().includes('empty battery socket'));
+  assert.ok(page().includes('a treatment takes 3 charges'));
+  machine.battery.charges = 3;
+  assert.ok(view(g).event.options.some((o) => o.label.startsWith('treat')));
+});
+
+test('water poured from the pot douses the Lantern and a strong splash withers the Tree', async () => {
+  const { splashVessel } = await import('../astra/resources.js');
+  const g = fresh(),
+    lantern = g.lords.find((l) => l.id === 7),
+    tree = g.lords.find((l) => l.id === 9),
+    pot = newItem('pot', { water: true }),
+    flask = newItem('flask', { doses: [{ color: 'light yellow', weight: 8 }] });
+  go(g, lantern.depth, lantern.room, lantern.x - 1, lantern.y);
+  takeItem(g, pot);
+  takeAction(inventoryActions(g, pot), 'pour water on ' + lantern.name);
+  assert.equal(lantern.heldUntil, g.turn + 50);
+  assert.equal(lantern.heldBy, 'doused');
+  assert.ok(!pot.water);
+  assert.ok(g.items.includes(pot));
+  go(g, tree.depth, tree.room, tree.x - 1, tree.y);
+  g.items = [];
+  takeItem(g, flask);
+  assert.ok(splashVessel(g, flask, tree));
+  assert.equal(tree.heldBy, 'withered');
+  assert.equal(tree.taint, 16);
 });

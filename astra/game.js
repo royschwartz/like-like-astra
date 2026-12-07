@@ -18,6 +18,7 @@ import { affect } from './resources-body.js';
 import { chamber, furnitureActions } from './chamber.js';
 import { crownSlots } from './crowns.js';
 import { planPage } from './plan.js';
+import { readingJob, readingRefusal } from './resources-magic.js';
 import {
   makeDungeon,
   passageDestination,
@@ -30,6 +31,7 @@ import {
   initBody,
   populateResources,
   resourceActions,
+  machineStatus,
   weaponInHand,
   tickBody,
   reportBreath,
@@ -158,6 +160,7 @@ function restart(g) {
 function onDeath(g) {
   close(g);
   g.going = null;
+  g.reading = null;
   g.logLine(TEXT.log.youDie, 'bad');
   g.breathless = false;
   if (g.love === 0) {
@@ -258,7 +261,7 @@ function spend(g, result, events) {
       if (!events.slice(firstEvent).some(e => e.type === 'attack' && e.by === 'animal' && e.hit))
         events.push({ type: 'attack', by: 'animal', hit: true, x: g.x, y: g.y });
       g.going = null;
-      if (turns > 1) {
+      if (turns > 1 || result?.ongoing) {
         if (result.stopped) g.logLine(result.stopped);
         completed = false;
         break;
@@ -283,6 +286,7 @@ function spend(g, result, events) {
     g.stack = [];
     events.push({ type: g.depth > start.depth ? 'descend' : 'ascend' });
   }
+  return completed;
 }
 function exposed(g, target) {
   const room = roomOf(g);
@@ -464,6 +468,7 @@ function pageContent(g) {
         lines = contents.lines;
         options = [...contents.options, ...options.filter((a) => a.label !== 'push' && a.label !== 'pull')];
       }
+      if (f) lines.push(...machineStatus(g, f));
       if (f?.kind === 'throneDoor' || f?.kind === 'computer') {
         lines = crownSlots(g);
         if (f.kind === 'computer' && g.crowns.every(Boolean))
@@ -479,7 +484,7 @@ function pageContent(g) {
       if (f?.locked) lines.push(f.locked === true ? 'locked' : 'locked · ' + f.locked);
       if (f?.gear && f.kind !== 'hole') lines.push(f.gear.name + ' · ' + (f.gear.uses ?? '∞'));
       if (f && !at(f, g) && near(f, g) && !fixtureBlocks(f) && !directionAt(f.x, f.y) &&
-          !['hole', 'stairsUp', 'stairsDown'].includes(f.kind)) {
+          (f.hatch?.shut || !['hole', 'stairsUp', 'stairsDown'].includes(f.kind))) {
         options.push(button('step here', () => ({ step: p.target })));
       }
       break;
@@ -517,9 +522,24 @@ function pageContent(g) {
   };
   return { event, options };
 }
-function runOption(g, option, events) {
+function readOn(g, events) {
+  const book = g.reading.it;
+  const reason = readingRefusal(g, book);
+  if (reason || visibleHostile(g)) {
+    g.reading = null;
+    g.logLine(reason ?? 'you stop reading');
+    return;
+  }
+  const job = readingJob(g, g.reading);
+  const done = job.turns === 1;
+  const continued = spend(g, { ...job, turns: 1, ongoing: true, complete: done ? job.complete : null }, events);
+  if (!continued || done) g.reading = null;
+}
+
+function runOption(g, option, events, paced = false) {
   if (!option || option.disabled) return;
   const previous = g.page;
+  const previousSlot = previous?.item?.slot;
   if (previous) delete previous.notice;
   const logBefore = g.nextLogId;
   const result = option.run();
@@ -544,12 +564,19 @@ function runOption(g, option, events) {
   }
   const turns = typeof result === 'number' ? result : result?.turns;
   if (turns && previous === g.page && !option.keepPage) close(g);
+  if (paced && result?.bookmark) {
+    g.reading = result.bookmark;
+    g.logLine('you begin to read');
+    readOn(g, events);
+    return;
+  }
   spend(g, result, events);
   // The map's log is covered by an item or fixture page. Show refusals
   // there too, so a repeated tap never appears to do nothing.
   if (previous && g.page === previous && g.nextLogId !== logBefore) {
     const last = g.log.at(-1);
-    if (!last?.item && last?.text) previous.notice = last.text;
+    const movedItem = previous.id === 'item' && previous.item?.slot !== previousSlot;
+    if (!movedItem && !last?.item && last?.text) previous.notice = last.text;
   }
 }
 
@@ -687,7 +714,7 @@ function move(g, target, events, explicit = false) {
   }
   // A tap on ordinary ground is a step. Open a walkable fixture only
   // when it actually offers a choice; arrows can walk under a hanging rope.
-  if (f && (fixtureBlocks(f) || f.kind === 'hole' ||
+  if (f && (fixtureBlocks(f) || (f.kind === 'hole' && !f.hatch?.shut) ||
       (explicit && f.kind !== 'item' && localActions(g, target).length))) {
     interact(g, x, y);
     return false;
@@ -730,9 +757,22 @@ export function act(g, a) {
       : [];
   if (a.type === 'stop') {
     g.going = null;
+    if (g.reading) {
+      g.reading = null;
+      g.logLine('you stop reading');
+    }
     return events;
   }
   g.actionStart = g.nextLogId;
+  if (g.reading) {
+    if (a.type === 'read') readOn(g, events);
+    else {
+      g.reading = null;
+      g.logLine('you stop reading');
+    }
+    rememberRoom(g);
+    return events;
+  }
   if (a.type !== 'continue') g.going = null;
   if (g.aiming && a.type === 'travel' && inside(a)) {
     spend(g, release(g, a, events), events);
@@ -751,7 +791,7 @@ export function act(g, a) {
       const index = a.type === 'choose' ? a.index : Math.min(p.cursor ?? 0, opts.length - 1);
       if (opts[index]) {
         p.cursor = index;
-        runOption(g, opts[index], events);
+        runOption(g, opts[index], events, a.paced);
       }
     }
     if (a.type === 'next' && p.id === 'waking' && !opts.length) {
@@ -849,6 +889,7 @@ export function view(g) {
     depth: g.depth,
     turn: g.turn,
     going: !!g.going,
+    reading: !!g.reading,
     aiming: !!g.aiming,
     look: g.look ?? 'dark',
     outlines: g.outlines ?? 0,
@@ -858,7 +899,7 @@ export function view(g) {
     stats: hudStats(g),
     mood: g.mood,
     context: { label: '' },
-    abilities: opts.flatMap((a, place) =>
+    abilities: g.reading ? [{ id: 'stop', label: 'stop reading', color: 'white', place: 0 }] : opts.flatMap((a, place) =>
       a ? [{ id: a.label, label: a.label, color: abilityColor(a), place }] : [],
     ),
     sense: !g.page ? senseControl(g, room) : null,

@@ -19,12 +19,16 @@ const location = (it) => TEXT.menu.at[it.slot] ?? (it.slot === 'strap' ? 'on a s
 const state = (it) => [location(it), brokenWord(it)].filter(Boolean).join(', ');
 export function gainedItem(g, key) {
   if (!key) return null;
-  const matches = (it) => it.name === key || it.gainKey === key || it.key === key;
-  const contains = (it) =>
+  const contains = (it, matches) =>
     matches(it) ||
-    it.contents?.some((entry) => contains(entry.item)) ||
+    it.contents?.some((entry) => contains(entry.item, matches)) ||
     (it.specimen && matches(it.specimen));
-  return g.items.find(matches) ?? g.items.find(contains);
+  const find = (matches) => g.items.find(matches) ?? g.items.find((it) => contains(it, matches));
+  const original = find((it) => it.gainKey === key);
+  if (original) return original;
+  // The original log links a replacement of the same kind after the first is lost.
+  const kind = g.log.find((line) => line.item === key)?.itemKind ?? key;
+  return find((it) => it.name === kind || it.key === kind);
 }
 function entry(it, action, place = state(it)) {
   const color =

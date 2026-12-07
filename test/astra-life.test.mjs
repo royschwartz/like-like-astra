@@ -5,6 +5,8 @@ import { initBody } from '../astra/resources-body.js';
 import { populateResources } from '../astra/resources-deal.js';
 import { newItem } from '../astra/resources-catalog.js';
 import { recognizeNearby } from '../astra/life-watch.js';
+import { splashVessel } from '../astra/resources.js';
+import { tickLords, treeAtPassage } from '../astra/life-domain.js';
 import { entitiesAt, lifeActions, observeEntity, populateLife, strike, tickLife } from '../astra/life.js';
 
 function game(seed = 27) {
@@ -221,6 +223,57 @@ test('The Lantern’s beam gives sight, then dryness, and a dose of water douses
       (l) => l.kind === 'creature' && l.x === lord.x && l.y === lord.y,
     ),
   );
+});
+
+test('Liquids reach either square of the Lantern, and drought slackens the roots without harming the Tree', () => {
+  const g = game(),
+    [lantern, , tree] = g.lords;
+  near(g, lantern);
+  const jar = newItem('jar', { slot: 'hand', doses: [{ color: 'light blue', weight: 1 }] });
+  g.items = [jar];
+  assert.ok(splashVessel(g, jar, { x: lantern.x, y: lantern.y + 1 }));
+  assert.equal(lantern.heldUntil, g.turn + 50);
+  assert.ok(!g.items.includes(jar));
+  assert.equal(lantern.hp, lantern.maxHp);
+  near(g, tree);
+  assert.equal(treeAtPassage(g, 'w'), tree);
+  const dry = newItem('jar', {
+    slot: 'hand',
+    doses: [
+      { color: 'light yellow', weight: 5 },
+      { color: 'light yellow', weight: 5 },
+    ],
+  });
+  g.items = [dry];
+  assert.ok(splashVessel(g, dry, { x: tree.x + 1, y: tree.y + 1 }));
+  assert.equal(tree.heldBy, 'withered');
+  assert.equal(treeAtPassage(g, 'w'), null);
+  assert.equal(tree.hp, tree.maxHp);
+});
+
+test('A ranged bane strike uses the poor weapon’s remaining physical damage', () => {
+  const g = game(),
+    guide = g.lords[1];
+  near(g, guide);
+  strike(g, guide, newItem('flesh mace', { damage: 4, wear: 2 }), { ranged: true });
+  assert.equal(guide.hp, guide.maxHp - 4);
+});
+
+test('A clear vertical gaze warns once as a lord commits to entering the level', () => {
+  for (const clouded of [false, true]) {
+    const g = game(), tree = g.lords[2], log = [];
+    Object.assign(g, { depth:11,room:4,x:1,y:1,turn:4,mood:0.1 });
+    Object.assign(tree,{state:'roused',hostile:true});
+    g.effects['vertical gaze'] = {left:300,power:1};
+    g.magic = {verticalClouded:clouded};
+    g.logLine = line => log.push(line);
+    tickLords(g,[]);
+    assert.equal(tree.jump?.depth,11);
+    g.turn++;
+    tickLords(g,[]);
+    assert.equal(log.filter(line => line === 'a sign gathers on this level').length, clouded ? 0 : 1);
+    assert.ok(Math.abs(g.mood - (clouded ? .1 : .35)) < 1e-8);
+  }
 });
 
 test('an injured phoenix burns the surrounding ground, leaves ash and worms, and stays dead', () => {

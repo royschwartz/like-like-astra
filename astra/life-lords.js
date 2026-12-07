@@ -14,7 +14,7 @@ export const LORDS = [
   lord(6, 'THE DOUBLE HEART', 'pale thing', 'warm room', 'flesh', 'violet', 'red', 12, 1, 1, 10, 3, 60, 20, 8, 12, 5, 'the change'),
   lord(8, 'THE INSTINCTIVE EAGLE', 'red wing', 'high place', 'red', 'light blue', 'flesh', 12, 2, 2, 14, 8, 80, 10, 8, 10, 7, 'water'),
   lord(2, 'THE CELESTIAL ROOT', 'green bulb', 'house of roots', 'light green', 'white', 'deep green', 12, 1, 2, 14, 1, 80, 20, 0, 12, 5, 'digging'),
-  lord(9, 'THE GENEROUS TREE', 'tree', 'fertile garden', 'deep green', 'light yellow', 'light green', 12, 2, 2, 16, 3, 100, 0, 0, 6, 11, 'dryness'),
+  lord(9, 'THE GENEROUS TREE', 'tree', 'fertile garden', 'deep green', 'light yellow', 'light green', 12, 2, 2, 16, 3, 100, 0, 0, 6, 11, 'drought'),
   lord(3, 'THE NAMELESS SHELL', 'black shell', 'bottom', 'black', 'light green', null, 12, 1, 2, 20, 8, 70, 30, 8, 6, 11, 'a corpse'),
 ];
 

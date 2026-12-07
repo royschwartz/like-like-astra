@@ -1247,7 +1247,16 @@ export function createRenderer(root = document, { marks: withMarks = true, cellP
 
   // An incoming room is still moving under the player's finger.
   const busy = () => passageTimer !== null || !!stairs?.playing() || (astra && !!slide);
-  return { draw, timing, showAim, clearAim, flashAim, showLook, dropLook, goOn, busy, stairs, destroy() {
+  function revealCursor() {
+    if (!eventEl?.hasAttribute('data-scroll-page')) return;
+    const link = eventEl.querySelector('.link.cursor');
+    if (!link) return;
+    const row = link.getBoundingClientRect();
+    const page = eventEl.getBoundingClientRect();
+    if (row.top < page.top) eventEl.scrollTop += row.top - page.top;
+    else if (row.bottom > page.bottom) eventEl.scrollTop += row.bottom - page.bottom;
+  }
+  return { draw, timing, showAim, clearAim, flashAim, showLook, dropLook, goOn, busy, revealCursor, stairs, destroy() {
     stopPassages();
     stopSong();
     if (stairs) stairs.stop();

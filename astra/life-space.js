@@ -8,6 +8,12 @@ export const occupies = (e, x, y) =>
 export const living = (entity) => entity.hp > 0;
 export const isWater = (tile) => /water|pool|stream|flood|drowned|awash/.test(tile);
 
+export function wetFootprint(room, e) {
+  for (let y = e.y; y < e.y + (e.height || 1); y++)
+    for (let x = e.x; x < e.x + (e.width || 1); x++) if (isWater(room.tiles[y * 7 + x])) return true;
+  return false;
+}
+
 // A strong colour passes from a stock to its eater and then to its meat.
 // Ordinary animals and slight food keep their own colour.
 export function swallow(e, food, turn) {
@@ -58,7 +64,11 @@ export function free(g, e, depth, room, x, y, spawn = false) {
       if (occupants.some((o) => o !== e && occupies(o, sx, sy))) return false;
       if (
         room.features.some(
-          (f) => f.x === sx && f.y === sy && !['item', 'carcass', 'stock', 'lantern'].includes(f.kind) && !(f.kind === 'ceiling' && f.abyss),
+          (f) =>
+            f.x === sx &&
+            f.y === sy &&
+            !['item', 'carcass', 'stock', 'lantern'].includes(f.kind) &&
+            !(f.kind === 'ceiling' && f.abyss),
         )
       )
         return false;

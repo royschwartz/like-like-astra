@@ -1,4 +1,5 @@
 import { survey, surveyReport } from './plan.js';
+import { lighting } from './map.js';
 import { los } from '../src/fov.js';
 import { canWork } from './resources-conditions.js';
 import { chance } from '../src/rng.js';
@@ -82,30 +83,47 @@ export function book(school, edition) {
   };
 }
 export function lightForReading(g) {
-  const r = here(g);
-  const x = g.x,
-    y = g.y;
-  if (r.lit || r.tiles[y * 7 + x] === 'fire') return true;
-  if (r.lights?.some((f) => Math.hypot(f.x - x, f.y - y) <= (f.radius ?? f.r ?? 2.5))) return true;
-  return r.features.some(
-    (f) =>
-      Math.hypot(f.x - x, f.y - y) <= (f.item?.radius ?? 2.5) &&
-      ((f.kind === 'lantern' && !f.out) ||
-        (f.kind === 'item' && f.item.lit) ||
-        f.kind === 'computer' ||
-        f.name === 'glowing grass'),
-  );
+  // Seeing the square beside you (or seeing by dark gaze) is different from
+  // real light on the page. Use the very same illumination as the map.
+  return !!lighting(g).lit[g.y * 7 + g.x];
 }
+export function readingRefusal(g, it) {
+  if (it.wear >= 3) return 'the pages are ruined';
+  if (it.slot !== 'hand') return 'hold the book to read it';
+  if (status(g, 'blind')) return 'you cannot see the page';
+  if (!lightForReading(g)) return 'too dark to read';
+  if (!canWork(g) || ['afraid', 'enraged', 'anguish', 'confused', 'demented', 'crisis'].includes(stateOfMind(g)))
+    return 'you cannot settle to read';
+  return null;
+}
+
+// The bookmark is plain data. It can survive a phone being put away halfway
+// through a page; completion and progress always refer to the actual book.
+export function readingJob(g, bookmark) {
+  const { it, name, dropped, rate, normalTime, readKey, review } = bookmark;
+  const turns = Math.max(1, Math.ceil((normalTime - (it.progress?.[readKey] ?? 0)) / rate));
+  return {
+    turns, effort: 'read', bookmark,
+    quiet: true, stopped: 'you stop reading',
+    progress() {
+      it.progress ??= {};
+      it.progress[readKey] = Math.min(normalTime, (it.progress[readKey] ?? 0) + rate);
+    },
+    complete() {
+      if (it.progress) delete it.progress[readKey];
+      if (dropped) g.magic.known = g.magic.known.filter(act => act !== dropped);
+      if (!g.magic.known.includes(name)) g.magic.known.push(name);
+      const learned = g.magic.learned[name];
+      g.magic.learned[name] = review || learned === 'clear' || status(g, 'meaning of the letter') ? 'clear' : 'dim';
+      delete g.effects['meaning of the letter'];
+      if (it.name === 'large book' && !learned) loadResidue(g, 'deep blue', 1);
+      g.logLine?.('the ' + name);
+    },
+  };
+}
+
 export function readingActions(g, it) {
-  if (
-    status(g, 'blind') ||
-    !canWork(g) ||
-    it.slot !== 'hand' ||
-    it.wear >= 3 ||
-    !lightForReading(g) ||
-    ['afraid', 'enraged', 'anguish', 'confused', 'demented', 'crisis'].includes(stateOfMind(g))
-  )
-    return [];
+  if (readingRefusal(g, it)) return [];
   const a = [];
   const atTable = here(g).features.some((f) => f.kind === 'table' && distance(f, g) <= 1);
   for (const name of it.acts.slice(0, it.wear === 2 ? -1 : it.acts.length)) {
@@ -129,24 +147,7 @@ export function readingActions(g, it) {
           (dropped ? ' · forget the ' + dropped : '') +
           ' · ' +
           turns,
-        run: () => ({
-          turns,
-          effort: 'read',
-          progress: () => {
-            it.progress ??= {};
-            it.progress[readKey] = Math.min(normalTime, (it.progress[readKey] ?? 0) + rate);
-          },
-          complete: () => {
-            if (it.progress) delete it.progress[readKey];
-            if (dropped) g.magic.known.splice(g.magic.known.indexOf(dropped), 1);
-            if (!held) g.magic.known.push(name);
-            g.magic.learned[name] =
-              review || learned === 'clear' || status(g, 'meaning of the letter') ? 'clear' : 'dim';
-            if (status(g, 'meaning of the letter')) delete g.effects['meaning of the letter'];
-            if (it.name === 'large book' && !learned) loadResidue(g, 'deep blue', 1);
-            g.logLine?.('the ' + name);
-          },
-        }),
+        run: () => readingJob(g, { it, name, dropped, rate, normalTime, readKey, review }),
       });
     }
   }

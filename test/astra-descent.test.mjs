@@ -271,3 +271,33 @@ test('the one key opens the tower and both wall stairs take a single tap in the 
   tap(g, west);
   assert.deepEqual([g.depth, g.room, g.x, g.y], [1, 2, 5, 3]);
 });
+
+test('occupied staircase landings work in both directions without moving the resident', () => {
+  const g = start();
+  for (const [depth, room, nearX, sideX, name] of [
+    [3, 2, 5, 6, 'descend'],
+    [4, 0, 1, 0, 'ascend'],
+  ]) {
+    Object.assign(g, { depth, room, x: nearX, y: 3, page: null, energy: 8 });
+    const stair = roomOf(g).features.find((f) => f.x === sideX && f.y === 3);
+    const d = stair.to,
+      landingX = d.x === 0 ? 1 : 5;
+    const occupied = {
+      kind: 'animal',
+      name: 'sleeper',
+      depth: d.depth,
+      room: d.room,
+      x: landingX,
+      y: 3,
+      hp: 1,
+    };
+    g.dungeon.levels[d.depth].animals.push(occupied);
+    const option = travelActions(g, stair).find((a) => a.label === name);
+    assert.ok(option);
+    option.run().complete();
+    assert.deepEqual([g.depth, g.room], [d.depth, d.room]);
+    assert.notDeepEqual([g.x, g.y], [landingX, 3]);
+    assert.ok(Math.max(Math.abs(g.x - landingX), Math.abs(g.y - 3)) === 1);
+    assert.deepEqual([occupied.x, occupied.y], [landingX, 3]);
+  }
+});

@@ -217,7 +217,7 @@ test('heavy air settles down an open shaft while the room below stays frozen', (
   assert.equal(d.levels[5].elapsed, 0);
 });
 
-test('older saves gain the closer hole unless the old shaft was seen or has a rope', () => {
+test('older saves gain the closer hole while preserving an established northwest shaft', () => {
   for (const prior of ['unseen', 'seen', 'rigged']) {
     const dungeon = makeDungeon(2);
     delete dungeon.firstFloorRevision;
@@ -243,10 +243,61 @@ test('older saves gain the closer hole unless the old shaft was seen or has a ro
     restoreFirstFloor({ dungeon });
     assert.equal(
       dungeon.levels[1].rooms[5].features.some((f) => f.kind === 'hole'),
-      prior === 'unseen',
+      true,
     );
     assert.equal(dungeon.levels[1].rooms[0].features.includes(oldEnds[0]), prior !== 'unseen');
     assert.equal(dungeon.levels[2].rooms[0].features.includes(oldEnds[1]), prior !== 'unseen');
     assert.equal(dungeon.levels[1].rooms[2].features.find((f) => f.kind === 'stairsDown').locked, undefined);
+  }
+});
+
+test('revision-two saves with a known northwest rope gain a separate usable eastern route', () => {
+  for (const obstacle of ['none', 'player', 'dropped gear', 'fixture below', 'both floors full']) {
+    const dungeon = makeDungeon(19);
+    dungeon.firstFloorRevision = 2;
+    const g = player(dungeon, 1, obstacle === 'player' ? 5 : 4, 3, 3);
+    const upper = dungeon.levels[1].rooms[5],
+      lower = dungeon.levels[2].rooms[5];
+    upper.features = upper.features.filter((f) => !(f.to?.depth === 2 && f.kind === 'hole'));
+    lower.features = lower.features.filter(
+      (f) => !(f.to?.depth === 1 && f.to.room === 5 && f.kind === 'ceiling'),
+    );
+    const rope = { kind: 'rope', name: 'rope', yards: 6, uses: 5 };
+    const nw = { kind: 'hole', x: 2, y: 4, to: { depth: 2, room: 0, x: 2, y: 4 }, gear: rope };
+    const back = { kind: 'ceiling', x: 2, y: 4, to: { depth: 1, room: 0, x: 2, y: 4 }, gear: rope };
+    dungeon.levels[1].rooms[0].features.push(nw);
+    dungeon.levels[2].rooms[0].features.push(back);
+    upper.seen = Array(49).fill(true);
+    upper.memory = Array.from({ length: 49 }, () => ({ name: 'tile', base: 'floor' }));
+    const item = { kind: 'item', x: 3, y: 3, item: { kind: 'weapon', name: 'dagger' } };
+    if (obstacle === 'dropped gear') upper.features.push(item);
+    if (obstacle === 'fixture below') lower.features.push({ kind: 'chest', x: 3, y: 3, items: [] });
+    if (obstacle === 'both floors full') {
+      for (let y = 1; y <= 5; y++) for (let x = 1; x <= 5; x++) upper.features.push({ ...item, x, y });
+      restoreFirstFloor(g);
+      assert.equal(dungeon.firstFloorRevision, 2);
+      assert.ok(!upper.features.some((f) => f.kind === 'hole'));
+      upper.features = upper.features.filter((f) => !(f.kind === 'item' && f.x === 3 && f.y === 3));
+    }
+    restoreFirstFloor(g);
+    restoreFirstFloor(g);
+    assert.equal(dungeon.firstFloorRevision, 3);
+    const openings = upper.features.filter((f) => f.kind === 'hole');
+    assert.equal(openings.length, 1);
+    const [f] = openings;
+    assert.equal(f.to.depth, 2);
+    assert.equal(f.to.room, 5);
+    const foot = lower.features.find((q) => q.kind === 'ceiling' && q.x === f.x && q.y === f.y);
+    assert.deepEqual(foot.to, { depth: 1, room: 5, x: f.x, y: f.y });
+    assert.equal(upper.memory[f.y * 7 + f.x].base, 'hole');
+    assert.ok(!lower.seen);
+    assert.equal(dungeon.levels[1].rooms[0].features.find((q) => q === nw).gear, rope);
+    assert.equal(dungeon.levels[2].rooms[0].features.find((q) => q === back).gear, rope);
+    assert.equal(rope.uses, 5);
+    if (obstacle === 'dropped gear') assert.ok(upper.features.includes(item));
+    if (['player', 'dropped gear', 'fixture below'].includes(obstacle))
+      assert.equal(Math.abs(f.x - 3) + Math.abs(f.y - 3), 1);
+    else assert.deepEqual([f.x, f.y], [3, 3]);
+    assert.deepEqual([g.x, g.y], [3, 3]);
   }
 });

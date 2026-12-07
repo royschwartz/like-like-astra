@@ -19,10 +19,11 @@ import {
 } from './resources-carry.js';
 import { affect, eat, stateOfMind, status, tickPhysiology } from './resources-body.js';
 import { addDose, applyDose, doseAnimal, materials, squeezeable } from './resources-matter.js';
-import { readingActions, spellActions } from './resources-magic.js';
+import { readingRefusal, readingActions, spellActions } from './resources-magic.js';
 import { canWork, infect } from './resources-conditions.js';
 import { visibleHostile } from './perception.js';
 import { bodies, distance, occupies } from './life-space.js';
+import { douseLantern, receiveLordDose, touches } from './life-domain.js';
 
 export { populateResources } from './resources-deal.js';
 export { takeItem, weaponInHand };
@@ -97,6 +98,26 @@ function materialAt(g, s) {
   }
   s.count--;
   return duration(1, s.kind === 'small' ? 'work' : 'move');
+}
+function poolAt(room, at, doses) {
+  if (!doses.length) return;
+  let pool = room.features.find((f) => f.kind === 'pool' && same(f, at));
+  if (pool) {
+    pool.doses ??= [pool.dose];
+    pool.doses.push(...doses);
+  } else {
+    pool = { kind: 'pool', x: at.x, y: at.y, doses, dose: doses[0], name: doses[0].color + ' essence' };
+    room.features.push(pool);
+  }
+  return pool;
+}
+function drawFromPool(room, pool) {
+  const dose = pool.doses ? pool.doses.shift() : pool.dose;
+  if (pool.doses?.length) {
+    pool.dose = pool.doses[0];
+    pool.name = pool.dose.color + ' essence';
+  } else room.features.splice(room.features.indexOf(pool), 1);
+  return dose;
 }
 function machineActions(g, f) {
   const a = [],
@@ -197,19 +218,15 @@ function machineActions(g, f) {
                   if (it.kind !== 'small' && it.keeps && it.age >= it.keeps)
                     weight = weight === 1 ? 0 : weight === 3 ? 1 : 3;
                   removeItem(g, it);
-                  loose(g, newItem('pulp'), f.x, f.y);
+                  loose(g, newItem('pulp'), g.x, g.y);
                   if (weight === 0) return;
                   const d = { source: it.name, color: gas ? (it.vapour ?? it.color) : it.color, weight };
-                  if (v) addDose(v, d);
+                  if (v) {
+                    addDose(v, d);
+                    g.logLine?.('the ' + v.name + ' fills with ' + d.color + ' essence');
+                  }
                   else if (gas) here(g).essenceGas = { ...d, left: 50 };
-                  else
-                    here(g).features.push({
-                      kind: 'pool',
-                      name: d.color + ' essence',
-                      dose: d,
-                      x: f.x,
-                      y: f.y,
-                    });
+                  else poolAt(here(g), f, [d]);
                 });
               },
               f,
@@ -218,6 +235,14 @@ function machineActions(g, f) {
       }
     }
   return a;
+}
+export function machineStatus(g, fixture) {
+  if (fixture?.kind !== 'healingMachine') return [];
+  const treatable = g.hp < g.maxHp || g.bleeding || g.injuries.some((w) => w.grade < 4);
+  if (!treatable) return ['no wound to treat'];
+  if (!fixture.battery) return ['empty battery socket', 'a treatment takes 3 charges'];
+  if (fixture.battery.charges < 3) return ['a treatment takes 3 charges'];
+  return [];
 }
 function containerActions(g, f) {
   const out = [];
@@ -330,8 +355,11 @@ export function resourceActions(g, target, { includeStorage = true } = {}) {
   if (light) a.push(light);
   for (const f of r.features) {
     if (distance(g, f) > 1 || (target && !same(f, target))) continue;
-    if (f.kind === 'item' && (same(g, f) || !BASE_GEAR.has(f.item.name)))
-      a.push(...getItemActions(g, f, f.item, () => r.features.splice(r.features.indexOf(f), 1)));
+    if (f.kind === 'item') {
+      const onLid = r.features.some((h) => h.hatch?.shut && h.kind === 'hole' && same(h, f));
+      if (same(g, f) || onLid || !BASE_GEAR.has(f.item.name))
+        a.push(...getItemActions(g, f, f.item, () => r.features.splice(r.features.indexOf(f), 1)));
+    }
     if (includeStorage && f.items) a.push(...containerActions(g, f));
     if (f.moths?.count) {
       if (!f.moths.found)
@@ -411,8 +439,8 @@ export function resourceActions(g, target, { includeStorage = true } = {}) {
           action(
             'fill ' + v.name,
             () => {
-              addDose(v, f.dose);
-              r.features.splice(r.features.indexOf(f), 1);
+              addDose(v, drawFromPool(r, f));
+              g.logLine?.('you fill the ' + v.name);
               return 1;
             },
             f,
@@ -423,8 +451,7 @@ export function resourceActions(g, target, { includeStorage = true } = {}) {
         action(
           'drink ' + f.name,
           () => {
-            applyDose(g, f.dose);
-            r.features.splice(r.features.indexOf(f), 1);
+            applyDose(g, drawFromPool(r, f));
             return 1;
           },
           f,
@@ -500,13 +527,32 @@ export function resourceActions(g, target, { includeStorage = true } = {}) {
 }
 function vesselActions(g, it) {
   const a = [];
-  if (it.water)
+  const nearby = bodies(g, g.depth, g.room).filter((e) => touches(e, g));
+  const room = here(g);
+  const pool = room.features.find((f) => f.kind === 'pool' && f.dose && distance(f, g) <= 1);
+  if (pool && !it.gas && !it.specimen && !it.contents?.length && it.doses.length < it.capacity) {
+    a.push(action('fill here', () => {
+      addDose(it, drawFromPool(room, pool));
+      g.logLine?.('you fill the ' + it.name);
+      return 1;
+    }));
+  }
+  if (it.water) {
     a.push(
       ...washActions(g, it.foul, null, () => {
         it.water = false;
         delete it.foul;
       }),
     );
+    for (const e of nearby) {
+      a.push(
+        action('pour water on ' + e.name, () => {
+          spillWater(g, it, e);
+          return 1;
+        }),
+      );
+    }
+  }
   if (it.doses.length) {
     const color = it.doses.map((d) => d.color).join(' + ');
     if (it.gas)
@@ -517,6 +563,11 @@ function vesselActions(g, it) {
         }),
       );
     else {
+      a.push(action('pour out', () => {
+        poolAt(room, g, it.doses.splice(0).map((d) => modifiedDose(d, it.stone)));
+        g.logLine?.('you pour out the ' + it.name);
+        return 1;
+      }));
       a.push(
         action('drink ' + color, () => {
           const mixture = new Set(it.doses.map((d) => d.color)).size > 1;
@@ -525,10 +576,11 @@ function vesselActions(g, it) {
           return 1;
         }),
       );
-      for (const w of g.items.filter((i) => i.kind === 'weapon' && i.wear < 3))
+      for (const w of g.items.filter((i) => (i.blade || i.pointed) && !(i.wear >= 3)))
         a.push(
           action('coat ' + w.name, () => {
-            w.coat = { ...it.doses.shift(), uses: 3 };
+            const uses = w.name === 'arrows' ? Math.min(3, w.count) : w.name === 'arrow' ? 1 : 3;
+            w.coat = { ...it.doses.shift(), uses, until: g.turn + 100 };
             return 1;
           }),
         );
@@ -548,10 +600,11 @@ function vesselActions(g, it) {
             return 1;
           }),
         );
-      for (const e of bodies(g, g.depth, g.room).filter((e) => distance(e, g) <= 1))
+      for (const e of nearby)
         a.push(
           action('pour on ' + e.name, () => {
-            doseAnimal(e, it.doses.shift());
+            douseLantern(g, e);
+            giveCreatureDose(g, e, modifiedDose(it.doses.shift(), it.stone));
             return 1;
           }),
         );
@@ -872,7 +925,8 @@ export function inventoryActions(g, it, includeCarry = true) {
   if (includeCarry) a.push(...carryActions(g, it));
   return a;
 }
-function age(g, item, carried = false) {
+function age(g, item, carried = false, cool = false) {
+  if (item.coat && item.coat.until <= g.turn) delete item.coat;
   if (item.specimen) {
     const m = item.specimen;
     m.age = (m.age ?? 0) + 1;
@@ -887,7 +941,12 @@ function age(g, item, carried = false) {
         g.logLine?.(item.name === 'torch' ? TEXT.log.torchOut : '[the ' + item.name + ' goes out]');
     }
   }
-  if (item.keeps > 0 || item.kind === 'small') item.age = (item.age ?? 0) + 1;
+  if (item.keeps > 0 || item.kind === 'small') {
+    if (cool && item.keeps > 0 && item.kind !== 'small') {
+      item.coolHalfTurn = !item.coolHalfTurn;
+      if (!item.coolHalfTurn) item.age = (item.age ?? 0) + 1;
+    } else item.age = (item.age ?? 0) + 1;
+  }
   if (item.kind === 'small' && item.age >= item.keeps) item.dead = true;
   if (item.kind === 'meat' && item.keeps > 0 && item.age >= item.keeps * 4) {
     Object.assign(item, {
@@ -903,7 +962,9 @@ function age(g, item, carried = false) {
     item.color = 'black';
     item.weight = 1;
   }
-  for (const stored of item.contents ?? []) if (stored.item) age(g, stored.item);
+  for (const stored of item.contents ?? []) {
+    if (stored.item) age(g, stored.item, false, cool || (item.name === 'cooler' && !(item.wear >= 3)));
+  }
   if (
     carried &&
     item.kind === 'small' &&
@@ -969,7 +1030,7 @@ export function tickBody(g, effort) {
     }
     if (room.essenceGas) {
       if (room.essenceGas.left % 10 === 0) {
-        for (const e of bodies(g, g.depth, room.id)) doseAnimal(e, room.essenceGas);
+        for (const e of bodies(g, g.depth, room.id)) giveCreatureDose(g, e, room.essenceGas);
         if (room.id === g.room && !status(g, 'holding breath')) applyDose(g, room.essenceGas);
       }
       if (--room.essenceGas.left <= 0) delete room.essenceGas;
@@ -1003,7 +1064,10 @@ export function describeItem(g, it) {
     const count = counts[it.name];
     const description =
       count && count[0] != null
-        ? it.description.replace(new RegExp('\\d+ ' + count[2]), count[0] + ' ' + (count[0] === 1 ? count[1] : count[2]))
+        ? it.description.replace(
+            new RegExp('\\d+ ' + count[2]),
+            count[0] + ' ' + (count[0] === 1 ? count[1] : count[2]),
+          )
         : it.description;
     lines.push(description);
   }
@@ -1023,11 +1087,13 @@ export function describeItem(g, it) {
     lines.push(brokenWord(it) || TEXT.inCondition(wearWords[it.wear ?? 0]));
   else if (brokenWord(it)) lines.push(brokenWord(it));
   if (it.kind === 'battery') lines.push('■'.repeat(it.charges) + '□'.repeat(8 - it.charges));
-  if (it.kind === 'book')
-    lines.push(
-      it.color + ' cover',
-      ...it.acts.filter((n) => g.magic.learned[n]).map((n) => 'the ' + n + ' · ' + g.magic.learned[n]),
-    );
+  if (it.kind === 'book') {
+    lines.push(it.color + ' cover');
+    for (const [index, name] of it.acts.entries())
+      lines.push(g.magic.learned[name] ? 'the ' + name + ' · ' + g.magic.learned[name] : 'act ' + (index + 1) + ' · unread');
+    const refusal = readingRefusal(g, it);
+    if (refusal) lines.push(refusal);
+  }
   if (it.kind === 'light' && it.name !== 'torch') {
     const burn = fuelWord(it.fuel, goods[it.name]?.fuel ?? 400);
     lines.push(it.lit ? 'lit' : 'unlit');
@@ -1157,12 +1223,26 @@ export function splashVessel(g, vessel, end) {
     if (same(g, p) && stone?.name !== 'guardian stone') for (const d of doses) applyDose(g, d, stone?.name);
     for (const e of bodies(g, g.depth, g.room).filter((e) => occupies(e, p.x, p.y))) {
       if (hit.has(e)) continue;
-      for (const d of doses) doseAnimal(e, d);
+      douseLantern(g, e);
+      for (const d of doses) giveCreatureDose(g, e, d);
       hit.add(e);
     }
   }
   if (stone) loose(g, stone, end.x, end.y);
   return true;
+}
+export function giveCreatureDose(g, creature, dose) {
+  doseAnimal(creature, dose);
+  receiveLordDose(g, creature, dose);
+}
+export function spillWater(g, vessel, creature) {
+  if (!vessel.water) return;
+  delete vessel.water;
+  delete vessel.foul;
+  if (creature) {
+    g.logLine('water splashes over the ' + creature.name);
+    douseLantern(g, creature);
+  }
 }
 function modifiedDose(d, stone) {
   if (!stone || stone.color !== d.color) return { ...d };

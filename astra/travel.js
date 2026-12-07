@@ -145,13 +145,14 @@ function land(g) {
     return;
   }
   if (status(g, 'light')) return;
-  const ground=environmentAt(roomOf(g),g.x,g.y);
-  if(ground.fire&&!status(g,'fireproof')){
+  const ground = environmentAt(roomOf(g), g.x, g.y);
+  if (ground.fire && !status(g, 'fireproof')) {
     g.hp--;
     g.logLine('the fire burns you');
   }
-  if(ground.terrain==='shards'&&!g.items.some(it=>it.slot==='worn'&&it.place==='feet')) {
-    wound(g,'bleeding feet',1);g.logLine('the shards cut your feet');
+  if (ground.terrain === 'shards' && !g.items.some((it) => it.slot === 'worn' && it.place === 'feet')) {
+    wound(g, 'bleeding feet', 1);
+    g.logLine('the shards cut your feet');
   }
   const surface = landingSurface(g);
   if (surface === 'deep water') {
@@ -346,7 +347,7 @@ export function travelActions(g, target) {
             // A rope parting on the ascent drops you back to its foot.
             if ((!parted && !slide) || below) {
               const landing = stairs ? stairLanding(f.to) : { ...f.to, ...ledge };
-              const clear = f.abyss || below ? openLanding(g, landing) : landing;
+              const clear = stairs || f.abyss || below ? openLanding(g, landing) : landing;
               if (!clear) {
                 g.logLine('the landing is occupied');
                 return;

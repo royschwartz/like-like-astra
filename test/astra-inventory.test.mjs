@@ -446,3 +446,103 @@ test('light supplies are added once to a run that already had the portable-stora
   restoreCarrying(g);
   assert.ok(!c.items.some((i) => i.name === 'lamp oil'));
 });
+
+test('a holstered tool swaps with the held torch and keeps its working edge', async () => {
+  const { weaponInHand } = await import('../astra/resources-carry.js');
+  for (const name of ['sickle', 'crowbar']) {
+    const g = start(),
+      tool = newItem(name);
+    for (const it of [newItem('belt + holster'), newItem('torch'), tool]) takeItem(g, it);
+    assert.equal(tool.slot, 'holster');
+    act(g, { type: 'menu', id: 'inv' });
+    choose(g, name);
+    choose(g, 'equip');
+    assert.equal(weaponInHand(g), tool);
+    assert.equal(tool.damage, 2);
+    assert.equal(g.items.find((i) => i.name === 'torch').slot, 'holster');
+    assert.equal(tool.kind, 'tool');
+  }
+});
+
+test('the pickup link opens the selected stack while both bundles are held', () => {
+  const g = start(),
+    one = newItem('arrows', { count: 2 }),
+    two = newItem('arrows', { count: 5 });
+  takeItem(g, newItem('pants'));
+  takeItem(g, one);
+  const firstLink = g.log.at(-1).item;
+  g.logLine('you wait');
+  takeItem(g, two);
+  const secondLink = g.log.at(-1).item;
+  for (const [key, count] of [
+    [secondLink, 5],
+    [firstLink, 2],
+  ]) {
+    act(g, { type: 'gained', key });
+    assert.ok(event(g).lines.some((line) => line.text.includes(count + ' shafts')));
+    choose(g, 'back');
+  }
+});
+
+test('a pocketed arrow bundle readies from its item page and the same sound loose arrow can be shot again', () => {
+  const g = start(),
+    bow = newItem('bow'),
+    bundle = newItem('arrows', { count: 1 });
+  for (const it of [newItem('pants'), newItem('backpack'), bow, bundle]) takeItem(g, it);
+  act(g, { type: 'menu', id: 'inv' });
+  choose(g, 'arrows');
+  assert.ok(event(g).lines.some((line) => line.text.includes('1 shaft,')));
+  choose(g, 'equip');
+  assert.equal(bundle.slot, 'hand');
+  assert.equal(bow.slot, 'strap');
+  choose(g, 'back');
+  choose(g, 'bow');
+  choose(g, 'equip');
+  choose(g, 'shoot');
+  act(g, { type: 'travel', x: 1, y: 4 });
+  assert.ok(!g.items.includes(bundle));
+  const arrow = room(g).features.find((f) => f.name === 'arrow').item;
+  assert.equal(arrow.wear, 0);
+  assert.equal(arrow.damage, 1);
+  walking(g, 1, 4);
+  assert.ok(g.items.includes(arrow));
+  act(g, { type: 'menu', id: 'inv' });
+  choose(g, 'bow');
+  choose(g, 'shoot');
+  act(g, { type: 'travel', x: 2, y: 4 });
+  assert.ok(!g.items.includes(arrow));
+  assert.ok(room(g).features.some((f) => f.item === arrow && f.x === 2 && f.y === 4));
+});
+
+test('an older save repairs stored tool and arrow properties without resetting their condition', async () => {
+  const { restoreCarrying } = await import('../astra/resources-deal.js');
+  const g = start(),
+    cooler = newItem('cooler'),
+    tool = { name: 'crowbar', kind: 'tool', wear: 2 },
+    arrow = { name: 'arrow', kind: 'ammo', wear: 3 };
+  cooler.contents = [{ item: tool }, { item: arrow }];
+  g.items.push(cooler);
+  g.carryRevision = 1;
+  restoreCarrying(g);
+  assert.equal(tool.damage, 2);
+  assert.equal(tool.blunt, true);
+  assert.equal(tool.wear, 2);
+  assert.equal(arrow.damage, 1);
+  assert.equal(arrow.wear, 3);
+  assert.equal(arrow.description, 'a single shaft, fletched');
+});
+
+test('the same meal keeps twice as long in a functioning cooler, even after the cooler is put down', async () => {
+  const { tickBody } = await import('../astra/resources.js');
+  const g = start(),
+    cooler = newItem('cooler'),
+    boxed = newItem('sandwich'),
+    looseMeal = newItem('sandwich');
+  cooler.contents = [{ item: boxed }];
+  for (const it of [newItem('pants'), cooler, looseMeal]) takeItem(g, it);
+  for (let i = 0; i < 5; i++) tickBody(g, 'wait');
+  dropAction(g, cooler).run();
+  for (let i = 0; i < 5; i++) tickBody(g, 'wait');
+  assert.equal(boxed.age, 5);
+  assert.equal(looseMeal.age, 10);
+});

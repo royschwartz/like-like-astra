@@ -6,7 +6,7 @@ import { removeItem, itemName, layDown } from './resources-carry.js';
 import { newItem } from './resources-catalog.js';
 import { roomOf } from './travel.js';
 import { fixtureBlocks } from './map.js';
-import { balks, splashVessel } from './resources.js';
+import { balks, splashVessel, spillWater, giveCreatureDose } from './resources.js';
 
 export function aimActions(g, item) {
   if (!g.items.includes(item) || item.slot === 'worn') return [];
@@ -74,7 +74,7 @@ function landingAt(g, path, to) {
     if (
       (p.x === to.x && p.y === to.y) ||
       entitiesAt(g, p.x, p.y).length ||
-      !room.features.some((f) => f.kind === 'hole' && f.x === p.x && f.y === p.y)
+      !room.features.some((f) => f.kind === 'hole' && !f.hatch?.shut && f.x === p.x && f.y === p.y)
     )
       return p;
   }
@@ -96,12 +96,17 @@ export function release(g, to, events = []) {
   if (shot && missile.name === 'arrows') {
     if (--missile.count <= 0) removeItem(g, missile);
     projectile = newItem('arrow');
+    if (missile.coat?.uses > 0) {
+      projectile.coat = { ...missile.coat, uses: 1 };
+      if (--missile.coat.uses === 0) delete missile.coat;
+    }
   } else if (!glass) removeItem(g, missile);
   const room = roomOf(g);
   const onSquare = room.features.filter((f) => f.x === end.x && f.y === end.y);
   const hole = onSquare.find((f) => f.kind === 'hole');
   const down =
     hole?.to &&
+    !hole.hatch?.shut &&
     !body &&
     end.x === to.x &&
     end.y === to.y &&
@@ -114,6 +119,7 @@ export function release(g, to, events = []) {
     missile.doses = [];
     missile.wear = 3;
   }
+  if (!shot && missile.name === 'pot' && missile.water) spillWater(g, missile, body);
   const onTarget = body && (!shot || chance(g.rng, weapon.name.endsWith('bow') ? 0.75 : 0.7));
   if (onTarget) {
     if (weapon.damage > 0) strike(g, body, weapon, { ranged: true });
@@ -123,6 +129,10 @@ export function release(g, to, events = []) {
       body.awakeAt = 0;
       body.state = 'hostile';
       g.logLine('the ' + name + ' hits the ' + body.name);
+    }
+    if (shot && projectile.coat?.uses) {
+      if (body.hp > 0) giveCreatureDose(g, body, projectile.coat);
+      delete projectile.coat;
     }
   }
   if (body) {

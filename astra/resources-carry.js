@@ -138,7 +138,9 @@ function gained(g, it, wording) {
   const name = itemName(it);
   const line = g.logLine?.(wording(name));
   if (line) {
-    line.item = it.name;
+    it.gainKey ??= 'item-' + line.id;
+    line.item = it.gainKey;
+    line.itemKind = it.name;
     line.itemName = name;
   }
 }

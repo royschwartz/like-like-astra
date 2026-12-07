@@ -160,7 +160,7 @@ export function addFeature(room, kind, x, y, props = {}) {
   room.features.push(f);
   // An opening in the ceiling hangs over the ground. Water, thorns, fire
   // and soft earth below it are precisely what a fall can land in.
-  if(kind==='ceiling')return f;
+  if (kind === 'ceiling') return f;
   const i = y * 7 + x;
   room.heights[i] = 1;
   if (waters[room.tiles[i]] || room.fire[i] || room.tiles[i] === 'brambles' || room.tiles[i] === 'thorns') {
@@ -236,7 +236,7 @@ function waterSquares(room, rise) {
     return (
       room.heights[i] <= 1 &&
       terrainAt(room, x, y) !== 'wall' &&
-      !room.features.some((f) => f.kind!=='ceiling' && f.x === x && f.y === y) &&
+      !room.features.some((f) => f.kind !== 'ceiling' && f.x === x && f.y === y) &&
       (rise ? !waters[room.tiles[i]] : waters[room.tiles[i]])
     );
   });

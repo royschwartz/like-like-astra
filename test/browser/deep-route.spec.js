@@ -102,7 +102,10 @@ async function rest(page, minimum = 2) {
   }
 }
 async function reachRoom(page, depth, goal) {
-  const skipped = new Set();
+  // The final approach follows the outside of the domain: the lit middle
+  // is occupied by a lord. An injured traveller can reach the tower there
+  // without stopping to rest within striking distance.
+  const skipped = new Set(depth === 11 ? ['36', '47', '45'] : []);
   let stopped = 0,
     standing;
   for (let attempts = 0; attempts < 70; attempts++) {
@@ -119,7 +122,7 @@ async function reachRoom(page, depth, goal) {
       if (!opened) await choose(page, 'back');
       continue;
     }
-    await rest(page);
+    if (depth !== 11) await rest(page);
     const next = nextPassage(depth, st.room, goal, skipped);
     expect(next, 'route from ' + st.room + ' to ' + goal).toBeTruthy();
     await square(page, ...next.point);
@@ -149,7 +152,7 @@ async function descend(page, depth, x, y, choice) {
       }
       if ((await position(page)).page) await choose(page, 'back');
     }
-    await rest(page, choice?.includes('wheel') ? 3 : 2);
+    if (depth !== 11) await rest(page, choice?.includes('wheel') ? 3 : 2);
     await square(page, x, y);
   }
   throw Error('could not descend · ' + JSON.stringify(await position(page)));

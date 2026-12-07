@@ -100,7 +100,8 @@ export async function openSave(indexedDB, journalStore, onConflict) {
     async load(fullscreen) {
       const saved = await read();
       base = headOf(saved);
-      if (!saved || saved.version !== VERSION) return null;
+      if (!saved) return null;
+      if (saved.version !== VERSION) throw new Error('Unknown Astra save version');
       let g = restore(saved.world);
       let journal;
       try { journal = JSON.parse(journalStore?.getItem(JOURNAL) ?? 'null'); } catch {}
@@ -111,7 +112,7 @@ export async function openSave(indexedDB, journalStore, onConflict) {
           // Resume from the committed prefix. A continue or aimed throw
           // still needs its target while replaying an interrupted gesture.
           for (const action of journal.actions.slice(offset)) {
-            if (action.type === 'resume') { g.going = null; g.aiming = null; }
+            if (action.type === 'resume') { g.going = null; g.aiming = null; g.reading = null; }
             else act(g, action);
           }
           const next = { writer, revision: journal.base.revision + journal.actions.length };
@@ -125,9 +126,10 @@ export async function openSave(indexedDB, journalStore, onConflict) {
         }
       }
       updateJournal();
-      resume = !!(g.going || g.aiming);
+      resume = !!(g.going || g.aiming || g.reading);
       g.going = null;
       g.aiming = null;
+      g.reading = null;
       g.fullscreen = fullscreen ? false : null;
       return g;
     },
@@ -150,6 +152,15 @@ export async function openSave(indexedDB, journalStore, onConflict) {
       actions.push(action);
       updateJournal();
       void flush();
+    },
+    async checkCurrent() {
+      if (stale || actions.length) return;
+      const head = base;
+      const saved = await read();
+      if (!stale && actions.length === 0 && sameHead(head, base) && !sameHead(head, headOf(saved))) {
+        stale = true;
+        onConflict?.();
+      }
     },
   };
 }

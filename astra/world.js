@@ -161,6 +161,8 @@ function expandAbyss(dungeon, traveller) {
     }
   const foot = lower.features.find((p) => p.x === first.to.x && p.y === first.to.y && p.kind === 'ceiling');
   if (!foot) return;
+  if (!upper.lights.some((l) => l.kind === 'lantern'))
+    upper.lights.push({ kind: 'lantern', x: 0, y: 2, radius: 4.5 });
   first.abyss = foot.abyss = true;
   first.yards = foot.yards = 6;
   for (const [x, y] of squares) linkFloors(dungeon, 10, 2, x, y, 'hole', { abyss: true, yards: 6 });
@@ -171,7 +173,7 @@ export function makeDungeon(seed = 1, chamberHole = { x: 3, y: 4 }) {
   const levels = [null];
   for (let depth = 1; depth <= 12; depth++) levels.push(buildLevel(depth, seed));
   const entry = { depth: 1, room: 4, x: chamberHole.x, y: chamberHole.y };
-  const dungeon = { levels, entry, firstFloorRevision: 2, deepRoutesRevision: 1 };
+  const dungeon = { levels, entry, firstFloorRevision: 3, deepRoutesRevision: 1 };
   addFeature(roomAt(dungeon, entry), 'ceiling', entry.x, entry.y, {
     to: { depth: 0, room: 0, x: entry.x, y: entry.y },
   });
@@ -221,7 +223,10 @@ export function restoreFirstFloor(g) {
   const dungeon = g.dungeon;
   restoreDeepRoutes(dungeon);
   expandAbyss(dungeon, g);
-  if (dungeon.firstFloorRevision >= 2) return;
+  if (!(dungeon.firstFloorRevision >= 2)) restoreOriginalFirstFloor(dungeon);
+  if (!(dungeon.firstFloorRevision >= 3)) restoreEasternShaft(g);
+}
+function restoreOriginalFirstFloor(dungeon) {
   const original = dungeon.levels[1];
   const authored = buildLevel(1, 0);
   const landing = original.rooms[4];
@@ -250,6 +255,69 @@ export function restoreFirstFloor(g) {
   const towerStair = original.rooms[2].features.find((f) => f.kind === 'stairsDown');
   if (towerStair) delete towerStair.locked;
   dungeon.firstFloorRevision = 2;
+}
+
+function restoreEasternShaft(g) {
+  const { dungeon } = g,
+    upper = dungeon.levels[1].rooms[5],
+    lower = dungeon.levels[2].rooms[5];
+  const eastern = upper.features.find(
+    (f) =>
+      f.kind === 'hole' &&
+      f.to?.depth === 2 &&
+      f.to.room === 5 &&
+      lower.features.some(
+        (p) =>
+          p.kind === 'ceiling' && p.x === f.to.x && p.y === f.to.y && p.to?.room === 5 && p.to.depth === 1,
+      ),
+  );
+  if (eastern) {
+    dungeon.firstFloorRevision = 3;
+    return;
+  }
+  const spots = Array.from({ length: 25 }, (_, i) => ({ x: (i % 5) + 1, y: Math.floor(i / 5) + 1 })).sort(
+    (a, b) => (a.x - 3) ** 2 + (a.y - 3) ** 2 - ((b.x - 3) ** 2 + (b.y - 3) ** 2),
+  );
+  const occupied = (depth, r, p) => {
+    if (g.depth === depth && g.room === r.id && g.x === p.x && g.y === p.y) return true;
+    if (g.bed?.depth === depth && g.bed.room === r.id && g.bed.x === p.x && g.bed.y === p.y) return true;
+    if (r.features.some((f) => f.x === p.x && f.y === p.y)) return true;
+    const residents = [...(dungeon.levels[depth].animals ?? []), ...(g.lords ?? [])];
+    if (
+      residents.some(
+        (e) =>
+          e.hp > 0 &&
+          !e.inTransit &&
+          e.depth === depth &&
+          e.room === r.id &&
+          p.x >= e.x &&
+          p.x < e.x + (e.width ?? 1) &&
+          p.y >= e.y &&
+          p.y < e.y + (e.height ?? 1),
+      )
+    )
+      return true;
+    // Keep the square just inside each entrance free.
+    if (
+      Object.keys(r.exits).some(
+        (dir) => p.x === sides[dir].x - sides[dir].dx && p.y === sides[dir].y - sides[dir].dy,
+      )
+    )
+      return true;
+    return !['rock', 'floor', 'tile', 'dirt', 'grass'].includes(terrainAt(r, p.x, p.y));
+  };
+  const p = spots.find((p) => !occupied(1, upper, p) && !occupied(2, lower, p));
+  if (!p) return; // The next load tries again if every dry pair was occupied.
+  linkFloors(dungeon, 1, 5, p.x, p.y, 'hole');
+  const i = p.y * 7 + p.x;
+  for (const [r, base, name] of [
+    [upper, 'hole', 'hole'],
+    [lower, 'holeAbove', 'hole above'],
+  ]) {
+    // Only refresh terrain already in memory. Unexplored squares stay dark.
+    if (r.seen?.[i]) (r.memory ??= Array(49))[i] = { base, name };
+  }
+  dungeon.firstFloorRevision = 3;
 }
 
 function addUnseenRoom(dungeon, depth, id) {

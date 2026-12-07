@@ -70,7 +70,10 @@ if (astra && !new URLSearchParams(location.search).has('seed')) {
     saveStore = await openSave(window.indexedDB, journal, () => location.reload());
   } catch {}
 }
-const previous = saveStore ? await saveStore.load(canFullscreen).catch(() => null) : null;
+let previous = null;
+if (saveStore) {
+  try { previous = await saveStore.load(canFullscreen); } catch { saveStore = null; }
+}
 if (previous) {
   // Display settings belong to the player across runs, including older saved worlds.
   const { menuSettings } = await import('../astra/menu.js');
@@ -78,7 +81,7 @@ if (previous) {
 }
 let game = previous ?? newGame({ seed: readSeed(), look: readLook(), outlines: readOutlines(), edition: document.documentElement.dataset.edition, opening: esoteric, fullscreen: canFullscreen });
 if (!previous && saveStore) {
-  try { game = await saveStore.start(game); } catch {}
+  try { game = await saveStore.start(game); } catch { saveStore = null; }
 }
 let currentView = view(game);
 const size = currentView.room.size ?? Math.sqrt(currentView.cells.length);
@@ -98,7 +101,9 @@ let aim = null; // a drag on the map: the cell letting go would go to, { x, y },
 
 // act, draw, and keep a fast move going
 function run(action) {
-  const events = act(game, action) || [];
+  const navigating = action.type === 'move' && currentView.event;
+  const input = astra && (action.type === 'choose' || action.type === 'context') ? { ...action, paced: true } : action;
+  const events = act(game, input) || [];
   for (const e of events) {
     // the paper or dark look (a looked-at cell's look event has no look of that kind)
     if (e && e.type === 'look' && typeof e.look === 'string') saveLook(e.look);
@@ -106,10 +111,11 @@ function run(action) {
     if (e && e.type === 'fullscreen') setFullscreen(e.on);
   }
   if (saveStore) {
-    saveStore.write(game, action);
+    saveStore.write(game, input);
   }
   currentView = view(game);
   renderer.draw(currentView, events);
+  if (navigating) renderer.revealCursor();
   nextStep(currentView, events);
   return events;
 }
@@ -148,6 +154,11 @@ for (const kind of ['fullscreenchange', 'webkitfullscreenchange']) {
 function nextStep(v, events) {
   clearTimeout(stepTimer);
   stepTimer = null;
+  if (v.reading) {
+    if (document.hidden) return stop();
+    stepTimer = setTimeout(() => { stepTimer = null; run({ type: 'read' }); }, timing.stepMs);
+    return;
+  }
   if (!v.going) return;
   const over = events.some((e) => e && ['death', 'restart', 'descend', 'ascend', 'event'].includes(e.type));
   if (over || v.event || v.inv || v.menu || document.hidden) return stop();
@@ -236,7 +247,7 @@ function dispatch(action) {
       renderer.clearAim();
       return;
   }
-  if (stepTimer || currentView.going) {
+  if (stepTimer || currentView.going || currentView.reading) {
     stop();
     return false;
   }
@@ -304,8 +315,9 @@ bindInput(document.getElementById('screen'), dispatch, { graceMs: timing.graceMs
 
 // Hidden, nothing goes on by itself: no fast move. (input.js drops a gesture under way.)
 document.addEventListener('visibilitychange', () => {
-  if (!document.hidden) return;
-  if (stepTimer || currentView.going) stop();
+  if (document.hidden) {
+    if (stepTimer || currentView.going || currentView.reading) stop();
+  } else saveStore?.checkCurrent().catch(() => {});
 });
 
 window.__likelike = { game, act, view, renderer };

@@ -31,6 +31,7 @@ for (const [name, size, damage] of [...blades, ...weapons]) {
   define(name, 'weapon', size, {
     damage,
     blade: blades.some((row) => row[0] === name),
+    pointed: ['wooden spear', 'spear'].includes(name),
     blunt: ['club', 'mace', 'sledgehammer', 'staff', 'sling'].includes(name),
     wear: 0,
   });
@@ -56,6 +57,7 @@ for (const [color, base, size, damage, element, blunt] of [
     color,
     blunt: !!blunt,
     blade: ['axe', 'dagger', 'knife', 'sickle', 'sword'].includes(base),
+    pointed: base === 'spear',
     wear: 0,
   });
   weaponsByColor[color] = name;

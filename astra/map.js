@@ -183,6 +183,8 @@ function groundMark(g, room, x, y, terrain) {
       color: wall === 'thorny' ? 'deep green' : wall === 'crystalline' ? 'light blue' : null,
     };
   }
+  if (room.kind === 'abyss' && (x === 1 || x === 5 || y === 1 || y === 5) && !featureAt(room, { x, y }))
+    return { name: 'rock ledge', base: 'floor' };
   if (terrain.includes('grass'))
     return { name: terrain, base: 'grass', grass: terrain === 'purplish grass' ? 'purple' : 'plain' };
   if (terrain === 'fire' || terrain === 'burning water') return markGlyph(terrain, '^', 'red');
