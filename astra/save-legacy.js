@@ -21,6 +21,7 @@ export const usesPreFormat17Rules = game => (replayFormats.get(game) ?? Infinity
 export const usesPreFormat18Rules = game => (replayFormats.get(game) ?? Infinity) < 18;
 export const usesPreFormat19Rules = game => (replayFormats.get(game) ?? Infinity) < 19;
 export const usesPreFormat20Rules = game => (replayFormats.get(game) ?? Infinity) < 20;
+export const usesPreFormat21Rules = game => (replayFormats.get(game) ?? Infinity) < 21;
 
 export function withLegacyRules(game, format, replay) {
   const previous = replayFormats.get(game);

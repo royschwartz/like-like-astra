@@ -1,13 +1,17 @@
 // The authored dungeon is compiled into fresh, mutable rooms for each game.
 // A seed changes what happens in play. Every room and every route is placed in FLOORS.
 import { receiveLove } from './resources-body.js';
-import { newItem } from './resources-catalog.js';
-import { usesLegacyRules } from './save-legacy.js';
-import { makeRng } from '../src/rng.js';
+import { goods, newItem } from './resources-catalog.js';
+import { usesLegacyRules, usesPreFormat21Rules } from './save-legacy.js';
+import { directionFrom } from '../src/grid.js';
+import { cutsCorner, NEIGHBOURS } from '../src/path.js';
+import { chance, makeRng } from '../src/rng.js';
+import { TEXT } from '../src/text.js';
 import { FLOORS } from './world-levels.js';
 import {
   addFeature,
   buildGround,
+  cuttableThorns,
   cutThorns,
   environmentAt,
   lightGround,
@@ -464,6 +468,47 @@ export function hasGoldenKey(items) {
       it.kind === 'golden key' || (Array.isArray(it.contents) && hasGoldenKey(it.contents));
   });
 }
+// The blade works from the square beside the growth. Keep the ordinary tap
+// free for walking, and use the star's familiar choices when two cuts are in reach.
+export function thornCuts(g, target) {
+  const blade = g.items.find(it => it.slot === 'hand');
+  if (!blade || (blade.wear ?? 0) >= 3 || !(blade.blade ?? goods[blade.name]?.blade)) return [];
+  const level = g.dungeon.levels[g.depth];
+  const room = level.rooms[g.room];
+  const cuttingWear = blade.name === 'machete' ? 0.05 : blade.name.endsWith('sickle') ? 0.03 : 0;
+  const cuts = [];
+  for (const [dx, dy] of [[0, 0], ...NEIGHBOURS]) {
+    const x = g.x + dx, y = g.y + dy;
+    if (target && (x !== target.x || y !== target.y)) continue;
+    if (cutsCorner(room.tiles, g.x, g.y, dx, dy)) continue;
+    const kind = cuttableThorns(room, x, y, level);
+    if (!kind) continue;
+    const at = { x, y };
+    cuts.push({
+      label: kind + ' · ' + directionFrom(g, at),
+      at,
+      ground: { x, y, kind, key: 'cut', label: 'cut thorns' },
+      color: 'deep-green',
+      run: () => ({
+        turns: cuttingWear ? 2 : 6,
+        effort: 'work',
+        complete() {
+          if (blade.slot !== 'hand' || (blade.wear ?? 0) >= 3 || !cutThorns(room, x, y, level)) return;
+          g.logLine('you cut back the thorns');
+          if (cuttingWear) {
+            g.cuttingRng ??= makeRng((g.seed ^ 0xc071) >>> 0);
+            if (chance(g.cuttingRng, cuttingWear)) {
+              blade.wear = (blade.wear ?? 0) + 1;
+              if (blade.wear === 3) g.logLine(TEXT.log.breaks(blade.name, TEXT.condition.broken), 'bad');
+            }
+          }
+        },
+      }),
+    });
+  }
+  return cuts;
+}
+
 export function environmentActions(g, target) {
   const room = g.dungeon.levels[g.depth]?.rooms[g.room];
   if (!room) return [];
@@ -600,6 +645,14 @@ export function environmentActions(g, target) {
         return 1;
       });
   }
+  const oldCut = usesPreFormat21Rules(g);
+  if (!oldCut) {
+    const cuts = thornCuts(g, target);
+    if (cuts.length === 1) result.push({ ...cuts[0], label: 'cut thorns' });
+    if (cuts.length > 1) result.push({
+      label: 'cut thorns', color: 'deep-green', run: () => ({ page: { id: 'cutThorns' } }),
+    });
+  }
   const held = g.items.find((it) => it.slot === 'hand');
   const square = target ?? { x: g.x, y: g.y };
   if (held && nearby(g, square)) {
@@ -609,7 +662,7 @@ export function environmentActions(g, target) {
       ['thorns', 'brambles'].includes(t) ||
       (t === 'wall' && room.wall === 'thorny' && !room.cutWall.includes(y * 7 + x))
     ) {
-      if ((held.wear ?? 0) < 3 && /sword|knife|dagger|axe|machete|sickle|hatchet/.test(held.name))
+      if (oldCut && (held.wear ?? 0) < 3 && /sword|knife|dagger|axe|machete|sickle|hatchet/.test(held.name))
         offer('cut thorns', square, () => {
           cutThorns(room, x, y);
           return { turns: 2, effort: 'work' };
