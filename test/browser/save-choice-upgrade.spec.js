@@ -15,6 +15,7 @@ const v11 = '2626d157290530597fa1bfb2e2e1a1ff6eba0bca';
 const v12 = '5ecf5c6786fb29d351ec9e79ada0e33dea3354bf';
 const v13 = '378adb000a54d58db64f2a6edcf3afe0f65117c5';
 const v14 = 'efbf77b8cfa2d7a4d6c13ae71c0cc3810e3993be';
+const v15 = '32eb21a1c0b05f90a8c2b7baaf7391f2cd20abe6';
 const types = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.woff2': 'font/woff2', '.png': 'image/png' };
 
 async function oldFile(file, revision) {
@@ -26,10 +27,86 @@ async function oldFile(file, revision) {
     [v12]: process.env.ASTRA_V12_DIR,
     [v13]: process.env.ASTRA_V13_DIR,
     [v14]: process.env.ASTRA_V14_DIR,
+    [v15]: process.env.ASTRA_V15_DIR,
   }[revision];
   if (directory) return readFile(resolve(directory, file));
   const result = await git('git', ['show', revision + ':' + file], { cwd: root, encoding: 'buffer', maxBuffer: 16 * 1024 * 1024 });
   return result.stdout;
+}
+
+function toadState(page) {
+  return page.evaluate(() => {
+    const g = window.__likelike.game;
+    return {
+      turn: g.turn, at: [g.depth, g.room, g.x, g.y], energy: g.energy, hp: g.hp,
+      toads: g.dungeon.levels[1].animals.filter(a => a.id === 1 || a.id === 2)
+        .map(a => ({ id: a.id, x: a.x, y: a.y, state: a.state, awakeAt: a.awakeAt, hp: a.hp })),
+    };
+  });
+}
+
+// These are the naturally placed animals. Walk to them from the bedroom on the
+// old release, which named only the first animal on the HUD and abilities page.
+for (const surface of ['HUD', 'abilities', 'second toad', 'saved cursor']) {
+  test('V15 keeps the original toad selected by the ' + surface, async ({ page, context }) => {
+    await oldClient(page, v15);
+    // An ordinary launch uses Date.now() for its seed and writes to IndexedDB.
+    await page.clock.setFixedTime(830 * 2147483647 + 382);
+    await wake(page);
+    const square = (x, y) => page.locator('#map [data-cell="' + (7 * y + x) + '"]');
+    await openTile(page, 'hole', 'hole');
+    await choose(page, 'jump down');
+    await page.waitForFunction(() => window.__likelike.game.depth === 1 && !window.__likelike.renderer.busy());
+    await square(3, 6).tap();
+    await page.waitForFunction(() => window.__likelike.game.room === 7 && !window.__likelike.renderer.busy());
+    await square(2, 2).tap();
+    await expect(page.getByRole('button', { name: 'wake', exact: true })).toBeVisible();
+    if (surface === 'second toad') await square(3, 3).tap();
+    else if (surface !== 'HUD') await page.getByRole('button', { name: 'abilities', exact: true }).tap();
+    const oldWake = page.getByRole('button', { name: 'wake', exact: true });
+    await expect(oldWake).toHaveCount(1);
+    const before = await toadState(page);
+    expect(before.at).toEqual([1, 7, 2, 2]);
+    expect(before.toads.map(a => [a.id, a.x, a.y, a.state])).toEqual([[1, 2, 3, 'sleeping'], [2, 3, 3, 'sleeping']]);
+    let accepted;
+    if (surface === 'saved cursor') {
+      await page.keyboard.press('ArrowDown');
+      await expect(event(page).locator('button.cursor')).toHaveAccessibleName('wake');
+      await page.waitForFunction(() => !sessionStorage.getItem('likelike.astra.uncommitted'));
+      await page.close();
+    } else {
+      await page.waitForFunction(() => !sessionStorage.getItem('likelike.astra.uncommitted'));
+      const holder = await context.newPage();
+      await holdDatabase(holder);
+      await oldWake.tap();
+      accepted = await toadState(page);
+      expect(accepted.turn).toBe(before.turn + 1);
+      const selected = surface === 'second toad' ? 1 : 0;
+      expect(accepted.toads[selected].awakeAt).toBe(0);
+      expect(accepted.toads[1 - selected]).toEqual(before.toads[1 - selected]);
+      const journal = await pendingJournal(page);
+      expect(journal.choiceFormat).toBe(6);
+      const input = journal.actions.at(-1);
+      expect(input.choice?.label ?? input.id ?? input.shortcut).toBe('wake');
+      await page.close();
+      expect(await holder.evaluate(() => window.lastCommittedTurn)).toBe(before.turn);
+      await holder.evaluate(() => window.releaseGameStore());
+    }
+    const current = await context.newPage();
+    await current.goto('/');
+    await current.waitForFunction(() => !!window.__likelike);
+    if (accepted) expect(await toadState(current)).toEqual(accepted);
+    else {
+      const selected = event(current).locator('button.cursor');
+      await expect(selected).toHaveAccessibleName('wake · south');
+      await expect(event(current).getByRole('button', { name: 'wake · southeast', exact: true })).toBeVisible();
+      await selected.tap();
+      const after = await toadState(current);
+      expect(after.turn).toBe(before.turn + 1);
+      expect(after.toads[0].awakeAt).toBe(0);
+      expect(after.toads[1]).toEqual(before.toads[1]);
+    }
+  });
 }
 
 async function oldJars(page, revision, surface) {
