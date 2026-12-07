@@ -1,22 +1,37 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { act, newGame, view } from '../astra/game.js';
+import { withLegacyRules } from '../astra/save-legacy.js';
 import { journeyAction, journeyTokens } from './fixtures/astra-journeys.js';
 
-for (const seed of [27, 137]) {
+function win(g, seed, garment, finalTurn, format) {
+  const depths = new Set([g.depth]);
+  let original;
+  for (const token of journeyTokens(seed, format)) {
+    const event = token.startsWith('[') ? view(g).event : null;
+    const events = act(g, journeyAction(token, event));
+    assert.ok(!events.some(e => e.type === 'death'), 'Died on turn ' + g.turn + ' after ' + token);
+    if (g.depth === 0 && token === '[' + garment + ']')
+      original = g.items.find(it => it.name === garment && it.slot === 'worn');
+    depths.add(g.depth);
+  }
+  assert.deepEqual([...depths], Array.from({ length: 13 }, (_, i) => i));
+  assert.deepEqual(g.crowns, [true, true, true]);
+  assert.deepEqual(g.lords.map(l => l.state), ['dead', 'dead', 'dead']);
+  assert.deepEqual([g.depth, g.room, g.ended, g.turn], [12, 4, 'won', finalTurn]);
+  assert.ok(g.hp > 0);
+  assert.ok(original && g.items.includes(original), 'Still wearing the garment from the bedroom closet');
+  assert.deepEqual([original.slot, original.wear], ['worn', format === 18 ? 0 : 1]);
+}
+
+for (const [seed, garment, finalTurn] of [[27, 'pants', 749], [137, 'belt + holster', 582]]) {
   test('Astra can be won from bed using player actions alone, seed ' + seed, () => {
-    const g = newGame({ seed });
-    const depths = new Set([g.depth]);
-    for (const token of journeyTokens(seed)) {
-      const event = token.startsWith('[') ? view(g).event : null;
-      const events = act(g, journeyAction(token, event));
-      assert.ok(!events.some(e => e.type === 'death'), 'Died on turn ' + g.turn + ' after ' + token);
-      depths.add(g.depth);
-    }
-    assert.deepEqual([...depths], Array.from({ length: 13 }, (_, i) => i));
-    assert.deepEqual(g.crowns, [true, true, true]);
-    assert.deepEqual(g.lords.map(l => l.state), ['dead', 'dead', 'dead']);
-    assert.deepEqual([g.depth, g.room, g.ended], [12, 4, 'won']);
-    assert.ok(g.hp > 0);
+    win(newGame({ seed }), seed, garment, finalTurn, 19);
+  });
+
+  test('a format-18 victory keeps the original ' + garment + ' in good condition, seed ' + seed, () => {
+    const rules = {};
+    const g = withLegacyRules(rules, 18, () => newGame({ seed }, rules));
+    withLegacyRules(g, 18, () => win(g, seed, garment, finalTurn, 18));
   });
 }

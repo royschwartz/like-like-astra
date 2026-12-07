@@ -601,7 +601,7 @@ test('setting a limb uses the selected stick and preserves unrelated sticks', ()
   finish(g, takeAction(inventoryActions(g, tape), 'set broken leg · staff'));
   assert.ok(!g.items.includes(staff));
   assert.ok(g.items.includes(torch));
-  assert.ok(attributes(g).includes('broken leg [set]'));
+  assert.ok(attributes(g).includes('broken bone [set]'));
   assert.equal(tape.uses, 3);
 });
 
