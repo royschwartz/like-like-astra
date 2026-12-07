@@ -150,6 +150,10 @@ function setSlot(it, slot) {
   if (it.lit && slot !== 'hand') it.lit = false;
   it.slot = slot;
 }
+function enclose(holder, entry) {
+  (holder.contents ??= []).push(entry);
+  if (holder.name === 'plastic bag') holder.size = 'large';
+}
 function openPack(g, it) {
   if (it.kind !== 'pack' || !it.contents) return;
   for (const entry of it.contents) {
@@ -185,7 +189,7 @@ export function takeItem(g, it, wording = TEXT.log.take) {
   delete it.laidByPlayer;
   if (slot === 'bag') {
     const holder = handBag(g.items);
-    (holder.contents ??= []).push({ item: it });
+    enclose(holder, { item: it });
     delete it.slot;
     if (it.lit) it.lit = false;
   } else {
@@ -278,7 +282,7 @@ export function resettle(g) {
     );
     if (to === 'bag') {
       stowItem(g, it);
-      (handBag(g.items).contents ??= []).push({ item: it });
+      enclose(handBag(g.items), { item: it });
     } else if (to) setSlot(it, to);
     else if (removeItem(g, it)) {
       loose(g, it);
@@ -321,7 +325,7 @@ function changeDress(g, it) {
     if (to === 'bag') {
       const bag = handBag(g.items);
       stowItem(g, it);
-      (bag.contents ??= []).push({ item: it });
+      enclose(bag, { item: it });
     } else setSlot(it, to);
     g.logLine?.(TEXT.log.takeOff(itemName(it)));
   } else {
@@ -361,7 +365,7 @@ function equip(g, it) {
     if (to === 'bag') {
       const holder = handBag(g.items);
       stowItem(g, it);
-      (holder.contents ??= []).push({ item: it });
+      enclose(holder, { item: it });
     } else setSlot(it, to);
     g.logLine?.(TEXT.log.putAway(itemName(it)));
   } else {
@@ -472,6 +476,7 @@ export function holderContents(g, holder) {
 }
 export function canStore(g, holder, it) {
   if (!g.items.includes(holder) || !g.items.includes(it) || it === holder || it.slot === 'worn') return false;
+  if (isFoldedBag(g, holder) && holder.slot !== 'hand' && hand(g) && hand(g) !== it) return false;
   if (holder.kind === 'pack' && holder.slot === 'worn')
     return !['pack', 'strap'].includes(it.slot) && !!firstFit(g, it, ['pack', 'strap']);
   return roomIn(g, holder, it);
@@ -481,7 +486,8 @@ export function storeCarried(g, holder, it) {
   if (holder.kind === 'pack' && holder.slot === 'worn') setSlot(it, firstFit(g, it, ['pack', 'strap']));
   else {
     stowItem(g, it);
-    (holder.contents ??= []).push({ item: it, slot: 'pack' });
+    if (isFoldedBag(g, holder)) setSlot(holder, 'hand');
+    enclose(holder, { item: it, slot: 'pack' });
   }
   g.logLine?.(TEXT.log.putIn(itemName(it), itemName(holder)));
   return Number(!!holder.bag || holder.kind === 'pack');
@@ -491,10 +497,19 @@ export function retrieveCarried(g, holder, it) {
   if (index < 0 || !g.items.includes(holder)) return 0;
   const place = firstFit(g, it, destinations(g, it));
   if (!place || (place === 'bag' && hand(g) === holder)) {
-    g.logLine?.(TEXT.log.handsFull);
-    return 0;
+    // The last thing can trade places with its bag if the empty bag will fit.
+    const canFold = holder.name === 'plastic bag' && holder.slot === 'hand' &&
+      holder.contents.length === 1 && !usesPreFormat9Rules(g);
+    const bagSlot = canFold && firstFit(g, it, ['hand'], holder) &&
+      firstFit(g, { ...holder, size: 'tiny', contents: [] }, ['pocket', 'pack'], holder);
+    if (!bagSlot) {
+      g.logLine?.(TEXT.log.handsFull);
+      return 0;
+    }
+    setSlot(holder, bagSlot);
   }
   holder.contents.splice(index, 1);
+  if (holder.name === 'plastic bag' && !holder.contents.length && !usesPreFormat9Rules(g)) holder.size = 'tiny';
   takeItem(g, it);
   return Number(!!holder.bag || holder.kind === 'pack');
 }

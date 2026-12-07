@@ -125,7 +125,7 @@ for (const [name, capacity, straps] of [
 // are the item table's, in ordinary places (six tiny things per place).
 for (const [name, size, count, upTo, bag, mediumCost] of [
   ['sack', 'large', 10, 'medium', true],
-  ['plastic bag', 'large', 2, 'medium', true, 2],
+  ['plastic bag', 'tiny', 2, 'medium', true, 2],
   ['cooler', 'large', 4, 'medium', true],
   ['bucket', 'large', 4, 'medium', true],
   ['box', 'small', 6, 'tiny', false],
