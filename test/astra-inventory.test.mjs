@@ -423,7 +423,7 @@ test('swapping garments and rewearing a loaded pack preserve their occupants', (
     shirt = newItem('shirt'),
     other = newItem('stained shirt'),
     pack = newItem('backpack'),
-    food = newItem('bread');
+    food = newItem('sandwich');
   for (const it of [pack, shirt, other, food]) takeItem(g, it);
   const torch = newItem('torch');
   takeItem(g, torch);
@@ -443,7 +443,7 @@ test('swapping garments and rewearing a loaded pack preserve their occupants', (
 test('throw targets through the map from a pocket, cancels freely, and keeps the same object below a hole', () => {
   const g = start(),
     pants = newItem('pants'),
-    food = newItem('bread', { age: 17 }),
+    food = newItem('sandwich', { age: 17 }),
     rope = newItem('rope');
   for (const it of [pants, rope, food]) takeItem(g, it);
   const hole = room(g).features.find((f) => f.kind === 'hole');
@@ -452,12 +452,12 @@ test('throw targets through the map from a pocket, cancels freely, and keeps the
   act(g, { type: 'menu', id: 'act' });
   choose(g, 'throw');
   assert.ok(!event(g).options.some((o) => o.label === 'pants'));
-  choose(g, 'bread');
+  choose(g, 'sandwich');
   act(g, { type: 'back' });
   assert.equal(g.turn, turn);
   assert.equal(food.slot, 'pocket');
   act(g, { type: 'menu', id: 'inv' });
-  choose(g, 'bread');
+  choose(g, 'sandwich');
   choose(g, 'throw');
   const events = act(g, { type: 'travel', x: hole.x, y: hole.y });
   assert.deepEqual(

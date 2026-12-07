@@ -1,4 +1,4 @@
-import { goods, newItem, normalizeItem } from './resources-catalog.js';
+import { goods, newItem, normalizeItem, wasPocketSupply } from './resources-catalog.js';
 import { materials } from './resources-matter.js';
 import { book } from './resources-magic.js';
 
@@ -164,7 +164,6 @@ function restoreItem(it) {
     it.description ??= newItem(it.name).description;
   }
   if (base?.holds) it.holds ??= base.holds;
-  for (const child of it.contents ?? []) restoreItem(child.item);
 }
 function addSupplies(g, supplies) {
   for (const [depth, id, x, y, names] of supplies) {
@@ -175,14 +174,24 @@ function addSupplies(g, supplies) {
     for (const name of names) if (!box.items.some((it) => it.name === name)) box.items.push(newItem(name));
   }
 }
-function restoreItemProperties(g) {
-  for (const it of g.items) restoreItem(it);
+function visitGear(g, visit) {
+  function visitItem(it) {
+    if (!it) return;
+    visit(it);
+    for (const child of it.contents ?? []) visitItem(child.item);
+  }
+  for (const it of g.items) visitItem(it);
+  for (const lord of g.lords ?? []) {
+    for (const it of lord.goods ?? []) visitItem(it);
+    for (const it of lord.bought ?? []) visitItem(it);
+  }
   for (const level of g.dungeon.levels) {
     if (!level) continue;
+    for (const animal of level.animals ?? []) visitItem(animal.carried);
     for (const room of Object.values(level.rooms))
       for (const feature of room.features) {
-        restoreItem(feature.item);
-        for (const it of feature.items ?? []) restoreItem(it);
+        visitItem(feature.item);
+        for (const it of feature.items ?? []) visitItem(it);
       }
   }
 }
@@ -196,11 +205,9 @@ function restoreFirstSupplies(g) {
     worms.growAt = Math.min(worms.growAt ?? Infinity, (g.dungeon.levels[1].rooms[1].localTurn ?? 0) + 60);
   }
 }
-export function restoreCarrying(g) {
-  if (g.carryRevision >= 3) return;
-  if (!(g.carryRevision >= 2)) {
-    restoreItemProperties(g);
-    if (!(g.carryRevision >= 1)) restoreFirstSupplies(g);
+function restoreSupplies(g, previous) {
+  if (previous < 2) {
+    if (previous < 1) restoreFirstSupplies(g);
     addSupplies(g, LIGHT_SUPPLIES);
   }
   addSupplies(g, [[2, 8, 2, 2, ['hand net']]]);
@@ -216,7 +223,17 @@ export function restoreCarrying(g) {
       growAt: (tower.localTurn ?? 0) + 300,
       regrow: 300,
     });
-  g.carryRevision = 3;
+}
+export function restoreCarrying(g) {
+  const previous = g.carryRevision ?? 0;
+  if (previous >= 4) return;
+  if (previous < 3) restoreSupplies(g, previous);
+  visitGear(g, it => {
+    if (previous < 2) restoreItem(it);
+    if (wasPocketSupply(it)) it.size = 'medium';
+    if (it.name === 'plastic bag') it.size = it.contents?.length ? 'large' : 'tiny';
+  });
+  g.carryRevision = 4;
 }
 export function populateResources(g) {
   for (const level of Object.values(g.dungeon.levels))

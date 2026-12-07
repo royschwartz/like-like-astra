@@ -1,7 +1,7 @@
 import { chamberLedge } from './chamber.js';
 import { fixtureBlocks, landingDescription, lighting } from './map.js';
 import { bodies, occupies } from './life-space.js';
-import { collectGround, loose, pickupSlot, removeItem } from './resources-carry.js';
+import { carrySize, collectGround, loose, pickupSlot, removeItem } from './resources-carry.js';
 import { chance } from '../src/rng.js';
 import { directionFrom } from '../src/grid.js';
 import { CONFIG } from '../src/config.js';
@@ -256,11 +256,11 @@ function jumpDown(g, hole) {
 
 // A satchel fits between the walls. Equipment tied outside a pack still
 // occupies space, even though it has left the player's hand.
-const isLarge = (it) => ['large', 'extra large'].includes(it.size);
-const outsideGear = (it) => ['hand', 'strap', 'holster'].includes(it.slot) && isLarge(it);
+const outsideGear = (g, it) =>
+  ['hand', 'strap', 'holster'].includes(it.slot) && ['large', 'extra large'].includes(carrySize(g, it));
 export function narrowLoad(g) {
   return g.items.some(
-    (it) => outsideGear(it) || (it.kind === 'pack' && it.slot === 'worn' && it.name !== 'satchel'),
+    (it) => outsideGear(g, it) || (it.kind === 'pack' && it.slot === 'worn' && it.name !== 'satchel'),
   );
 }
 function climbCost(stairs, way, gear, below) {
@@ -460,7 +460,7 @@ export function travelActions(g, target) {
           g.logLine('too wide to pass');
           return 0;
         }
-        if (f.way === 'wheel' && g.items.filter(outsideGear).length > 1) {
+        if (f.way === 'wheel' && g.items.filter((it) => outsideGear(g, it)).length > 1) {
           g.logLine('one large thing fits in the bucket');
           return 0;
         }
@@ -482,7 +482,7 @@ export function travelActions(g, target) {
             }
             const parted = wears && !useClimb(g, climb, f, other);
             const pullUp = attachedHook && !below && !parted;
-            const slide = f.way === 'slope' && g.items.some(outsideGear) && chance(g.rng, 0.05);
+            const slide = f.way === 'slope' && g.items.some((it) => outsideGear(g, it)) && chance(g.rng, 0.05);
             if (f.way === 'wheel' || f.way === 'slope') soundAt(g.dungeon.levels[g.depth], g.room, slide);
             if (slide) {
               delete f.way;

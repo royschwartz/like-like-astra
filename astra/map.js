@@ -134,6 +134,10 @@ export function corpseName(f) {
   return f.name + ' ' + corpse;
 }
 
+export function litGroundItem(item) {
+  return item.lit && (item.kind === 'dynamite' || (item.kind === 'light' && (item.fuel ?? 1) > 0));
+}
+
 function looseItemMark(it, name) {
   const kind = it.kind;
   const condition = brokenWord(it);
@@ -155,12 +159,12 @@ function looseItemMark(it, name) {
   }
   if (it.color && (it.element || goods[it.name]?.element || kind === 'book' || kind === 'meat'))
     return markGlyph(label, itemSigns[kind], it.color);
-  const lit = it.lit && (kind === 'dynamite' || (kind === 'light' && (it.fuel ?? 1) > 0));
+  const lit = litGroundItem(it);
   const ink = lit ? 'flame' : itemInks[it.name] ?? usualInk[kind] ?? 'chalk';
   return inkGlyph(label, itemSigns[kind], ink);
 }
 
-function featureMark(f, g) {
+function featureMark(f, g, observing = false) {
   const name = f.kind === 'ceiling' ? 'hole above' : nameOf(f),
     it = f.item;
   if (f.kind === 'corpse' || f.kind === 'carcass') {
@@ -205,7 +209,11 @@ function featureMark(f, g) {
     const label = ['sluice', 'drain'].includes(f.kind) ? name + ', ' + (f.open ? 'open' : 'shut') : name;
     return markGlyph(label, facilitySigns[f.kind], f.color ?? (f.battery ? 'light yellow' : 'white'));
   }
-  if (it) return looseItemMark(it, name);
+  if (it) {
+    const mark = looseItemMark(it, name);
+    if (observing && litGroundItem(it)) mark.name += ', lit';
+    return mark;
+  }
   return {
     name: f.kind === 'drain' ? name + ', ' + (f.open ? 'open' : 'shut') : name,
     glyph: characters[f.kind] ?? name[0],
@@ -379,25 +387,29 @@ export function vision(g, illumination) {
     (v, i) => v && Math.max(Math.abs(g.x - (i % 7)), Math.abs(g.y - Math.floor(i / 7))) <= 1,
   );
 }
-function roomMark(g, room, x, y) {
-  if (g.fuse?.depth === g.depth && g.fuse.room === g.room && g.fuse.x === x && g.fuse.y === y)
+export function fuseAt(g, x, y) {
+  return g.fuse?.depth === g.depth && g.fuse.room === g.room && g.fuse.x === x && g.fuse.y === y;
+}
+
+function roomMark(g, room, x, y, observing = false) {
+  if (fuseAt(g, x, y))
     return inkGlyph('dynamite, lit', '/', 'flame');
   const f = featureAt(room, { x, y });
   if (f?.kind === 'hole' && f.hatch?.shut) {
     const onLid = room.features.find((p) => p.kind === 'item' && p.x === x && p.y === y);
     if (onLid) {
-      const mark = featureMark(onLid, g);
+      const mark = featureMark(onLid, g, observing);
       return { ...mark, name: mark.name + ' · hatch, shut' };
     }
   }
   const m =
     f && !f.depleted && !((f.stock?.count ?? 1) <= 0)
-      ? featureMark(f, g)
+      ? featureMark(f, g, observing)
       : groundMark(g, room, x, y, room.tiles[y * 7 + x]);
   if (fixtureBlocks(f)) m.obstacle = true;
   if (m.obstacle || f?.kind === 'stairsUp' || f?.kind === 'stairsDown') {
     for (const drop of room.features) {
-      if (drop.kind === 'item' && drop.x === x && drop.y === y) m.name += ' · ' + featureMark(drop, g).name;
+      if (drop.kind === 'item' && drop.x === x && drop.y === y) m.name += ' · ' + featureMark(drop, g, observing).name;
     }
   }
   return m;
@@ -473,18 +485,21 @@ export function landingDescription(g, x, y) {
   const fixture = room.features.find((f) => f.x === x && f.y === y && f.kind !== 'ceiling' && !f.depleted);
   return fixture ? featureMark(fixture, g).name + ' · ' + ground : ground;
 }
-export function squareDescription(g, x, y) {
+export function squareDescription(g, x, y, ground) {
   const room = roomOf(g),
     i = y * 7 + x;
   const feature = featureAt(room, { x, y });
-  const words = [roomMark(g, room, x, y).name];
+  const words = [roomMark(g, room, x, y, true).name];
   const gap = room.passages[gateSide(x, y)];
   if (gap?.kind === 'secret' && gap.closed && Math.max(Math.abs(g.x - x), Math.abs(g.y - y)) <= 1)
     words.push('a draught through the stone');
-  if (feature?.kind === 'item') {
-    if (feature.item.lit && (feature.item.fuel ?? 1) > 0) words.push('lit');
-    words.push(groundMark(g, room, x, y, room.tiles[i]).name);
+  const fuse = fuseAt(g, x, y);
+  if (!fuse) {
+    if (feature?.kind === 'bridge') words.push('lying');
+    if (feature?.kind === 'refrigerator' && (feature.battery?.charges ?? feature.charges) > 0) words.push('running');
   }
+  if (fuse || ['item', 'bridge', 'trap', 'sprung trap', 'refrigerator'].includes(feature?.kind))
+    words.push(ground ?? groundMark(g, room, x, y, room.tiles[i]).name);
   if (room.tiles[i] !== 'wall' && room.tiles[i] !== 'passage') {
     const air = airOver(room, i, g.dungeon.levels[g.depth].elapsed ?? 0);
     if (air) words.push(air.name);

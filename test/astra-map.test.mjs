@@ -377,3 +377,33 @@ test('an open passage shows a trail of cave stones across the gap on either axis
   assert.notEqual(east.mask, north.mask);
   assert.equal(paintAstra({ ...cells[27], state: 'unknown' }, 6, 3, env).mask, undefined);
 });
+
+test('holding on an active floor fixture names its current state and the ground underneath', () => {
+  const g = setup(1, 4, 3, 3);
+  const room = roomOf(g);
+  const x = 3, y = 2;
+  room.tiles[y * 7 + x] = 'tile';
+  const observe = () => {
+    act(g, { type: 'observe', x, y });
+    return g.log.at(-1).text;
+  };
+  for (const [feature, expected] of [
+    [{ kind: 'trap', name: 'jaw trap' }, 'jaw trap, set, plain tile'],
+    [{ kind: 'sprung trap', name: 'jaw trap' }, 'jaw trap, sprung, plain tile'],
+    [{ kind: 'bridge', gear: newItem('wooden ladder') }, 'wooden ladder, lying, plain tile'],
+    [{ kind: 'refrigerator', battery: newItem('battery', { charges: 2 }) }, 'refrigerator, running, plain tile'],
+    [{ kind: 'refrigerator', battery: newItem('battery', { charges: 0 }) }, 'refrigerator, plain tile'],
+  ]) {
+    const target = { ...feature, x, y };
+    room.features.push(target);
+    assert.equal(observe(), expected);
+    room.features.splice(room.features.indexOf(target), 1);
+  }
+  const lid = { kind: 'hole', hatch: { shut: true }, x, y };
+  const candle = { kind: 'item', item: newItem('candle', { lit: true }), x, y };
+  room.features.push(lid, candle);
+  assert.equal(observe(), 'candle, lit · hatch, shut');
+  room.features.splice(room.features.indexOf(lid), 2);
+  g.fuse = { depth: g.depth, room: g.room, x, y, turns: 4 };
+  assert.equal(observe(), 'dynamite, lit, plain tile');
+});

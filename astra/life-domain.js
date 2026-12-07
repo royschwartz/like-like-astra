@@ -3,7 +3,7 @@ import { chance, pick, shuffle } from '../src/rng.js';
 import { CONFIG } from '../src/config.js';
 import { TEXT } from '../src/text.js';
 import { affect, baseStat, bodyStats, incomingHitChance, loadResidue, outgoingDamage, receiveLove, status } from './resources-body.js';
-import { takeItem, removeItem, itemName } from './resources-carry.js';
+import { takeItem, removeItem, itemName, carrySize } from './resources-carry.js';
 import { newItem } from './resources-catalog.js';
 import { doseAnimal } from './resources-matter.js';
 export { lordPageLines } from './life-lord-words.js';
@@ -474,7 +474,7 @@ function canOffer(it) {
 function sale(g, lord, item, withContents = false) {
   const name = itemName(item);
   const loaded = contentsOfSale(item).length > 0;
-  const valuable = item.element || ['large', 'extra large'].includes(item.size);
+  const valuable = item.element || ['large', 'extra large'].includes(carrySize(g, item));
   const price = item.wear >= 3 ? 1 : valuable ? 3 : 2;
   return {
     label: loaded && !withContents

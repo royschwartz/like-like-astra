@@ -67,3 +67,70 @@ test('the remaining walk shrinks after release and clears on interruption or ent
   await expect.poll(() => page.evaluate(() => __likelike.game.room)).toBe(5);
   await expect(map.locator('.trail, .aim')).toHaveCount(0);
 });
+
+test('holding on the kitchen floor reports a burning candle and a torch that went out', async ({ page, browserName }) => {
+  await wake(page, '/?seed=382');
+  const settled = () => page.waitForFunction(() => !__likelike.game.going && !__likelike.renderer.busy());
+  const cell = (x, y) => page.locator('#map [data-cell="' + (7 * y + x) + '"]');
+  const tap = async (x, y) => {
+    await cell(x, y).tap();
+    await settled();
+  };
+  const inventory = async name => {
+    await tile(page, 'you').tap();
+    await choose(page, name);
+  };
+  const hold = async (x, y, line) => {
+    await settled();
+    const bounds = await cell(x, y).boundingBox();
+    const point = { x: bounds.x + bounds.width / 2, y: bounds.y + bounds.height / 2 };
+    const cdp = browserName === 'chromium' ? await page.context().newCDPSession(page) : null;
+    if (cdp) {
+      await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [point] });
+    } else {
+      // WebKit exposes only tap on the touchscreen. Send the same press and
+      // release to the board's pointer listener for its long-press timer.
+      await cell(x, y).dispatchEvent('pointerdown', {
+        pointerId: 9, pointerType: 'touch', isPrimary: true, button: 0, clientX: point.x, clientY: point.y,
+      });
+    }
+    try {
+      await expect(page.locator('#log')).toContainText(line);
+    } finally {
+      if (cdp) {
+        await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+        await cdp.detach();
+      } else await cell(x, y).dispatchEvent('pointerup', {
+        pointerId: 9, pointerType: 'touch', isPrimary: true, button: 0, clientX: point.x, clientY: point.y,
+      });
+    }
+  };
+
+  await tap(3, 1);
+  await choose(page, 'pants');
+  await choose(page, 'belt + holster');
+  await choose(page, 'back');
+  await tap(5, 2);
+  await choose(page, 'torch');
+  await choose(page, 'back');
+  await tap(3, 4);
+  await choose(page, 'jump down');
+  await settled();
+  await tap(0, 3);
+  await tap(2, 1);
+  await choose(page, 'candle');
+  await choose(page, 'matches');
+  await choose(page, 'back');
+  for (const [name, y, expected] of [
+    ['candle', 2, 'candle, lit, plain tile'],
+    ['torch', 3, 'torch, plain tile'],
+  ]) {
+    await inventory(name);
+    await choose(page, 'equip');
+    await choose(page, 'light it');
+    await inventory(name);
+    await choose(page, 'drop');
+    await tap(3, y + 1);
+    await hold(3, y, expected);
+  }
+});

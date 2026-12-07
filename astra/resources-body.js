@@ -10,7 +10,7 @@ import {
   keepsStill,
 } from './resources-conditions.js';
 import { visibleHostile } from './perception.js';
-import { here, resettle } from './resources-carry.js';
+import { carrySize, here, resettle } from './resources-carry.js';
 import { normalizeItem } from './resources-catalog.js';
 import { usesLegacyRules } from './save-legacy.js';
 
@@ -363,7 +363,7 @@ export function tickPhysiology(g, effort = 'wait') {
   }
   if (effort === 'move' || effort === 'hardStep') {
     g.stepsWorked +=
-      effort === 'hardStep' || g.items.some((i) => i.slot === 'hand' && i.size === 'large') ? 4 : 1;
+      effort === 'hardStep' || g.items.some((i) => i.slot === 'hand' && carrySize(g, i) === 'large') ? 4 : 1;
     if (g.stepsWorked >= 20) {
       spent = 1;
       g.stepsWorked -= 20;
