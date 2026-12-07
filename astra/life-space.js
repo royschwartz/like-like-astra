@@ -6,6 +6,11 @@ export const MEALS = { small: 1, medium: 3, large: 8 };
 export const distance = (a, b) => Math.max(Math.abs(a.x - b.x), Math.abs(a.y - b.y));
 export const occupies = (e, x, y) =>
   x >= e.x && y >= e.y && x < e.x + (e.width || 1) && y < e.y + (e.height || 1);
+export function creatureTarget(e, label) {
+  const key = e.kind === 'lord' ? 'lord-' + e.slot : 'animal-' + e.depth + '-' + e.id;
+  return { key, x: e.x, y: e.y, label };
+}
+
 export const living = (entity) => entity.hp > 0;
 export const isWater = (tile) => /water|pool|stream|flood|drowned|awash/.test(tile);
 

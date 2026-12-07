@@ -6,7 +6,7 @@ import { los } from '../src/fov.js';
 import { int, pick, chance } from '../src/rng.js';
 import { takeItem } from './resources-carry.js';
 import { materials } from './resources-matter.js';
-import { distance, free, swallow } from './life-space.js';
+import { creatureTarget, distance, free, swallow } from './life-space.js';
 
 const at = (a, b) => a.x === b.x && a.y === b.y;
 const tile = (room, p) => room.tiles[p.y * 7 + p.x];
@@ -53,6 +53,7 @@ export function firstEncounter(g, animal, { strike, back }) {
       action(words.attack, strike),
     );
   }
+  for (const option of options) option.creature = creatureTarget(animal, option.label);
   options.push({ label: TEXT.menu.back, kind: 'back', assumed: true, run: back });
   return {
     event: {

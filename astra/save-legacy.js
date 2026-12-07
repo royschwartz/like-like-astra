@@ -2,6 +2,8 @@
 // the player's input. The restored game uses the current rules for its next turn.
 const replayFormats = new WeakMap();
 
+export const usesOldCreatureChoices = game => (replayFormats.get(game) ?? Infinity) < 7;
+
 export const usesLegacyRules = game => (replayFormats.get(game) ?? Infinity) < 2;
 export const usesOldClimbingRules = game => (replayFormats.get(game) ?? Infinity) < 3;
 export const usesOldHookRules = game => (replayFormats.get(game) ?? Infinity) < 4;
