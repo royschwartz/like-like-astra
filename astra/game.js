@@ -953,7 +953,12 @@ export function view(g) {
     mood: g.mood,
     context: { label: '' },
     abilities: g.activity ? [{ id: 'stop', label: g.activity.kind === 'read' ? 'stop reading' : 'break off', color: 'white', place: 0 }] : opts.flatMap((a, place) =>
-      a ? [{ id: a.label, label: a.label, color: abilityColor(a), place, ...(a.shaft && { shaft: a.shaft }) }] : [],
+      a ? [{
+        id: a.label, label: a.label, color: abilityColor(a), place,
+        ...(a.shaft && { shaft: a.shaft }),
+        ...(a.ground && { ground: a.ground }),
+        ...(a.pool && { pool: a.pool }),
+      }] : [],
     ),
     sense: !g.page ? senseControl(g, room) : null,
     waitColor,

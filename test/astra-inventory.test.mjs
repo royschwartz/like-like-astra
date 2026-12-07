@@ -937,3 +937,46 @@ test('the hopper, liquid or gas lever and spout preserve selected objects and co
   choose(g, 'glowing grass');
   assert.equal(event(g).options.find((o) => o.label === 'squeeze to gas').disabled, true);
 });
+
+test('filling from a pool uses the jar chosen in the workshop menu', () => {
+  for (const surface of ['abilities', 'fixture']) {
+    for (const slot of ['pocket', 'pack']) {
+      const g = start();
+      Object.assign(g, { depth: 2, room: 5, x: 4, y: 2 });
+      const machine = room(g).features.find(f => f.kind === 'squeezer');
+      const dose = { source: 'glowing grass', color: 'light green', weight: 1 };
+      const pool = { kind: 'pool', x: machine.x, y: machine.y, dose, doses: [dose], name: 'light green essence' };
+      room(g).features.push(pool);
+      const pocket = newItem('jar', { slot: 'pocket' });
+      const pack = newItem('jar', { slot: 'pack' });
+      g.items = [newItem('pants', { slot: 'worn' }), newItem('satchel', { slot: 'worn' }), pocket, pack];
+      if (surface === 'abilities') act(g, { type: 'menu', id: 'act' });
+      else walking(g, machine.x, machine.y);
+      const options = event(g).options.filter(o => o.pool);
+      assert.deepEqual(options.map(o => o.label), ['fill jar · in pocket', 'fill jar · in pack']);
+      assert.notEqual(options[0].pool.key, options[1].pool.key);
+      choose(g, 'fill jar · in ' + slot);
+      for (const jar of [pocket, pack])
+        assert.deepEqual(jar.doses, jar.slot === slot ? [dose] : []);
+      assert.ok(!room(g).features.includes(pool));
+    }
+  }
+});
+
+test('matching pocket jars and nearby pools each have a distinct fill action', () => {
+  const g = start();
+  Object.assign(g, { depth: 2, room: 5, x: 3, y: 2 });
+  const makePool = (x, color) => ({ kind: 'pool', x, y: 2, dose: { color }, name: color + ' essence' });
+  const west = makePool(2, 'violet');
+  const east = makePool(4, 'red');
+  room(g).features.push(west, east);
+  const jars = [newItem('jar', { slot: 'pocket' }), newItem('jar', { slot: 'pocket' })];
+  g.items = [newItem('pants', { slot: 'worn' }), ...jars];
+  act(g, { type: 'menu', id: 'act' });
+  const choices = event(g).options.filter(o => o.pool);
+  assert.equal(new Set(choices.map(o => o.label)).size, 4);
+  choose(g, 'fill jar · in pocket, 2 of 2 · east');
+  assert.deepEqual(jars.map(v => v.doses.map(d => d.color)), [[], ['red']]);
+  assert.ok(room(g).features.includes(west));
+  assert.ok(!room(g).features.includes(east));
+});

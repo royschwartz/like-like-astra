@@ -17,3 +17,9 @@ export function roomGrid(size) {
 }
 
 export const terrainGrid = (terrain) => roomGrid(Math.sqrt(terrain.length));
+
+export function directionFrom(g, f) {
+  const vertical = f.y < g.y ? 'north' : f.y > g.y ? 'south' : '';
+  const horizontal = f.x < g.x ? 'west' : f.x > g.x ? 'east' : '';
+  return vertical + horizontal || 'here';
+}

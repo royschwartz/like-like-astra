@@ -251,11 +251,25 @@ export function effectiveWill(g) {
 }
 export function mirrorReadings(g) {
   if (!status(g, 'mirror of the self')) return [];
+  // A slipped divination distorts the readings for its lifetime. Looking again
+  // costs no turns and consumes none of the world's random sequence.
+  const clouded = g.effects['mirror of the self'].clouded;
+  const reading = (value, offset, limit = Infinity) => {
+    if (!clouded) return value;
+    return value + offset <= limit ? value + offset : Math.max(0, value - offset);
+  };
+  const seats = ['belly', 'heart', 'head'];
   return [
-    'energy ' + g.energy.toFixed(1),
-    'awake ' + g.awake,
-    'belly ' + g.belly.toFixed(2),
-    g.residue.map((n) => n.toFixed(1)).join(' / '),
+    'energy ' + reading(g.energy, 1, 8).toFixed(1),
+    'awake ' + reading(g.awake, 30),
+    'belly ' + reading(g.belly, 0.25, 2).toFixed(2),
+    'luck ' + reading(status(g, 'luck') ? g.effects.luck.power : 0, 1, 3),
+    ...g.residue.map((n, i) => seats[i] + ' residue ' + reading(n, 1, 20).toFixed(1)),
+    ...g.injuries.map((w) => {
+      if (w.grade === 4) return w.name + ' · lasting';
+      return w.name + ' · ' + reading(Math.ceil(w.remaining), 10) + ' turns of healing';
+    }),
+    ...diseaseWords(g, { incubating: true }).map((word) => word + ' · coming'),
   ];
 }
 export function attributes(g, includeReadings = true) {

@@ -4,6 +4,18 @@ import { NEIGHBOURS } from '../src/path.js';
 import { fixtureBlocks } from './map.js';
 
 export const here = (g) => g.dungeon.levels[g.depth].rooms[g.room];
+// Most gear already has a pickup-log key. Finds on the floor and older carried
+// objects can be chosen before they have one. Keep their identity across moves
+// without advancing the event log or depending on other rooms being visited.
+export function actionItemKey(g, it) {
+  const key = it.actionKey ?? it.gainKey;
+  if (key) return key;
+  const room = here(g);
+  room.nextActionItemKey = (room.nextActionItemKey ?? 0) + 1;
+  it.actionKey = 'object-' + g.depth + '-' + g.room + '-' + room.nextActionItemKey;
+  return it.actionKey;
+}
+
 export const hand = (g) => g.items.find((it) => it.slot === 'hand');
 export const weaponInHand = (g) => {
   const held = hand(g);

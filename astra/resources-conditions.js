@@ -32,9 +32,9 @@ export function infect(g, name, odds = 1) {
   if (!illnesses[name].hidden) g.logLine?.(illnesses[name].word);
   return true;
 }
-export function diseaseWords(g) {
+export function diseaseWords(g, { incubating = false } = {}) {
   return Object.keys(g.illnesses)
-    .filter((s) => active(g, s))
+    .filter((s) => incubating ? !active(g, s) : active(g, s))
     .map((s) => (s === 'ague' && g.illnesses.ague.shaking ? 'shaking' : illnesses[s].word));
 }
 export function illnessWeakness(g) {
