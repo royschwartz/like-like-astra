@@ -5,7 +5,9 @@ import { NEIGHBOURS } from '../src/path.js';
 import { fixtureBlocks } from './map.js';
 import { wasPocketSupply } from './resources-catalog.js';
 import { afloatItem, gearUnderWater, setGearImmersion, waterPosition } from './resources-water.js';
-import { usesPreFormat9Rules, usesPreFormat10Rules, usesPreFormat12Rules } from './save-legacy.js';
+import {
+  usesPreFormat9Rules, usesPreFormat10Rules, usesPreFormat12Rules, usesPreFormat13Rules,
+} from './save-legacy.js';
 
 export const here = (g) => g.dungeon.levels[g.depth].rooms[g.room];
 // Most gear already has a pickup-log key. Finds on the floor and older carried
@@ -461,14 +463,14 @@ export function readyActions(g, it) {
         run: () => equip(g, it),
       });
   }
-  // A small stack need not displace the thing in your hands. Without this
-  // transfer, once in a worn pack it could only be used, thrown or dropped.
-  if (it.slot === 'pack') {
-    const to = firstFit(
-      g,
-      it,
-      destinations(g, it).filter((s) => ['pocket', 'holster', 'hand'].includes(s)),
-    );
+  // A stack inside the pack may go straight into a pocket. Large gear comes
+  // off an outside strap into the hand, without displacing anything held.
+  const onStrap = it.slot === 'strap' && !usesPreFormat13Rules(g);
+  if (it.slot === 'pack' || onStrap) {
+    const slots = onStrap
+      ? ['hand']
+      : destinations(g, it).filter((s) => ['pocket', 'holster', 'hand'].includes(s));
+    const to = firstFit(g, it, slots);
     if (to && (to !== 'hand' || !options.some((o) => o.label === TEXT.item.equip)))
       options.push({
         label: 'take out',

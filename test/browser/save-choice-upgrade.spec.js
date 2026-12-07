@@ -24,6 +24,7 @@ const v17 = 'fca35c52a8f66d6a6ef437db9d68957b669396b0';
 const v18 = '2d4acf7cd99e6021109ffae39ce1d11f898c2132';
 const v19 = '40cf106203946d6d4c49cee8b7256c83dd22bd11';
 const v20 = 'f36c7153e1c24c9e4daf2e2b1da39db6d3e8c6c1';
+const v21 = 'b3bec19a5a4b55e7d0268787294c3ce41e364cb5';
 const types = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.woff2': 'font/woff2', '.png': 'image/png' };
 
 async function oldFile(file, revision) {
@@ -41,6 +42,7 @@ async function oldFile(file, revision) {
     [v18]: process.env.ASTRA_V18_DIR,
     [v19]: process.env.ASTRA_V19_DIR,
     [v20]: process.env.ASTRA_V20_DIR,
+    [v21]: process.env.ASTRA_V21_DIR,
   }[revision];
   if (directory) return readFile(resolve(directory, file));
   const result = await git('git', ['show', revision + ':' + file], { cwd: root, encoding: 'buffer', maxBuffer: 16 * 1024 * 1024 });
@@ -1221,3 +1223,86 @@ test('closing V37 after throwing the honey jar keeps that impact, then a new thr
   await openTile(current, 'you', 'inventory');
   await expect(event(current).getByRole('button', { name: 'jar of honey [in hand, broken]', exact: true })).toBeVisible();
 });
+
+async function strappedRope(page) {
+  return page.evaluate(() => {
+    const { game: g, view } = window.__likelike;
+    const rope = g.items.find(i => i.name === 'rope');
+    const r = g.dungeon.levels[g.depth].rooms[g.room];
+    return {
+      turn: g.turn, area: [g.depth, g.room, g.x, g.y], pack: g.items.find(i => i.name === 'backpack')?.slot,
+      rope: rope && [rope.gainKey, rope.uses, rope.slot], hand: g.items.find(i => i.slot === 'hand')?.name ?? null,
+      floor: r.features.filter(f => f.item?.name === 'rope').map(f => [f.x, f.y, f.item.gainKey, f.item.uses]),
+      selected: g.page && view(g).event.options[g.page.cursor]?.label,
+    };
+  });
+}
+
+for (const pendingDrop of [false, true]) {
+  test('a V42 strapped rope retains its ' + (pendingDrop ? 'accepted drop' : 'Back cursor and can be taken out'), async ({ page, context }) => {
+    await oldClient(page, v21);
+    const journey = await openJourneySetup(page);
+    await page.evaluate(async journey => {
+      const { newGame, act, view } = await import('./astra/game.js');
+      const { openSave } = await import('./astra/save.js');
+      const { journeyTokens, journeyAction } = await import(journey);
+      const g = newGame({ seed: 27 });
+      for (const token of journeyTokens(27)) {
+        act(g, journeyAction(token, token.startsWith('[') && view(g).event));
+        if (g.items.some(it => it.name === 'backpack')) break;
+      }
+      while (g.page) act(g, { type: 'back' });
+      await (await openSave(indexedDB, sessionStorage)).start(g);
+    }, journey);
+    await page.goto('/');
+    await openTile(page, 'you', 'inventory');
+    await choose(page, 'backpack');
+    await choose(page, 'put a thing in');
+    await choose(page, 'rope');
+    await choose(page, 'rope');
+    await expect(event(page).getByRole('button', { name: 'take out' })).toHaveCount(0);
+    await page.waitForFunction(() => !window.__likelike.renderer.busy());
+    await page.keyboard.press('ArrowDown');
+    await expect(event(page).locator('button.cursor')).toHaveAccessibleName('drop');
+    await page.keyboard.press('ArrowDown');
+    const start = await strappedRope(page);
+    expect(start).toMatchObject({ area: [3, 3, 4, 2], turn: 89, rope: ['item-4', 5, 'strap'], hand: null, pack: 'worn', selected: 'back' });
+    await page.waitForFunction(() => !sessionStorage.getItem('likelike.astra.uncommitted'));
+    let accepted;
+    if (pendingDrop) {
+      const holder = await context.newPage();
+      await holdDatabase(holder);
+      await choose(page, 'drop');
+      accepted = await strappedRope(page);
+      expect(accepted.floor).toEqual([[4, 2, 'item-4', 5]]);
+      const journal = await pendingJournal(page);
+      expect(journal.choiceFormat).toBe(12);
+      expect(journal.actions.at(-1).choice.label).toBe('drop');
+      await page.close();
+      await holder.evaluate(() => window.releaseGameStore());
+    } else await page.close();
+
+    const current = await context.newPage();
+    await current.goto('/');
+    await current.waitForFunction(() => !!window.__likelike);
+    if (pendingDrop) {
+      expect(await strappedRope(current)).toEqual(accepted);
+      return;
+    }
+    expect(await strappedRope(current)).toEqual(start);
+    await choose(current, 'take out');
+    expect(await strappedRope(current)).toMatchObject({ rope: ['item-4', 5, 'hand'], turn: 90, pack: 'worn' });
+    await choose(current, 'back');
+    await choose(current, 'put a thing in');
+    await choose(current, 'rope');
+    expect(await strappedRope(current)).toMatchObject({ rope: ['item-4', 5, 'strap'], turn: 91, hand: null, floor: [] });
+    for (let i = 0; i < 2; i++) await choose(current, 'back');
+    await openTile(current, 'chest', 'chest');
+    await choose(current, 'torch');
+    await choose(current, 'back');
+    await openTile(current, 'you', 'inventory');
+    await choose(current, 'rope');
+    expect(await strappedRope(current)).toMatchObject({ rope: ['item-4', 5, 'strap'], hand: 'torch' });
+    await expect(event(current).getByRole('button', { name: 'take out' })).toHaveCount(0);
+  });
+}
