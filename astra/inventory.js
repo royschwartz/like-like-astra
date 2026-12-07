@@ -145,14 +145,17 @@ export function inventoryPage(g, p, to, back) {
     });
 
   for (const action of inventoryActions(g, it, false)) {
-    const {refusal, ...choice} = action;
+    const { refusal, ...choice } = action;
     if (refusal) {
-      options.push({...choice, run: () => {
-        const result = action.run();
-        if (!result) p.feedback = refusal;
-        else delete p.feedback;
-        return result;
-      }});
+      options.push({
+        ...choice,
+        run: () => {
+          const result = action.run();
+          if (!result) p.feedback = refusal;
+          else delete p.feedback;
+          return result;
+        },
+      });
     } else options.push(action.label === 'cut rope' ? { ...action, label: TEXT.item.cut } : action);
   }
   options.push(...aimActions(g, it), dropAction(g, it));

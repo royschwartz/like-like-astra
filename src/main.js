@@ -331,6 +331,7 @@ if (astra && 'serviceWorker' in navigator) {
     const imports = JSON.parse(document.querySelector('script[type="importmap"]').textContent).imports;
     active?.postMessage({ type: 'remember-game', urls: [
       ...resources,
+      ...Array.from(document.querySelectorAll('script[type="module"][src], link[rel="stylesheet"][href], link[rel="preload"][href]'), el => el.src || el.href),
       ...Object.values(imports).map(path => new URL(path, document.baseURI).href),
     ] });
   }).catch(() => {});

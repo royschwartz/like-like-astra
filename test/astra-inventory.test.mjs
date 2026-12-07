@@ -13,6 +13,8 @@ import {
   readyActions,
 } from '../astra/resources-carry.js';
 import { newItem } from '../astra/resources-catalog.js';
+import { materials } from '../astra/resources-matter.js';
+import { makeRng } from '../src/rng.js';
 
 function start() {
   return newGame({ seed: 14, opening: false });
@@ -34,6 +36,105 @@ const walking = (g, x, y) => {
   act(g, { type: 'travel', x, y });
   for (let i = 0; g.going && i < 15; i++) act(g, { type: 'continue' });
 };
+test('the gain link follows a magic stone inside a vial, box, pouch and sack', () => {
+  const g = start();
+  const stone = { ...materials['moon stone'] };
+  const vial = newItem('vial');
+  for (const it of [
+    newItem('pants'),
+    newItem('backpack'),
+    newItem('sack'),
+    newItem('pouch'),
+    newItem('box'),
+    vial,
+    stone,
+  ])
+    assert.ok(takeItem(g, it));
+  const gainKey = stone.gainKey;
+  function open(name) {
+    for (let n = 0; n < 10 && event(g); n++) act(g, { type: 'back' });
+    act(g, { type: 'menu', id: 'inv' });
+    choose(g, name);
+  }
+  function gained() {
+    while (event(g)) act(g, { type: 'back' });
+    const message = view(g).log.find((l) => l.link?.key === gainKey);
+    assert.ok(message.link.held);
+    act(g, { type: 'gained', key: gainKey });
+    return g.page.item;
+  }
+  open('vial');
+  choose(g, 'steep moon stone');
+  assert.equal(gained(), vial);
+  for (const [holder, name] of [
+    ['box', 'vial'],
+    ['pouch', 'box'],
+    ['sack', 'pouch'],
+  ]) {
+    open(holder);
+    choose(g, 'put a thing in');
+    choose(g, name);
+    assert.equal(gained().name, holder);
+  }
+  Object.assign(g, { depth: 1, room: 2, x: 4, y: 3 });
+  choose(g, 'drop');
+  const link = () => view(g).log.find(line => line.link?.key === gainKey).link;
+  assert.equal(link().held, false);
+  walking(g, 5, 3);
+  walking(g, 6, 3);
+  assert.equal(g.depth, 2);
+  assert.equal(link().held, false);
+  walking(g, 0, 3);
+  walking(g, 4, 3);
+  assert.equal(link().held, true);
+  g.hp = 1;
+  g.poisonTurns = 11;
+  g.effects.poisoned = { left: 30, power: 1 };
+  act(g, { type: 'wait' });
+  assert.equal(g.depth, 0);
+  assert.equal(gained().name, 'sack');
+  for (const [holder, name] of [
+    ['sack', 'pouch'],
+    ['pouch', 'box'],
+    ['box', 'vial'],
+  ]) {
+    open(holder);
+    choose(g, name);
+    assert.equal(gained().name, name);
+  }
+  choose(g, 'take moon stone');
+  assert.equal(gained(), stone);
+  assert.equal(vial.stone, undefined);
+});
+test('a stone stays in a held vial and explains the refusal until there is a pocket', () => {
+  const g = start(),
+    stone = { ...materials['wine stone'] },
+    vial = newItem('vial', { stone });
+  takeItem(g, vial);
+  act(g, { type: 'menu', id: 'inv' });
+  choose(g, 'vial');
+  choose(g, 'take wine stone');
+  assert.equal(event(g).lines.at(-1).text, TEXT.log.handsFull);
+  assert.equal(vial.stone, stone);
+  takeItem(g, newItem('pants'));
+  choose(g, 'take wine stone');
+  assert.equal(stone.slot, 'pocket');
+  assert.equal(vial.stone, undefined);
+});
+test('a staff that breaks on a lord during a throw reports its condition at impact', () => {
+  const g = start(),
+    lord = g.lords[0],
+    weapon = newItem('deep green staff', { wear: 2 });
+  Object.assign(g, { depth: lord.depth, room: lord.room, x: lord.x - 1, y: lord.y });
+  g.lordRng = makeRng(7);
+  g.rng = makeRng(1); // no extra wear from landing
+  takeItem(g, weapon);
+  operate(aimActions(g, weapon), 'throw');
+  release(g, lord);
+  assert.equal(weapon.wear, 3);
+  assert.ok(g.log.some((l) => l.text === TEXT.log.breaks(weapon.name, 'broken')));
+  assert.ok(room(g).features.some((f) => f.item === weapon));
+});
 test('a tower stair and a passage stop an aimed spear on the last interior square', () => {
   for (const [depth, id, fromX, endX, thresholdX] of [
     [1, 2, 4, 5, 6],

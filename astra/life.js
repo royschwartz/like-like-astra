@@ -1,6 +1,7 @@
 import { chance, int, makeRng, pick } from '../src/rng.js';
 import { playerBlow, incomingBlow } from './life-combat.js';
 import { CONFIG } from '../src/config.js';
+import { TEXT } from '../src/text.js';
 import { los } from '../src/fov.js';
 import { lighting, obscured } from './map.js';
 import { regrowGrass, toadDay } from './life-first.js';
@@ -634,10 +635,17 @@ export function tickLife(g, events) {
   for (const depth of affected) refreshLights(g, g.dungeon.levels[depth]);
 }
 
+function reportWeaponWear(g, weapon) {
+  const { name, wear } = weapon;
+  g.logLine(wear >= 3 ? TEXT.log.breaks(name, 'broken') : TEXT.log.wears(name, ['good', 'fair', 'poor'][wear]));
+}
+
 export function strike(g, e, weapon, { ranged = false } = {}) {
   if (!e || !living(e) || e.inTransit || e.kind === 'apparition') return;
   if (e.kind === 'lord') {
+    const wear = weapon?.wear ?? 0;
     strikeLord(g, e, weapon, ranged);
+    if (!ranged && weapon?.wear > wear) reportWeaponWear(g, weapon);
     return;
   }
   const level = g.dungeon.levels[e.depth],
@@ -675,7 +683,10 @@ export function strike(g, e, weapon, { ranged = false } = {}) {
       : /(?:dagger|knife|axe|machete|hatchet|spear)$/.test(weapon?.name)
         ? 0.02
         : 0.01;
-  if (!ranged && armed && chance(rng, useWear)) weapon.wear = Math.min(3, (weapon.wear || 0) + 1);
+  if (!ranged && armed && chance(rng, useWear)) {
+    weapon.wear = Math.min(3, (weapon.wear || 0) + 1);
+    reportWeaponWear(g, weapon);
+  }
   if (!ranged && !armed && e.species === 2) affect(g, 'poisoned', 25);
   if (!ranged && e.species === 65) affect(g, 'poisoned', 100, 2);
   if (!ranged && !armed && e.species === 3 && e.rolledUntil > level.lifeTurn) affect(g, 'scratched', 25);

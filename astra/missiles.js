@@ -150,7 +150,10 @@ export function release(g, to, events = []) {
     const group = projectile.name === 'wooden spear' ? 'spear' : projectile.name;
     const risk = (wear.thrown[group] ?? 0.12) * (down ? wear.downHole : 1);
     const roll = float(g.rng);
-    projectile.wear = Math.min(3, (projectile.wear ?? 0) + (roll < risk * wear.hard ? 2 : Number(roll < risk)));
+    projectile.wear = Math.min(
+      3,
+      (projectile.wear ?? 0) + (roll < risk * wear.hard ? 2 : Number(roll < risk)),
+    );
   }
   if (shot && projectile.name === 'arrow' && chance(g.rng, 0.3)) projectile.wear = 3;
   const landing = down ? hole.to : end;

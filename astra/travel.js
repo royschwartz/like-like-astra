@@ -493,10 +493,11 @@ export function travelActions(g, target) {
       const onPage = !!target;
       add(
         onPage ? rig.name : 'take ' + rig.name,
-        () => takeFixedGear(g, rig, () => {
-          delete f.gear;
-          delete other.gear;
-        }),
+        () =>
+          takeFixedGear(g, rig, () => {
+            delete f.gear;
+            delete other.gear;
+          }),
         { keepPage: true, ...(onPage && { kind: 'item' }) },
       );
     }
@@ -542,7 +543,8 @@ export function bridgeActions(g, target) {
       actions.push({
         label: 'take up ladder',
         at: bridge,
-        run: () => takeFixedGear(g, bridge.gear, () => room.features.splice(room.features.indexOf(bridge), 1)),
+        run: () =>
+          takeFixedGear(g, bridge.gear, () => room.features.splice(room.features.indexOf(bridge), 1)),
       });
     } else if (
       ladder &&

@@ -1,0 +1,209 @@
+// Opt-in public-input replay: node test/fixtures/astra-recovery.mjs --replay
+import assert from 'node:assert/strict';
+import { act, newGame, view } from '../../astra/game.js';
+import { expandJourney, journeyAction } from './astra-journeys.js';
+
+// The first campaign ends at the Guide. The second begins with the actual
+// restart button, so it uses the seed derived by the game from the original 7.
+const journey = [
+  // Wake, descend, suffer the spider bite and dance it out.
+  "next*4 [rise from your bed] [rise!] e 31 [pants] [belt + holster] [rope] back wait*3 s 34 [climb down] 43",
+  "e*2 24 35 s*2 43 [climb down] 32 n wait*12 n w 14 n w 44 w*2 13 w*2 34 s*2 [open door] wait*13 s 42",
+  "[coat] [can of beans] [can of fish] [crackers] back wait*4 n wait*15 inventory [can of beans]",
+  "[eat can of beans] 44 [climb down] n*3 [backpack] back wait 53 e [raise bars] wait*16 e*3 44 [jaw trap]",
+  "back wait n*3 44 53 e n 23 e*4 22 e 23 w*2 psy back s 45 w s 22 13 w s 45 w*2 s [clear rubble] s*6 psy",
+  "back s abilities [ascend] back wait psy back wait*6 psy back wait*6 psy back wait*6 psy back wait*6 psy",
+  "back wait*6 psy back wait*6 psy back wait*6 psy back wait*6 psy back wait*6 psy back wait*6 psy back",
+  "wait*6 psy back wait*6 psy back wait*6 psy back wait*6 psy back wait*6 psy back wait*6 psy back inventory",
+  "[can of fish] [eat can of fish] wait*6 psy back wait*6 psy back wait*6 psy back wait*6 psy back wait*6",
+  "psy back wait*6 psy back wait*6 psy back wait*6 psy back wait*6 psy back wait*6 psy back wait*6 psy back",
+  "wait*6 psy back wait*6 psy back wait*6 psy back wait*6 psy back wait*6 psy back inventory [crackers]",
+  "[eat crackers] wait*6 psy back wait*6 psy back wait*6 psy back wait*6 psy back wait*6 psy back wait*6 psy",
+  "back wait*6 psy back wait*6 psy back wait*6 psy back inventory back wait*6 psy back inventory back wait*6",
+  "psy back inventory back wait*6 psy back inventory back wait*6 psy back inventory back wait*6 psy back",
+  "inventory back wait*3 psy back wait*18 s 35 s psy back",
+  // Return upstairs, eat the remaining food and sleep in the house of dream.
+  "inventory back 22 13 w 44 35 s*6 42 [chocolate] back 42 [chocolate] back 42 [bandage] back 42",
+  "[fishing line] back inventory [chocolate] [eat chocolate] inventory [chocolate] [eat chocolate] 22 23",
+  "back 23 back 23 back 23 back 23 back 23 back 23 back 23 back 23 back 23 back 23 back 23 back 23 back 23",
+  "back 23 back 23 back 23 back 23 back 23 back 23 back 23 back 23 back 23 back 23 back 23 back 23 back 23",
+  "back 23 back 23 back 23 back 23 back 23 back 23 back 23 back 23 back 23 back 23 back 23 back 23 back 23",
+  "back 23 back 23 back 23 back 23 back 23 back 23 back 23 back 23 back 23 back 23 back 23 back 23 back 23",
+  "back 23 back 23 back 23 back 23 back 23 back 23 back 23 back 23 back 23 back 23 back 23 back 23 back 23",
+  "back 23 back 23 back 23 back 23 back 23 back 23 back 23 back 23 back 23 back 23 back 23 back 23 back 23",
+  "back 23 back 23 back 23 back 23 back 23 back 23 back 23 back 23 back 23 back 23 back 23 back 23 back 23",
+  "back 23 back 23 back 23 back 23 back 23 back 23 back 23 back 23 back 23 back 23 back 23 back 23 back 23",
+  "back 23 back 23 back 23 back 23 back 23 back 23 back 23 back 23 back 23 back 23 back 23 back 23 back 23",
+  "back 23 back 23 back 23 back 23 back 23 back 23 back 23 back 23 back 23 back 23 back 23 back 23 back 23",
+  "back 23 back 23 back 23 back 23 back 23 back 23 back 23 back 23 back 23 back 23 back 23 back 23 back 23",
+  "back 23 back 23 back 23 back 23 back 23 back 23 back 23 back 23 back 23 back 23 back 23 back 23 back 23",
+  "back 23 back 23 back 23 back 23 back 23 back 23 back 23 back 23 back 23 back 23 back 23 back 23 back 23",
+  "back 23 back 23 back 23 back 23 back 23 back 23 back 23 back 23 back 23 abilities [take tedorixe] 21 psy",
+  "back n*2 e 54 n e 24 35 s n s n s n s*2 43 e*2 22 [flute] back w*2 32 n*2 24 13 w 42 31 n*3 abilities",
+  "back n abilities [inspect shallow water] abilities",
+  // Fish in shallow water, feed the solar bird, and revisit the straw field.
+  "[fish] abilities [fish] abilities [fish] inventory [fish] [eat fish] abilities [fish] abilities [fish]",
+  "abilities [fish] inventory [fish] [eat fish] abilities [fish] abilities [fish] s*6 44 [climb down] 35 s",
+  "32 51 psy back @31*3 31 [feed fish] @31*2 e*2 51 [cheese] [leftovers] [sandwich] [milk] back inventory",
+  "back w n 43 e*2 22 31 n 44 53 e*5 wait*30 e 22 e*2 53 e s 25 e s*2 23 12 [life vest] [can of beans] back",
+  "inventory [life vest] [put on] back*2 @22*3 22 [feed tedorixe] 32 e abilities [take desert herb]",
+  "abilities [take desert herb] @43 psy back w 22 [feed desert herb] 22 [feed desert herb] @22 22 back @22*3",
+  "inventory [sandwich] [eat sandwich] s*4 31 back 22 13 w [open door] w 42 31 [jar of honey] [crackers]",
+  "[chocolate]*2 back 53 e 22 31 n*6 wait*15 45 [climb down] 34 43 [steel shield] [gas mask] back inventory",
+  "[steel shield] [put on] back*2 n 42 e abilities [take deep green staff] psy back @44 53 s @44 44 psy back",
+  "wait*32 w 33 s*2 44 [wake] @44*2 inventory [milk] [eat milk] 23 w*2 44 35 s 42 53 e*2 24 @33 33 psy back",
+  "@43 43",
+  // Play with the otter, try the narrow passage and recover the loaded pack.
+  "[play] @43 wait*20 43 [wake] 43 [play] wait*18 43 psy back n 41 [play] @41*2 41 [touch] @41 33 s*3 e",
+  "wait*12 51 [climb down] w*2 n 24 13 w*2 wait w wait w wait w psy back inventory [backpack] [drop] w*2",
+  "wait w wait w wait w psy back inventory [jar of honey] back [rope] back [gas mask] back [steel shield]",
+  "back [rope] [drop] w e w*2 wait w wait w wait w psy back abilities back inventory [backpack] back*2 e w",
+  "abilities back @12 n s*3 psy back inventory back 21 42 back n*2 44 [climb down] 53 e 22 31 n 44 53 e*5",
+  "wait*18 e 22 e*2 53 e*2 34 wait*12 45 [climb down] 34 w 13 w 44 35 s 42 53 e*2 24 35 s e wait*16 51",
+  "[climb down] s*2 e psy back inventory [can of beans] [eat can of beans] 14 back inventory [rope] [drop]",
+  "22 31 n*6 24 [rope ladder] [pills] back s*6 22 s wait*18 14",
+  // Install a ladder, change packs and find the Lantern through the abyss.
+  "[set up ladder] back 14 [climb down] psy back abilities back n 22 [soda]*2 back e 32 n*3 44 e wait*24 e",
+  "43 w*4 abilities back e*6 22 e*2 53 e*2 32 abilities [take flesh mace] 43 e*2 [open door] e 22",
+  "[can of beans] [whetstone] back psy back inventory [crackers] [eat crackers] @51 w 44 35 s wait*25 22",
+  "[climb down · slope] e*2 53 e*3 abilities [take light yellow sword] n*3 [clear rubble] n 44 n 32 n*4 32",
+  "[rope] [large backpack] back inventory [large backpack] [put on] back*2 32 [rope] back inventory",
+  "[backpack] [deep green staff] [light yellow sword] [jaw trap] [can of beans] [whetstone] [soda] [cheese]",
+  "[leftovers] [coat] [drop] e*2 wait*35 e 24 35 s*2 wait s wait s wait s psy back inventory [can of beans]",
+  "[eat can of beans] 44 53 e 24 e*2 53 e 22 [look down] back*2 22 [climb down] inventory [flesh mace]",
+  "[equip] back*2 psy back @32 32 back 13 w 44 35 s*2 wait s wait s wait s psy back 24 13 w 44 35 s*6 42 psy",
+  "back wait*36 32 [ask about lantern] 32 [ask about tree] 32 [ask its name]",
+  // Restart. Take boots before crossing the field of ashes.
+  "[restart] next*4 [rise from your bed] [rise!] e 31 [pants] [belt + holster] [rope] back wait*3 s 34",
+  "[climb down] s*2 22 13 14 [boots] back psy back inventory [boots] back*2 24 e 43 e*4 43 [climb down] 32",
+  "23 32 23 32 23 32 23 32 23 32 23 32 23 32 23 32 23 32 23 32 23 32 23 32 23 32 23 32 23 32 23 32 23 32 23",
+  "32 23 32 23 32 23 32 23 32 23 32 23 32 23 32 23 32 23 32 23 s 35 24 13 w 42 31 n 24 13 w s 45 w s",
+  "[open door] s 42 [coat] [can of beans] [can of fish] [crackers] back n wait*20 44 [climb down] n*2 41",
+  "[backpack] back 53 e [raise bars] e*3 44 [jaw trap] back psy back inventory [can of beans]",
+  "[eat can of beans] e*3 22 31 n e 54 n wait*30 e 22 e*2 53 e*2 34 wait*15 45 [climb down] 34 43",
+  "[steel shield] [gas mask] back inventory [steel shield] [put on] back*2 n 42 e abilities",
+  "[take deep green staff] 33 23 w*2 44 35 s 42 53 e*2 24 35 s e wait*18 51 [climb down] s*2 e wait*16 14",
+  "[climb down] 23 32 n*3 44 53 e psy back 22 e*2 53 e*2 32 abilities [take flesh mace] 43 34 s*2 wait*20 22",
+  "[climb down · slope] e*2 53 e*3 abilities [take light yellow sword] w*3 s wait*14 55 [climb down] w 34 23",
+  "w*2 wait*15 52 [climb down] psy back inventory [crackers] [eat crackers] 43 wait*25 33 psy back 42",
+  "[sell rope · 1 love] inventory [flesh mace] [equip] back*2 42",
+  // Bind the Guide, retreat from the lords and wake at the chamber bed.
+  "[set jaw trap] 42*3 psy back abilities [throw] [deep green staff] 32 e*2 psy back 11 23 34 [jump down]",
+  "s*2 42 53 e*3 43 [jump down] 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34",
+  "back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34",
+  "back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34",
+  "back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34",
+  "back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34",
+  "back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34",
+  "back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34",
+  "back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34",
+  "back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34",
+  "back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34",
+  "back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34",
+  "back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34",
+  "back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34",
+  "back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34",
+  "back 34 wait back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back",
+  "34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back",
+  "34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back",
+  "34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back",
+  "34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back",
+  "34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back",
+  "34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back",
+  "34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back",
+  "34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back",
+  "34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back",
+  "34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back",
+  "34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back",
+  "34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back",
+  "34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 wait",
+  "back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34",
+  "back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34",
+  "back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34",
+  "back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34",
+  "back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34",
+  "back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34",
+  "back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34",
+  "back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34",
+  "back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34",
+  "back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34",
+  "back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34",
+  "back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34",
+  "back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34",
+  "back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 wait back 34 back",
+  "34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back",
+  "34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back",
+  "34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back",
+  "34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back",
+  "34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back",
+  "34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back",
+  "34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back",
+  "34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back",
+  "34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back",
+  "34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back",
+  "34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back",
+  "34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back",
+  "34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back",
+  "34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 back 34 [step here] 23 w*2 42 31 n 24",
+  "13 w 43 34 s*2 42 [rope] back n wait*25 44 [climb down] 53 e 22 31 n 44 53 e*5 wait*20 e 22 e*2 53 e s 25",
+  "e s e 52 s 44 35 s 22 13 w [open door] w 42 31 [jar of honey] [crackers] back w 23 14 back inventory",
+  "[jar of honey] [eat jar of honey] wait*35 34 43 e*2 22 31 n 43 e*2 w e w e w e w e w e w e w e w e w e w",
+  "e w e w psy back abilities [shout] wait*8 psy back psy back 41 w n wait*32 45 [climb down] 34 23 w*2 44",
+  "35 s 42 53 e*2 24 35 s e wait*18 51 [climb down] s*2 e wait*18 14 [climb down] 23 32 n*3 44 53 e 22 33",
+  "e*4 32 43 e*2 [open door] e 22 [can of beans] back w 44 35 s wait*20 22 [climb down · slope] 13 w 42 31 n",
+  "44 53 e [raise bars] e 12 back inventory [can of beans] [eat can of beans] 12 [sleep] w 44 35 s 42 53 e",
+  "24 e*2 wait*3 psy back wait*90 w 42 31 n*2 44 53 e*3 42 53 e [open door] e*2 32 [rope] back 34 e 53",
+  "wait*20 e*6 24 e*2 53 e 22 [climb down] psy back 13 w 44 w*2 13 w 44 35 s*6 abilities",
+  // Recover lost equipment and pass through the workshop hatch.
+  "[take deep green staff] back inventory [rope] [drop] inventory [rope] [drop] abilities",
+  "[take deep green staff] inventory [deep green staff] back*2 n wait psy back inventory [can of fish]",
+  "[eat can of fish] wait*6 psy back wait*6 psy back wait*6 psy back wait*6 psy back wait*6 psy back psy",
+  "back 44 53 e*6 22 31 wait*18 n abilities [throw] [deep green staff] 33 psy back abilities [throw]",
+  "[light yellow sword] 33 s psy back wait*5 psy back wait*78 inventory [crackers] [eat crackers] w 42 31",
+  "n*2 44 53 e 24 e*2 53 e 22 32 [flesh mace] back 13 w 44 33 w*3 44 35 s*6 w 12 [aluminium ladder] back psy",
+  "back s 33 [open hatch] back 33 [set up ladder] back 12 [flesh mace] back wait*18 33 [climb down] e 52",
+  "[jump down] psy back s e 24 e*2 53 e 22 31 n*5 wait*25 n*2 abilities",
+  // Retrieve the staff and sword. Return to the Tree and the computer.
+  "[take deep green staff] inventory [deep green staff] [equip] back*2 43 abilities",
+  "[take light yellow sword] @33 psy back wait*30 33 [strike] 33 psy back inventory [deep green staff] back",
+  "[light yellow sword] back [flesh mace] [equip] back*2 abilities [throw] [flesh mace] 33 psy back",
+  "abilities [take flesh mace] wait*68 34 s*2 42 53 e 24 35 s 42 53 e*6 22 31 n wait*16 inventory",
+  "[light yellow sword] [equip] back*2 s psy back s 33 [eat its fruit] n*2 wait*60 psy back psy back s",
+  "abilities [throw] [light yellow sword] 33 abilities [throw] [flesh mace] 33 s abilities",
+  "[take light yellow sword] n abilities [throw] [light yellow sword] 33 psy back abilities [throw]",
+  "[flesh mace] 33 s abilities [take light yellow sword] n abilities [throw] [light yellow sword] 33",
+  "abilities [throw] [flesh mace] 33 psy back inventory [deep green staff] [drop] inventory [backpack]",
+  "[drop] 22 13 w 42 31 n*4 31 [use computer]",
+];
+export function replayRecovery() {
+  const g = newGame({ seed: 7 });
+  const deaths = [];
+  const seen = new Set();
+  let restart, inputs = 0;
+  for (const token of expandJourney(journey)) {
+    const event = token.startsWith('[') ? view(g).event : null;
+    const depth = g.depth;
+    const before = g.nextLogId;
+    for (const e of act(g, journeyAction(token, event))) {
+      if (e.type === 'death') deaths.push([depth, g.turn, g.bed.depth]);
+      if (e.type === 'restart') {
+        assert.equal(g.turn, 0);
+        restart = g.seed;
+      }
+    }
+    for (const line of g.log) if (line.id >= before) seen.add(line.text);
+    inputs++;
+  }
+  assert.deepEqual(deaths, [[6, 1291, 2], [11, 1874, 2], [11, 468, 0], [9, 1130, 9], [11, 1361, 9]]);
+  for (const line of ['your feet grow still', 'solar bird eats fish', 'sheep eats desert herb',
+    'friendly otter, playing, shallow water', 'wet otter, cuddling, shallow water',
+    'you pick up the backpack', 'you wake beside your bed', 'the great door opens']) {
+    assert.ok(seen.has(line), line);
+  }
+  assert.equal(restart, 2109675859);
+  assert.deepEqual([g.ended, g.turn, g.hp], ['won', 1789, 10]);
+  assert.deepEqual(g.crowns, [true, true, true]);
+  return { inputs, restart, deaths, turn: g.turn, hp: g.hp, ending: g.ended };
+}
+
+if (process.argv.includes('--replay')) console.log(replayRecovery());

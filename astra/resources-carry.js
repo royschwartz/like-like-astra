@@ -1,6 +1,7 @@
 import { TEXT } from '../src/text.js';
 import { CONFIG } from '../src/config.js';
 import { NEIGHBOURS } from '../src/path.js';
+import { fixtureBlocks } from './map.js';
 
 export const here = (g) => g.dungeon.levels[g.depth].rooms[g.room];
 export const hand = (g) => g.items.find((it) => it.slot === 'hand');
@@ -137,7 +138,7 @@ function closePack(g, it) {
 function gained(g, it, wording) {
   const name = itemName(it);
   const line = g.logLine?.(wording(name));
-  if (line) {
+  if (line && typeof line === 'object') {
     it.gainKey ??= 'item-' + line.id;
     line.item = it.gainKey;
     line.itemKind = it.name;
@@ -214,19 +215,7 @@ export function layDown(room, it, x, y) {
           (f) =>
             f.x === xx &&
             f.y === yy &&
-            [
-              'bed',
-              'chest',
-              'closet',
-              'hole',
-              'computer',
-              'squeezer',
-              'refrigerator',
-              'healingMachine',
-              'stairsUp',
-              'stairsDown',
-              'goldenDoor',
-            ].includes(f.kind),
+            (fixtureBlocks(f) || ['hole', 'stairsUp', 'stairsDown', 'goldenDoor'].includes(f.kind)),
         )
       )
         continue;

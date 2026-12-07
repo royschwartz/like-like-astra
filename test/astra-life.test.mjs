@@ -96,7 +96,7 @@ test('An inactive level freezes, the active one feeds, and its killed animals st
 test('Only unbroken magic weapons damage lords, elemental colour changes harm, and crowns persist', () => {
   const g = game();
   const log = [];
-  g.logLine = (line) => log.push(line);
+  g.logLine = (line) => { log.push(line); };
   for (const l of g.lords) {
     near(g, l);
     l.held = 50;
@@ -147,6 +147,8 @@ test('Playing earns an otter’s trust; a fish it gives you is taken from the wa
   const g = game(),
     level = g.dungeon.levels[5],
     otter = level.animals.find((a) => a.species === 51);
+  const log = [];
+  g.logLine = (line) => log.push(line);
   near(g, otter);
   assert.ok(!lifeActions(g, otter).some((a) => a.label === 'play'));
   lifeActions(g, otter)
@@ -160,6 +162,8 @@ test('Playing earns an otter’s trust; a fish it gives you is taken from the wa
     level.lifeTurn += 20;
   }
   assert.equal(otter.friend, true);
+  assert.equal(log.filter((line) => line === 'you play with the otter').length, 3);
+  assert.equal(log.filter((line) => line === 'otter, friendly').length, 1);
   const stock = { name: 'fish', kind: 'small', count: 1, capacity: 1, x: otter.x, y: otter.y };
   level.rooms[otter.room].stocks = [stock];
   assert.equal(
@@ -257,6 +261,23 @@ test('A ranged bane strike uses the poor weapon’s remaining physical damage', 
   near(g, guide);
   strike(g, guide, newItem('flesh mace', { damage: 4, wear: 2 }), { ranged: true });
   assert.equal(guide.hp, guide.maxHp - 4);
+});
+
+test('A weapon which breaks striking a lord reports its condition before another blow', () => {
+  const g = game(),
+    guide = g.lords[1],
+    mace = newItem('flesh mace', { wear: 2 }),
+    log = [];
+  g.logLine = (line) => log.push(line);
+  near(g, guide);
+  guide.held = 3;
+  g.lordRng.s = 7;
+  strike(g, guide, mace);
+  assert.equal(mace.wear, 3);
+  assert.ok(log.includes('[the flesh mace is broken]'));
+  const health = guide.hp;
+  strike(g, guide, mace);
+  assert.equal(guide.hp, health);
 });
 
 test('A clear vertical gaze warns once as a lord commits to entering the level', () => {

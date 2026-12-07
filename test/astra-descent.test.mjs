@@ -203,7 +203,9 @@ test('with full hands a rope or ladder stays fixed, with a refusal before any ti
     const upper = roomOf(g);
     const hole = upper.features.find((f) => f.kind === 'hole');
     const lower = g.dungeon.levels[hole.to.depth].rooms[hole.to.room];
-    const ceiling = lower.features.find((f) => f.kind === 'ceiling' && f.x === hole.to.x && f.y === hole.to.y);
+    const ceiling = lower.features.find(
+      (f) => f.kind === 'ceiling' && f.x === hole.to.x && f.y === hole.to.y,
+    );
     const gear = newItem(setup === 'bridge' ? 'wooden ladder' : setup);
     if (setup === 'bridge') upper.features.push({ kind: 'bridge', name: gear.name, gear, x: 3, y: 3 });
     else hole.gear = ceiling.gear = gear;

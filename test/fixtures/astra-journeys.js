@@ -52,7 +52,11 @@ const finishes = {
 
 export function* journeyTokens(seed) {
   if (!finishes[seed]) throw Error('No recorded journey for seed ' + seed);
-  for (const line of [...beginning, ...finishes[seed]]) {
+  yield* expandJourney([...beginning, ...finishes[seed]]);
+}
+
+export function* expandJourney(lines) {
+  for (const line of lines) {
     for (const [, token, count] of line.matchAll(/(\[[^\]]+\]|[^\s*]+)(?:\*(\d+))?/g)) {
       for (let i = 0; i < Number(count ?? 1); i++) yield token;
     }
@@ -67,7 +71,9 @@ export function journeyAction(token, event) {
     return { type: 'choose', index };
   }
   if (/^[nesw]$/.test(token)) return { type: 'move', dir: token };
+  if (/^@[0-6]{2}$/.test(token)) return { type: 'observe', x: Number(token[1]), y: Number(token[2]) };
   if (/^[0-6]{2}$/.test(token)) return { type: 'travel', x: Number(token[0]), y: Number(token[1]) };
+  if (token === 'psy') return { type: 'menu', id: 'psy' };
   if (token === 'inventory' || token === 'abilities')
     return { type: 'menu', id: token === 'inventory' ? 'inv' : 'act' };
   if (['next', 'back', 'wait'].includes(token)) return { type: token };
