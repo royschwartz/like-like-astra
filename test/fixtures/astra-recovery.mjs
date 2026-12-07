@@ -1,6 +1,7 @@
 // Opt-in public-input replay: node test/fixtures/astra-recovery.mjs --replay
 import assert from 'node:assert/strict';
 import { act, newGame, view } from '../../astra/game.js';
+import { withLegacyRules } from '../../astra/save-legacy.js';
 import { expandJourney, journeyAction } from './astra-journeys.js';
 
 // The first campaign ends at the Guide. The second begins with the actual
@@ -176,8 +177,13 @@ const journey = [
   "abilities [throw] [flesh mace] 33 psy back inventory [deep green staff] [drop] inventory [backpack]",
   "[drop] 22 13 w 42 31 n*4 31 [use computer]",
 ];
-export function replayRecovery() {
+// The archived campaign was played with the V40 and V41 swimming rules.
+export function replayRecovery(format = 11) {
   const g = newGame({ seed: 7 });
+  return withLegacyRules(g, format, () => playRecovery(g));
+}
+
+function playRecovery(g) {
   const deaths = [];
   const seen = new Set();
   let restart, fallenRope, inputs = 0;
@@ -221,4 +227,6 @@ export function replayRecovery() {
   return { inputs, restart, deaths, turn: g.turn, hp: g.hp, ending: g.ended };
 }
 
-if (process.argv.includes('--replay')) console.log(replayRecovery());
+if (process.argv.includes('--replay')) {
+  for (const format of [10, 11]) console.log({ format, ...replayRecovery(format) });
+}

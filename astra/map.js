@@ -1,3 +1,4 @@
+import { waterPosition } from './resources-water.js';
 import { frame, light, litFov } from '../src/fov.js';
 import { CONFIG } from '../src/config.js';
 import { TEXT } from '../src/text.js';
@@ -211,6 +212,8 @@ function featureMark(f, g, observing = false) {
   }
   if (it) {
     const mark = looseItemMark(it, name);
+    const position = waterPosition(g, roomOf(g), f);
+    if (position) mark.name += ', ' + position;
     if (observing && litGroundItem(it)) mark.name += ', lit';
     return mark;
   }

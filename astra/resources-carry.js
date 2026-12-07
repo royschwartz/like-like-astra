@@ -4,7 +4,8 @@ import { chance, deriveSeed, makeRng } from '../src/rng.js';
 import { NEIGHBOURS } from '../src/path.js';
 import { fixtureBlocks } from './map.js';
 import { wasPocketSupply } from './resources-catalog.js';
-import { usesPreFormat9Rules, usesPreFormat10Rules } from './save-legacy.js';
+import { afloatItem, gearUnderWater, setGearImmersion, waterPosition } from './resources-water.js';
+import { usesPreFormat9Rules, usesPreFormat10Rules, usesPreFormat12Rules } from './save-legacy.js';
 
 export const here = (g) => g.dungeon.levels[g.depth].rooms[g.room];
 // Most gear already has a pickup-log key. Finds on the floor and older carried
@@ -201,11 +202,28 @@ export function takeItem(g, it, wording = TEXT.log.take) {
   gained(g, it, wording);
   return true;
 }
+// Only a real stroke opens the hand. Recovering a thing, waiting, and loading
+// a save while in the water leave it alone until the next stroke.
+export function releaseOnStroke(g, room, passage) {
+  if (usesPreFormat12Rules(g) || (!passage && !gearUnderWater(g, room))) return;
+  const it = hand(g);
+  if (!it || !['large', 'extra large'].includes(carrySize(g, it))) return;
+  setGearImmersion(g, true, [it], g.turn + 1);
+  removeItem(g, it);
+  // A crossing's far mouth can have a dry landing tile. Remember the flooded
+  // passage there so the player can reach their gear at that mouth as well.
+  const f = { kind: 'item', item: it, name: it.name, x: g.x, y: g.y, releasedInWater: true };
+  if (passage) f.passage = passage;
+  room.features.push(f);
+  g.logLine('you let go of the ' + it.name + (afloatItem(it) ? ' · it floats' : ' · it sinks'), 'bad');
+}
+
 export function collectGround(g, at = g) {
   const room = here(g);
   const pile = room.features.filter((f) => f.kind === 'item' && f.x === at.x && f.y === at.y);
   let refused = false;
   for (const feature of pile) {
+    if (waterPosition(g, room, feature)) continue;
     if (takeItem(g, feature.item, TEXT.log.pickUp)) room.features.splice(room.features.indexOf(feature), 1);
     else refused = true;
   }

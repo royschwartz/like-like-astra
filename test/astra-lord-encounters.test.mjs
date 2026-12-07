@@ -187,7 +187,8 @@ test('a flesh dose steeped with a nightmare stone prevents the Guide from paying
   const vial = g.items.find((it) => it.name === 'vial');
   assert.equal(vial.doses[0].color, 'flesh');
   steps(g, '34 w 13 w*2 44 35 s e*2 [climb down] s*2 e s [climb down] wait*10 23 32 n*3 44 e 63 abilities [descend]');
-  steps(g, '22 e*2 53 e*2 34 s wait*12 s 22 [climb down · slope] 13 w 42 31 n*7 33 e*3 n 21 e [climb down]');
+  steps(g, '22 e abilities [take rope] e 53 e abilities [take rope] e abilities [take rope] 34 abilities [take rope]');
+  steps(g, 's wait*12 s 22 [climb down · slope] 13 w 42 31 n*7 33 e*3 n 21 e [climb down]');
   steps(g, 'e 52 wait*12 s e n 21 e abilities [take nightmare stone] inventory [vial] [steep nightmare stone] wait*6 inventory [can of fish] [eat can of fish] w 12 s 24');
   const rope = g.items.find((it) => it.kind === 'rope');
   assert.ok(rope);
