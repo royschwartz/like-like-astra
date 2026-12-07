@@ -3,7 +3,8 @@ import { TEXT } from '../src/text.js';
 import { CONFIG } from '../src/config.js';
 import { entitiesAt, strike } from './life.js';
 import { removeItem, itemName, layDown } from './resources-carry.js';
-import { newItem } from './resources-catalog.js';
+import { isGlassContainer, newItem } from './resources-catalog.js';
+import { usesPreFormat8Rules } from './save-legacy.js';
 import { roomOf } from './travel.js';
 import { fixtureBlocks } from './map.js';
 import { balks, splashVessel, spillWater, giveCreatureDose } from './resources.js';
@@ -94,7 +95,8 @@ export function release(g, to, events = []) {
   if (balks(g, end, body)) return { turns: 1, effort: 'wait' };
   const name = itemName(missile);
   const glass =
-    !shot && ['jar', 'vial', 'flask', 'wine bottle'].includes(missile.name) && !(missile.wear >= 3);
+    !shot && isGlassContainer(missile) && !(missile.wear >= 3) &&
+    (missile.name !== 'jar of honey' || !usesPreFormat8Rules(g));
   let projectile = missile;
   if (shot && missile.name === 'arrows') {
     if (--missile.count <= 0) removeItem(g, missile);
@@ -120,7 +122,7 @@ export function release(g, to, events = []) {
       splashVessel(g, missile, down ? hole.to : end);
       delete missile.stone;
     } else removeItem(g, missile);
-    missile.doses = [];
+    if (missile.name !== 'jar of honey') missile.doses = [];
     missile.wear = 3;
   }
   if (!shot && missile.name === 'pot' && missile.water) spillWater(g, missile, body);
