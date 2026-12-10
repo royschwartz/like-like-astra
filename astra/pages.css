@@ -90,3 +90,8 @@
 #event .room-plan .link[data-south]::after { top: 100%; left: 50%; height: var(--plan-gap); border-left: 1px solid; }
 #event .room-plan .link[data-east='shut']::before { border-top-style: dotted; }
 #event .room-plan .link[data-south='shut']::after { border-left-style: dotted; }
+
+/* The paper look, black and white switched (December 10): what is white on the dark look's
+   black is ink on paper. */
+#screen[data-look="paper"] .crown-sign { background-color: var(--tint, var(--paper)); }
+#screen[data-look="paper"] #event .room-plan .link[data-here] { color: var(--paper); }

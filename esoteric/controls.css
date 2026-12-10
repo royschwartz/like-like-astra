@@ -460,10 +460,10 @@
    then a few were tinted by what they were about (the grass green, the stair yellow, a corpse
    red, the ground dug brown). Pressed, a button turns to the slab's colour as the rest do. */
 #controls .btn[data-color]:not(.down) {
-  color: color-mix(in srgb, var(--tint, var(--paper)) var(--text-brightness, 100%), black);
+  color: color-mix(in srgb, var(--tint, var(--paper)) var(--text-brightness, 100%), var(--dim-to, black));
 }
 #event-links .link[data-color] {
-  --ev-link: color-mix(in srgb, var(--tint, var(--paper)) var(--text-brightness, 100%), black);
+  --ev-link: color-mix(in srgb, var(--tint, var(--paper)) var(--text-brightness, 100%), var(--dim-to, black));
 }
 #screen [data-color="violet"] { --tint: #b18cff; }
 #screen [data-color="white"] { --tint: #ffffff; }
@@ -725,7 +725,7 @@
 }
 /* tinted as the corpse is, and the keyboard's place shown by an arrow, not a box */
 #controls[data-menu="corpse"] #options .opt:not(.down) {
-  color: color-mix(in srgb, #ff7467 var(--text-brightness, 100%), black);
+  color: color-mix(in srgb, #ff7467 var(--text-brightness, 100%), var(--dim-to, black));
   background: var(--slab);
   box-shadow: none;
 }
@@ -735,7 +735,7 @@
 #controls[data-menu="corpse"] #options .opt:disabled { opacity: .45; }
 /* the keys' option, while they are in use: inverse video, in its own colour */
 #screen.keys #controls[data-menu="corpse"] #options .opt.cursor:not(.down) {
-  background: color-mix(in srgb, #ff7467 var(--text-brightness, 100%), black);
+  background: color-mix(in srgb, #ff7467 var(--text-brightness, 100%), var(--dim-to, black));
   color: var(--slab);
 }
 #screen.keys #controls[data-menu="corpse"] #options .opt[data-kind="back"].cursor:not(.down) {
@@ -766,7 +766,7 @@
    line it, you know no double space", December 3). */
 #event .passage > .ev-line.close + .ev-line.close { margin-top: 0; }
 #event[data-id="loot"] .passage:first-child {
-  color: color-mix(in srgb, #ff7467 var(--text-brightness, 100%), black);
+  color: color-mix(in srgb, #ff7467 var(--text-brightness, 100%), var(--dim-to, black));
 }
 
 /* ---------- on a phone ----------
@@ -787,4 +787,6 @@
 /* And what is round the game on a phone, either way up, is black like the game. */
 @media (orientation: portrait) and (max-width: 600px), (orientation: landscape) and (max-height: 550px) {
   :root { --around: #000; }
+  /* in the paper look, paper like the game */
+  :root:has(#screen[data-look="paper"]) { --around: #ece7d8; }
 }

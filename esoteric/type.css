@@ -67,8 +67,9 @@
   font-size: calc(min(var(--board-side), var(--w)) * .78 / var(--room-size, 7));
 }
 
-/* The slab and event screens are dark in both looks. Inverse selections use
-   their own ground as their text colour, including the inventory state. */
+/* The slab and event screens are dark in the dark look. In the paper look they are the map's
+   paper, all the way through (below). Inverse selections use their own ground as their text
+   colour, including the inventory state. */
 #screen[data-look] {
   --paper: var(--reading-ink, #fff);
   --quiet: var(--paper);
@@ -89,14 +90,34 @@
   --asleep: var(--paper);
   --awake: var(--paper);
 }
+/* The paper look is the whole screen, not the map alone: the log, the stat row, the buttons and
+   every page are on the map's paper, black and white switched, and every other colour of the
+   type as it is (December 10: "paper should look consistent all the way through, the entire
+   screen in desktop mode", "colors stay the same, black and white are switched obvs but all
+   otehr colors stay for text"). The ink is the paper look's own, and dims toward its grey as
+   the text brightness goes down, as white dims toward black. */
 #screen[data-look="paper"] {
-  --btn-ink: var(--reading-paper-ink, #17150f);
-  --btn-down-ink: var(--paper);
-  --inv-ink: var(--btn-ink);
+  --slab: #ece7d8;
+  --reading-ink: var(--reading-paper-ink);
+  --dim-to: #878477;
+  --btn: transparent;
+  --btn-edge: transparent;
+  --btn-ink: var(--paper);
+  --btn-down: var(--paper);
+  --btn-down-ink: var(--slab);
+  --btn-down-edge: var(--paper);
+  --inv-bg: var(--slab);
+  --inv-ink: var(--paper);
   --inv-quiet: var(--inv-ink);
-  --asleep: var(--btn-ink);
-  --awake: var(--btn-ink);
+  --asleep: var(--paper);
+  --awake: var(--paper);
 }
+/* the pages: paper, and a page of a colour paper with a little of it, as the dark look's is
+   black with a little of it; white is the ink, as black is the paper */
+#screen[data-look="paper"] #event { --ev-bg: var(--slab); }
+#screen[data-look="paper"] #event[data-color]:not([data-color=""]) { --ev-bg: color-mix(in srgb, var(--tint, var(--slab)) 10%, var(--slab)); }
+#screen[data-look="paper"] #event[data-color="black"] { --ev-bg: var(--slab); }
+#screen[data-look="paper"] [data-color="white"] { --tint: var(--paper); }
 #screen #event {
   --ev-ink: var(--paper);
   --ev-old: var(--ev-ink);
