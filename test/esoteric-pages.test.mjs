@@ -438,7 +438,7 @@ test('the game begins in bed at the top, a screen at a time: rise, or sleep a li
       // option with rise! if the dream is been interrupted")
       const heavy = () => {
         act(g, { type: 'choose', index: 0 });
-        assert.deepEqual(w.heavy, ['your body feels exceedingly heavy']);
+        assert.deepEqual(w.heavy, ['your body feels too heavy']);
         assert.equal(w.riseUp, 'rise!');
         screen('heavy', [w.riseUp, w.sleep]);
       };

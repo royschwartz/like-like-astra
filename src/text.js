@@ -93,7 +93,8 @@ export const TEXT = {
     // HIS (December 5): rising from your bed is a screen of its own, "your body feels
     // exceedingly heavy >rise!" ("you resist rising from your bed and get rise! instead");
     // and "when the dream is over you also get -- rise!"
-    heavy: ['your body feels exceedingly heavy'],
+    // December 10: "change this to 'too heavy'" (was "exceedingly heavy")
+    heavy: ['your body feels too heavy'],
     riseUp: 'rise!',
     // HIS (December 5): "the initial event when you come out should be / you stumble out of
     // bed": the log's first line once you are up, either way
