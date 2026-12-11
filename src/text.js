@@ -98,7 +98,8 @@ export const TEXT = {
     riseUp: 'rise!',
     // HIS (December 5): "the initial event when you come out should be / you stumble out of
     // bed": the log's first line once you are up, either way
-    stumble: 'you stumble out of bed',
+    // December 11: "replace stumble with step 'out of bed" (was "you stumble out of bed")
+    stumble: 'you step out of bed',
     dream: [
       'like a dart through the night you are plunged back into dream',
       'the smiling figure extends a finger across the whole of the table, into your body',

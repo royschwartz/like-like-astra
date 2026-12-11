@@ -33,7 +33,7 @@ test('both waking paths end below the bed, with empty hands and the authored cha
     } else choose(g, 'rise from your bed');
     choose(g, 'rise!');
     assert.deepEqual([g.depth, g.x, g.y, g.hp, g.love, g.items.length], [0, 1, 2, 10, 10, 0]);
-    assert.equal(g.log.at(-1).text, 'you stumble out of bed');
+    assert.equal(g.log.at(-1).text, 'you step out of bed');
   }
 });
 
